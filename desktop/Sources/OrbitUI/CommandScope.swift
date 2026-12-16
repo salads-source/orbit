@@ -1,4 +1,5 @@
 import Foundation
+import OrbitCapture
 import OrbitCore
 
 /// Bind remote approvals and transcriptions to the visible command and its exact data permissions.
@@ -8,6 +9,7 @@ struct CommandScope: Equatable {
     let mode: Mode
     let window: UUID?
     let application: URL?
+    let display: DisplaySelection?
     let tab: TabBinding?
     let address: String
     let draft: String
@@ -26,6 +28,7 @@ struct CommandScope: Equatable {
         mode = studio.mode
         window = studio.nativeWindowId
         application = studio.applicationURL
+        display = studio.displaySelection
         tab = studio.snapshot.bindings.first { $0.target == studio.target }
         address = studio.address
         draft = studio.draft

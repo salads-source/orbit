@@ -1,5 +1,6 @@
 import AppKit
 import OrbitAccessibility
+import OrbitCapture
 import OrbitCore
 import OrbitIPC
 import OrbitOverlay
@@ -14,6 +15,19 @@ import OrbitPrivacy
     private let ocr = LocalOCR()
     private var sessions: [String: NativeSession] = [:]
     private var jobs: [String: Job] = [:]
+    private var displays: [String: (DisplayCapture, NativeGate)] = [:]
+
+    func installDisplay(_ id: String, assignment: DisplaySelection, request: Start, client: EngineClient)
+    {
+        guard request.target == assignment.target, request.readOnly,
+            request.mode == .guide || request.mode == .dryRun,
+            !request.provider.allowRemote, request.decision?.allowRemote != true
+        else { return }
+        let gate = NativeGate(
+            mode: request.mode, readOnly: true, allowVisual: false,
+            ttl: request.ttlSeconds, connected: { client.available })
+        displays[id] = (DisplayCapture(assignment), gate)
+    }
 
     func install(
         _ id: String, assignment: NativeTarget, request: Start, preferences: Preferences,
@@ -31,11 +45,15 @@ import OrbitPrivacy
     }
 
     func permit(_ id: String) { sessions[id]?.gate.permitOneAction() }
-    func resume(_ id: String) { sessions[id]?.gate.resume() }
+    func resume(_ id: String) {
+        sessions[id]?.gate.resume()
+        displays[id]?.1.resume()
+    }
 
     func halt(_ id: String, revoke: Bool = false, finishAnnotation: Bool = false) {
         sessions[id]?.gate.cancel(revoke: revoke)
-        if revoke { sessions[id] = nil }
+        displays[id]?.1.cancel(revoke: revoke)
+        if revoke { sessions[id] = nil; displays[id] = nil }
         if !finishAnnotation { annotation.hide(owner: id) }
         for job in jobs.values where job.id == id { job.work.cancel() }
     }
@@ -44,7 +62,8 @@ import OrbitPrivacy
         annotation.hide()
         for session in sessions.values { session.gate.cancel(revoke: revoke) }
         for job in jobs.values { job.work.cancel() }
-        if revoke { sessions.removeAll() }
+        for (_, gate) in displays.values { gate.cancel(revoke: revoke) }
+        if revoke { sessions.removeAll(); displays.removeAll() }
     }
 
     func humanInput(motion: Bool) -> [String] {
@@ -86,6 +105,22 @@ import OrbitPrivacy
                     !policy.excludedTargets.contains(request.target)
                 else {
                     throw UserIssue("No active matching desktop grant.")
+                }
+                if request.target.hasPrefix("display:") {
+                    guard request.operation == .observe,
+                        let (capture, gate) = self.displays[id], gate.active,
+                        request.mode == gate.mode, request.target == capture.grant.target
+                    else {
+                        throw UserIssue("A display assignment only permits observation.")
+                    }
+                    try capture.grant.validate(studio.preferences)
+                    let observation = try await capture.observe(
+                        shareImage: policy.shareImage && request.shareImage == true)
+                    try Task.checkCancellation()
+                    guard gate.active else { throw CancellationError() }
+                    try capture.grant.validate(studio.preferences)
+                    try await client.nativeResult(request, observation)
+                    return
                 }
                 if request.operation == .ocr {
                     guard policy.shareImage, let image = request.image, let width = request.width,

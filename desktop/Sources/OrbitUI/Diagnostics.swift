@@ -63,11 +63,10 @@ private struct Journal: Decodable {
 struct Diagnostics: View {
     @Bindable var studio: Studio
     @State private var journal: [JournalEntry] = []
-    @State private var tab = 0
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                Picker("Diagnostics", selection: $tab) {
+                Picker("Diagnostics", selection: $studio.diagnosticsTab) {
                     Text("Performance").tag(0)
                     Text("Action journal").tag(1)
                 }
@@ -77,7 +76,7 @@ struct Diagnostics: View {
                 Button("Export metrics…", systemImage: "square.and.arrow.up") { export() }
                     .disabled(studio.snapshot.tasks.isEmpty)
             }
-            if tab == 0 {
+            if studio.diagnosticsTab == 0 {
                 if let task = studio.inspected {
                     AgentPicker(studio: studio)
                     ScrollView { Metrics(task: task) }
@@ -134,7 +133,7 @@ struct Diagnostics: View {
         .padding(Ink.margin)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onAppear { load() }
-        .onChange(of: tab) { _, _ in load() }
+        .onChange(of: studio.diagnosticsTab) { _, _ in load() }
     }
 
     private func load() {

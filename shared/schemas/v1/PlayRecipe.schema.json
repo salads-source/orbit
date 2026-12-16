@@ -572,6 +572,20 @@
           "title": "Labels",
           "type": "array"
         },
+        "max_cost_usd": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 100000,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Cost Usd"
+        },
         "max_retries": {
           "default": 2,
           "maximum": 5,
@@ -626,7 +640,7 @@
         "target": {
           "default": "demo",
           "maxLength": 256,
-          "pattern": "^(demo|web|chrome:[a-z0-9-]+|native:[A-Za-z0-9._-]+)$",
+          "pattern": "^(demo|web|chrome:[a-z0-9-]+|native:[A-Za-z0-9._-]+|display:(all|[1-9][0-9]{0,9}))$",
           "title": "Target",
           "type": "string"
         },

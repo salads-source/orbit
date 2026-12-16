@@ -15,8 +15,8 @@
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
-  <key>NSMicrophoneUsageDescription</key><string>Listen during voice commands. Audio is processed locally.</string>
-  <key>NSSpeechRecognitionUsageDescription</key><string>Transcribe your voice commands on this Mac.</string>
-  <key>NSScreenCaptureUsageDescription</key><string>Observe the window you explicitly choose when image sharing is enabled.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Listen during voice commands. Speech stays on this Mac unless you separately allow Apple network recognition.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>Transcribe voice commands on this Mac by default. If you allow Apple network recognition for a session, Apple may receive microphone audio.</string>
+  <key>NSScreenCaptureUsageDescription</key><string>Read selected windows or a display view containing only apps you include. Apple Vision checks the capture locally.</string>
 </dict>
 </plist>

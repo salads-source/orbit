@@ -6,7 +6,7 @@ Orbit has a native control surface, a local asynchronous runtime, one optional e
 flowchart LR
     User --> Mac["SwiftUI and AppKit"]
     Mac <--> Native["AX, ScreenCaptureKit, Vision, Quartz"]
-    Mac <--> Speech["Apple on-device speech, Whisper, synthesis"]
+    Mac <--> Speech["Apple Speech, local Whisper, synthesis"]
     Mac <--> Keys["Keychain"]
     Mac <-->|"Private v1 control socket"| Engine["Agent runtime and scheduler"]
     Engine <--> Store["SQLite WAL and private recovery files"]
@@ -61,7 +61,9 @@ Any nonterminal state can be paused, failed or cancelled. The exact allowed tran
 3. Prefer a validated replay, then an exact local intent. Otherwise run the optional advisory decision model and planner. Providers use their native request formats, bounded streaming parsers and one complete validated output. A partial frame cannot dispatch.
 4. Reject incompatible, out-of-scope or stale actions. Dry-run ends with a preview. Guide restricts the available verbs. Live changes stop for a single-use review. An adaptive local watcher refreshes waiting approvals without running inference.
 5. Reserve the required resources in deterministic order. Compare expected versions. Reobserve and check the action against the current view. Persist a dispatch intent, check revocation again and execute one supported action. Each backend validates its target immediately before acting.
-6. Compare the backend receipt and observed state, then append a verification row. A write with no observed change is inconclusive. The model cannot close a task without a fresh verified action. An optional user-provided completion literal is matched only in the permitted view. A verified local effect cannot prove an arbitrary business outcome.
+6. Compare the backend receipt and observed state, then append a verification row. A write with no observed change is inconclusive. The model cannot close a task without a fresh verified action. An optional user-provided completion literal is matched only in the permitted view. When the literal is absent after a verified action, resuming enters a read-only check with no dispatch or inference. A verified local effect cannot prove an arbitrary business outcome.
+
+The [budget](engine/src/orbit/planner/budget.py) aggregates reported usage from the planner and the optional decision provider. A configured price limit requires per-model rates. Both roles are checked before and after each call. Local deterministic work does not incur inference charges.
 
 The engine limits task history, action repetitions, frame queues and active tasks. Completed tasks release sessions and keep at most their latest preview while present in the dashboard. A bounded snapshot prefers active previews. Older previews can be omitted to fit the envelope.
 
@@ -71,6 +73,7 @@ The engine limits task history, action repetitions, frame queues and active task
 | --- | --- | --- |
 | External Chrome tab | DOM interaction and target-specific CDP | Exact assignment and origin. Each root debugger attachment has one owner. The active tab is consulted only in the assignment UI. |
 | Isolated web or demo | One Playwright process and context per task | No automatic profile import. Off-origin requests, WebSockets and service workers are blocked in the isolated adapter. |
+| Display inspection | Scoped ScreenCaptureKit snapshots and Apple Vision OCR | Explicitly included windows across selected displays, local Guide and Dry run, no transfer or action backend. |
 | Native background | Suitable AX actions on the selected app/window | No forced focus or fallback to the physical pointer. |
 | Native companion | AX first, optional scoped Quartz for supported gestures | Global foreground, keyboard and pointer reservations. A human takeover invalidates pending actions. |
 | Local files | Trusted desktop RPCs and descriptor-relative filesystem operations | User-selected root, current-state checks, per-path dependencies, snapshots and explicit nonce approval. |

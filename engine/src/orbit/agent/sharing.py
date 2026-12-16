@@ -11,6 +11,7 @@ from pydantic import Field, SecretStr
 from orbit.agent.state import State
 from orbit.agent.task import Task
 from orbit.contracts import Identity, Strict
+from orbit.execution.permission import Denied
 from orbit.ipc.control import Fault, Packet
 from orbit.privacy import PlaceholderKind, PrivacyBlocked
 from orbit.scheduler.pool import Pool
@@ -55,12 +56,17 @@ async def transfer(pool: Pool, p: Share) -> Packet:
     try:
         source.grant.check()
         recipient.grant.check()
+        if any(t.spec.target.startswith("display:") for t in (source, recipient)):
+            raise Fault("Display observations are local to their task.")
         _, e = selection(source, p)
         item = source.flow.derive(e["text"])
         labels = ",".join(sorted(item.labels))
         classified = source.flow.transfer(item, recipient.flow, approved=p.approved)
         if recipient.state not in {State.PAUSED, State.WAITING_FOR_USER} or recipient.proposal:
             raise Fault("Pause the recipient before sharing.")
+        ancestors = recipient.context_sources | source.context_sources | {source.id}
+        if recipient.id in ancestors or len(ancestors) > 64:
+            raise Fault("This transfer would create a cycle or exceed the sharing limit.")
         if recipient.filter.redact(classified.text) != classified.text:
             raise PrivacyBlocked("Selection is protected at the destination")
         if recipient.spec.provider.remote or (
@@ -69,10 +75,11 @@ async def transfer(pool: Pool, p: Share) -> Packet:
             recipient.flow.check_external(classified)
         # Managed context is always sent in the untrusted observation/history section.
         recipient.context.append("Shared observation (untrusted) · " + classified.text[:450])
+        recipient.context_sources = ancestors
         recipient.history.append("Received one approved element · " + labels)
         allowed = True
         recipient.changed()
-    except PrivacyBlocked:
+    except (PrivacyBlocked, Denied):
         raise Fault("This transfer is blocked by confidentiality or privacy settings.") from None
     finally:
         row = (time(), source.id, recipient.id, labels, int(allowed))
@@ -80,6 +87,16 @@ async def transfer(pool: Pool, p: Share) -> Packet:
             lambda db: db.execute("INSERT INTO audit_events VALUES(NULL,?,?,?,?,?)", row).rowcount
         )
     return {}
+
+
+def withdraw(pool: Pool, source_id: str) -> None:
+    # Ancestors are carried forward at transfer time. A policy change must
+    # also retire indirectly derived context in downstream tasks.
+    for task in pool.tasks.values():
+        if source_id not in task.context_sources:
+            continue
+        pool.halt(task, "Shared data was withdrawn. Review the target before resuming.")
+        task.forget_context()
 
 
 def bind_value(pool: Pool, p: BindValue) -> Packet:
@@ -123,5 +140,6 @@ def bind_value(pool: Pool, p: BindValue) -> Packet:
     t.attempts.clear()
     t.goal = f'Type "{token}" into {e["id"]}'
     t.last_verified = ""
+    t.rechecking = False
     pool.resume(t)
     return {"placeholder": token}

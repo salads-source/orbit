@@ -49,9 +49,7 @@ def install(signed: Path, identifier: str) -> None:
                 raise RuntimeError("Refusing to replace an unrelated app.")
             for file in (target, *target.rglob("*")):
                 if file.is_symlink():
-                    raise RuntimeError(
-                        "Refusing to replace an unexpected symbolic link."
-                    )
+                    raise RuntimeError("Refusing to replace an unexpected symbolic link.")
                 replacement = pending / file.relative_to(target)
                 if replacement.exists():
                     preserve_quarantine(file, replacement)

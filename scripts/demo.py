@@ -40,9 +40,7 @@ async def demo() -> None:
                 or not t.history[-1].endswith("Results for Orbit")
             ):
                 raise SystemExit(t.summary)
-            print(
-                f"Verified the search result in {t.stats['total_ms']} ms. No API calls."
-            )
+            print(f"Verified the search result in {t.stats['total_ms']} ms. No API calls.")
         finally:
             await app.close()
 

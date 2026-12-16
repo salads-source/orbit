@@ -4,6 +4,8 @@ A local-first macOS assistant for working in an assigned Chrome tab, an isolated
 
 **Local developer preview.** Start with the offline fixture. Live changes require review. Browser interaction, masking, the Swift client and file recovery have automated fixture coverage. Using your own accounts, authorising native controls and contacting a model provider are separate decisions. See [test evidence and limitations](IMPLEMENTATION_STATUS.md) before enabling those features.
 
+<img src="docs/images/command.png" alt="Orbit's floating command bar showing a dry run of Search for Orbit in the offline demo" width="582">
+
 ## Quick start
 
 On Apple Silicon, use macOS 14 or later, full Xcode with a Swift 6 toolchain, [uv](https://docs.astral.sh/uv/), Node.js 24 and npm. The development machine used macOS 26.6, Xcode 27.2 and Python 3.12. The deployment target is macOS 14. Testing on older macOS versions is still needed. For the assigned-tab integration, use Google Chrome 125 or later.
@@ -26,6 +28,10 @@ Bootstrap installs project-local Python 3.12, syncs locked engine dependencies, 
 4. Try **Library → Workflows** to save a completed demo, enter a fresh search term and replay its verified controls. Use **Privacy** to hide a field and repeat a dry run.
 5. Stop a task from its row. The red stop control and double Escape inside Orbit stop all tasks. Global double Escape requires Input Monitoring. Resetting the stop latch does not restart cancelled work.
 
+The magnifying glass in the command bar adds an optional required result. For the search above enter `Results for Orbit`. Orbit checks the permitted text locally. If the text arrives late, choose **Recheck required text** to look again without repeating the action. In **Workflows → Timing and verification**, a one-time start time or visible-text condition can delay replay until the current task grant expires. Keep Orbit open while waiting.
+
+![Completed search with three verified actions](docs/images/agents-light.png)
+
 The app spawns and supervises its own engine. Do not start a second engine on the same socket.
 
 ## Use your own target
@@ -33,7 +39,7 @@ The app spawns and supervises its own engine. Do not start a second engine on th
 | Mode | Choose | What to expect |
 | --- | --- | --- |
 | Dry run | Any permitted target | Observe and preview one step. Opening a new isolated website can still load that site. |
-| Guide | A selected app or browser | Read, answer or highlight when supported. Mutating commands are refused. |
+| Guide | A selected app, browser or display view | Read, answer or highlight when supported. Display views are local and read-only. Mutating commands are refused. |
 | Background | Assigned Chrome tab or selected native application | Keep the original assignment. DOM operations leave the system mouse alone. Native controls require suitable accessibility actions. |
 | Autonomous | Offline demo or a website URL | Fresh visible or headless Chromium, blank storage, one exact origin, no profile import. |
 | Companion | Selected native application | Use supported accessibility controls. Foreground visual input needs a separate opt-in. |
@@ -51,16 +57,19 @@ The app spawns and supervises its own engine. Do not start a second engine on th
 
 **Mock** understands the fixture search, `Read`, `Click <exact label>`, `Highlight <exact label>` and `Type "text" into <exact label>`. Exact scroll, focus, app and shortcut commands are parsed locally where supported. For general natural language choose a real planner in **Settings → Models**. Set the model ID and capabilities for the deployment you use. Start with a local Ollama instance if available. No models are started or fetched automatically.
 
-Provider adapters support OpenAI, Anthropic, Gemini, OpenRouter, Ollama and compatible chat-completions servers. For a remote endpoint, review the destination, enable remote use explicitly, enter credentials via the native settings and confirm any category grants. Credentials are stored in Keychain. Use a single planner or configure an advisory decision model. Both destinations must be trusted. [Provider notes](docs/GATEWAY.md) describe configuration and the offline transport tests.
+Provider adapters support OpenAI, Anthropic, Gemini, OpenRouter, Ollama and compatible chat-completions servers. For a remote endpoint, review the destination, enable remote use explicitly, enter credentials via the native settings and confirm any category grants. Credentials are stored in Keychain. Use a single planner or configure an advisory decision model. Both destinations must be trusted. You can enter input and output prices for the selected models and set a combined estimated spending limit for new tasks. Providers report usage after a request, so an individual call can exceed that limit. [Provider notes](docs/GATEWAY.md) describe configuration and the offline transport tests.
 
-Choose **Settings → Voice** to configure on-device speech. The default voice shortcut is Control-Option-V. Grant microphone access only when you intend to dictate. See [local Whisper](docs/WHISPER.md) for optional runtime compilation, model size, download and verification. Inference services and microphone access are independent.
+Choose **Settings → Voice** to configure on-device speech. The default voice shortcut is Control-Option-V. Grant microphone access only when you intend to dictate. See [local Whisper](docs/WHISPER.md) for optional runtime compilation, model size, download and verification. Apple network speech recognition is a separate, session-only opt-in with a warning about unfiltered audio. Leave local-only mode on for local speech.
 
 ### Native apps, privacy and recovery
 
 - Use **Settings → Permissions** to review Accessibility, Screen Recording, Input Monitoring and voice grants individually. Choose one application and window. A target that cannot be revalidated stops execution. See the [desktop checks](docs/DESKTOP.md).
+- Choose **Choose displays…** for a local read-only view of selected application windows on one or all displays. Other windows are excluded. Use the assigned-tab integration for browsers.
 - Use **Privacy** for the actual filtered observation, manual black rectangles and persistent element restrictions. Images start off. Disabling local-only inference can disclose permitted content to a remote model. See [PRIVACY.md](PRIVACY.md).
 - In **Library → Sharing**, grant categories to new tasks or review one selected transfer to a paused recipient. A private field entry authorises a short-lived local substitution. Do not enter passwords or API keys there.
 - Use **Library → Files** to review a single change in a chosen folder. Make a checkpoint before subsequent changes. Undo checks the current files and private recovery versions. Clearing history discards eligible undo data. See [recovery](docs/RECOVERY.md).
+
+![Privacy view showing blacked-out inputs in a synthetic fixture](docs/images/masked.png)
 
 ## Build and verification
 
@@ -70,6 +79,8 @@ Choose **Settings → Voice** to configure on-device speech. The default voice s
 | `make dev` | Build and open that app |
 | `make whisper` | Build the optional pinned local transcription helper, then rebuild the app to include it |
 | `make package` | Compile a release app with a bundled Python engine and local ad-hoc signature at `build/Orbit.app` |
+| `make test-package` | Launch a relocated copy of the release against synthetic state, exercise extension export and verify signatures |
+| `make archive` | Build, test and ZIP the release at `build/Orbit-macOS-arm64.zip`, then test the archive |
 | `make test` | Python unit tests, extension tests, Swift tests |
 | `make test-integration` | Real temporary browser and IPC fixtures, interrupted workers, Swift-to-engine integration |
 | `make test-ui` | Rebuild debug app, open its synthetic UI harness and render its own windows in `build/ui-check/` |
@@ -78,7 +89,9 @@ Choose **Settings → Voice** to configure on-device speech. The default voice s
 | `make benchmark` | Time local privacy filtering, isolated searches and parallel execution |
 | `make clean` | Remove the generated app and extension output and clean Swift build products |
 
-Debug and release builds replace the same output. Quit Orbit before rebuilding. For a release, run `make package` last. The release uses the separate matching Playwright browser cache on this Mac. It contains no personal profile, API keys or speech model weights. Re-register the Chrome host after moving the app. This is a local ad-hoc build. Distribution to other Macs requires runtime and licence review, browser installation, Apple signing and notarisation. No signing account is needed to build locally.
+Debug and release builds replace the same output. Quit Orbit before rebuilding. For a tested local archive run `make archive` last. The release uses the separate matching Playwright browser cache on this Mac. It contains no personal profile, API keys or speech model weights. Re-register the Chrome host after moving the app. This is a local ad-hoc build. Distribution to other Macs requires runtime and licence review, browser installation, Apple signing and notarisation. No signing account is needed to build locally.
+
+To launch the engine from a terminal, use the supervising [subprocess example](engine/tests/test_process.py) or run `make demo` to launch and close a complete offline session. The normal desktop app manages the engine automatically.
 
 For isolated engine debugging use the [v1 protocol](shared/protocol/v1.md) and the example harness in [test_process.py](engine/tests/test_process.py). The engine requires a supervising pipe, private directories and a versioned handshake.
 

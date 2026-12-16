@@ -17,16 +17,11 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
-    models = {
-        m.__name__: m
-        for m in [Action, RawView, Receipt, Request, Hello, *METHODS.values()]
+    models = {m.__name__: m for m in [Action, RawView, Receipt, Request, Hello, *METHODS.values()]}
+    data = {name + ".schema.json": cls.model_json_schema() for name, cls in models.items()}
+    data["methods.json"] = {k: v.__name__ + ".schema.json" for k, v in METHODS.items()} | {
+        "hello": "Hello.schema.json"
     }
-    data = {
-        name + ".schema.json": cls.model_json_schema() for name, cls in models.items()
-    }
-    data["methods.json"] = {
-        k: v.__name__ + ".schema.json" for k, v in METHODS.items()
-    } | {"hello": "Hello.schema.json"}
     directory = ROOT / "shared/schemas/v1"
     directory.mkdir(exist_ok=True)
     for name, value in data.items():

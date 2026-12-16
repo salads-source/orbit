@@ -1,3 +1,4 @@
+import OrbitCapture
 import OrbitCore
 import SwiftUI
 
@@ -153,7 +154,14 @@ struct PrivacySettings: View {
     }
 
     private func revokeUnlisted() {
+        let webHandlers = DisplaySafety.webHandlers
         for task in studio.snapshot.tasks where !task.state.isTerminal {
+            if task.target.hasPrefix("native:"),
+                DisplaySafety.isBrowser(String(task.target.dropFirst(7)), registered: webHandlers)
+            {
+                studio.control(.revoke, task.id)
+                continue
+            }
             guard let origin = studio.activeScopes[task.id], origin.hasPrefix("http"),
                 !studio.preferences.sites.contains(origin)
             else { continue }

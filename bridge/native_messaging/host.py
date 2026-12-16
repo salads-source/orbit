@@ -51,6 +51,8 @@ def forward_chrome(sock: socket.socket) -> None:
                 return
             first = False
             sock.sendall(packet.model_dump_json(exclude_none=True).encode() + b"\n")
+            # Release the raw observation before blocking for the next message.
+            del packet
     except (OSError, ValueError, EOFError):
         pass
     finally:
@@ -65,15 +67,9 @@ def connect(path: Path) -> None:
         (host_token(path), stat.S_ISREG),
     ):
         info = item.lstat()
-        if (
-            not checker(info.st_mode)
-            or info.st_uid != os.getuid()
-            or info.st_mode & 0o077
-        ):
+        if not checker(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
             raise PermissionError("Unsafe Orbit socket path")
-    auth = Auth(
-        version=1, type="authenticate", token=host_token(path).read_text("ascii")
-    )
+    auth = Auth(version=1, type="authenticate", token=host_token(path).read_text("ascii"))
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.connect(str(path))
         if not same_user(sock):
@@ -84,11 +80,7 @@ def connect(path: Path) -> None:
             while raw := stream.readline(MAX_TO_EXTENSION + 1):
                 if len(raw) > MAX_TO_EXTENSION or not raw.endswith(b"\n"):
                     return
-                data = (
-                    OUTBOUND.validate_json(raw)
-                    .model_dump_json(exclude_none=True)
-                    .encode()
-                )
+                data = OUTBOUND.validate_json(raw).model_dump_json(exclude_none=True).encode()
                 if len(data) > MAX_TO_EXTENSION:
                     return
                 output = memoryview(LENGTH.pack(len(data)) + data)
@@ -97,6 +89,7 @@ def connect(path: Path) -> None:
                     if not n:
                         return
                     output = output[n:]
+                del data, output, raw
 
 
 def main() -> int:

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import OrbitCore
 import os
@@ -15,6 +16,12 @@ public actor EngineClient {
     }
     private var epoch = 0
     private var process: Process?
+    private var stopping: Task<Void, Error>?
+    private var stopped = false
+    private var stopGeneration = 0
+    #if ORBIT_ENGINE_TEST
+        var managedPID: pid_t? { process?.processIdentifier }
+    #endif
     private var input: FileHandle?
     private var reader: Task<Void, Never>?
     private struct Flight {
@@ -83,11 +90,13 @@ public actor EngineClient {
     private func lost(epoch current: Int) async {
         guard current == epoch else { return }
         let notify = authenticated
-        disconnect()
+        disconnect(force: stopping != nil)
         if notify { await sink(.disconnected) }
     }
 
-    private func disconnect() {
+    private func disconnect(force: Bool = false) {
+        stopping = nil
+        stopped = false
         epoch += 1
         transport?.close()
         transport = nil
@@ -98,14 +107,65 @@ public actor EngineClient {
         try? input?.close()
         input = nil
         if let child = process {
-            Task.detached {
-                for _ in 0..<40 where child.isRunning {
-                    try? await Task.sleep(for: .milliseconds(50))
+            if force {
+                // Only the exact Process launched by this controller can be terminated.
+                // A hung interpreter cannot run a signal handler or drain its stdin.
+                Self.terminateUnresponsive(child)
+            } else {
+                Task.detached {
+                    for _ in 0..<40 where child.isRunning {
+                        try? await Task.sleep(for: .milliseconds(50))
+                    }
+                    if child.isRunning { child.terminate() }
+                    try? await Task.sleep(for: .seconds(1))
+                    Self.terminateUnresponsive(child)
                 }
-                if child.isRunning { child.terminate() }
             }
         }
         process = nil
+    }
+
+    private static func terminateUnresponsive(_ child: Process) {
+        if child.isRunning, child.processIdentifier > 1 {
+            _ = Darwin.kill(child.processIdentifier, SIGKILL)
+        }
+    }
+
+    /// Independent of normal request capacity. Do not let cancelling a UI task
+    /// cancel an emergency stop already dispatched to the owned child.
+    func stopNow() async throws {
+        guard authenticated else { throw IPCError.offline }
+        if let stopping { return try await stopping.value }
+        let current = epoch
+        stopped = true
+        stopGeneration += 1
+        let work = Task(priority: .high) { [self] in
+            guard current == epoch else { throw IPCError.offline }
+            do {
+                _ = try await request(
+                    "stop", Empty(), as: Empty.self, timeout: .milliseconds(750), emergency: true)
+            } catch {
+                if current == epoch {
+                    disconnect(force: true)
+                    await sink(.disconnected)
+                }
+                throw error
+            }
+        }
+        stopping = work
+        defer { if epoch == current { stopping = nil } }
+        try await work.value
+    }
+
+    func rearm() async throws {
+        guard stopping == nil else { throw IPCError.busy }
+        let current = epoch
+        let attempt = stopGeneration
+        _ = try await call("reset_stop", Empty(), as: Empty.self)
+        guard current == epoch, stopping == nil, attempt == stopGeneration else {
+            throw CancellationError()
+        }
+        stopped = false
     }
 
     public func shutdown() async {
@@ -161,14 +221,20 @@ public actor EngineClient {
         _ method: String, _ params: P, as type: R.Type, timeout: Duration = .seconds(8)
     ) async throws -> R {
         guard authenticated else { throw IPCError.offline }
+        if stopped
+            && ["start", "resume", "approve", "followup", "bind_value", "learn", "play_workflow"]
+                .contains(method)
+        {
+            throw IPCError.rejected(409, "Emergency stop is on.")
+        }
         return try await request(method, params, as: type, timeout: timeout)
     }
 
     private func request<P: Encodable & Sendable, R: Decodable & Sendable>(
-        _ method: String, _ params: P, as type: R.Type, timeout: Duration
+        _ method: String, _ params: P, as type: R.Type, timeout: Duration, emergency: Bool = false
     ) async throws -> R {
         guard let transport else { throw IPCError.offline }
-        guard pending.count < 64 else { throw IPCError.busy }
+        guard pending.count < 64 || emergency else { throw IPCError.busy }
         nextId += 1
         let id = nextId
         var frame = try Wire.encode(Outgoing(id: id, method: method, params: params))
@@ -182,7 +248,11 @@ public actor EngineClient {
                     fail(id, error: IPCError.timedOut)
                 }
                 pending[id] = Flight(response: continuation, timer: timer)
-                do { try transport.submit(frame) } catch { fail(id, error: error) }
+                do {
+                    try transport.submit(frame, emergency: emergency) { [weak self] in
+                        Task { await self?.fail(id, error: CancellationError()) }
+                    }
+                } catch { fail(id, error: error) }
             }
         } onCancel: {
             Task { await self.fail(id, error: CancellationError()) }

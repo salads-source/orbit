@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 import struct
 import sys
 import tempfile
+import weakref
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -209,3 +211,17 @@ async def test_closing_inflight_lease_prevents_reuse(pair: tuple[BrowserHub, Hos
         await pending
     with pytest.raises(TargetLost):
         hub.bind(target, "other")
+
+
+async def test_idle_connection_releases_raw_observation(pair: tuple[BrowserHub, Host]) -> None:
+    hub, host = pair
+    lease = hub.bind("chrome:" + host.bid, "observe-once")
+    pending = asyncio.create_task(lease.observe())
+    request = Command.model_validate_json(await host.read())
+    await host.reply(request, view(host).model_dump())
+    observed = await pending
+    frame = weakref.ref(observed)
+    del pending, observed
+    await asyncio.sleep(0)
+    gc.collect()
+    assert hub.connected and frame() is None

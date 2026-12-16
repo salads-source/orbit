@@ -36,15 +36,15 @@ struct FileRequest: Encodable, Sendable {
         self.text = operation.needsText ? text : nil
     }
 }
-private struct FolderRequest: Encodable, Sendable { let folder: String }
-private struct TaskPath: Encodable, Sendable {
+struct FolderRequest: Encodable, Sendable { let folder: String }
+struct TaskPath: Encodable, Sendable {
     let folder: String
     let taskId: String
     var checkpointId: String?
 }
-private struct Review: Decodable, Sendable { let nonce, description: String }
-private struct Reviewed: Encodable, Sendable { let nonce: String; let allow: Bool }
-private struct Groups: Decodable, Sendable {
+struct Review: Decodable, Sendable { let nonce, description: String }
+struct Reviewed: Encodable, Sendable { let nonce: String; let allow: Bool }
+struct Groups: Decodable, Sendable {
     struct Checkpoint: Decodable, Identifiable, Sendable { let id: String; let position: Int }
     struct Group: Decodable, Identifiable, Sendable {
         let id: String
@@ -97,6 +97,15 @@ struct FilePane: View {
             history
         }
         Color.clear.frame(height: 0)
+            .onAppear {
+                guard let sample = studio.libraryFixtureFolder,
+                    FileManager.default.fileExists(atPath: sample.path)
+                else { return }
+                setFolder(sample.path)
+                source = "notes.txt"
+                destination = "reviewed.txt"
+                refresh()
+            }
             .onChange(of: studio.emergency) { _, emergency in
                 if emergency { proposal = nil; content = "" }
             }
@@ -127,10 +136,14 @@ struct FilePane: View {
         }
         VStack(alignment: .leading, spacing: 10) {
             if action.needsSource {
-                TextField("Existing relative path", text: $source)
+                LabeledContent("Existing file") {
+                    TextField("Existing relative path", text: $source)
+                }
             }
             if action.needsDestination {
-                TextField("Unused relative path", text: $destination)
+                LabeledContent("Destination") {
+                    TextField("Unused relative path", text: $destination)
+                }
             }
             if action.needsText {
                 TextField(

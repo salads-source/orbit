@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import CryptoKit
 import Foundation
 import OrbitCapture
 import OrbitCore
@@ -12,7 +13,7 @@ public actor NativeSession {
     private var window: AXUIElement?
     private var pid: pid_t?
     private var generation = 0
-    private var hasImage = false
+    private var imageDigest: SHA256.Digest?
     private var absenceObserved = false
 
     public init(
@@ -57,7 +58,7 @@ public actor NativeSession {
 
     public func observe(shareImage: Bool) async throws -> RawView {
         let epoch = try gate.begin()
-        hasImage = false
+        imageDigest = nil
         guard let tree = try read(epoch) else {
             return RawView(
                 target: wireTarget, generation: generation, fingerprint: "not-running",
@@ -66,7 +67,9 @@ public actor NativeSession {
                 source: "accessibility")
         }
         let image: ImageObservation?
-        if shareImage {
+        // An incomplete AX tree may be missing a secure field outside the
+        // traversal budget. Do not expose image pixels from an incomplete tree.
+        if shareImage && !tree.clipped {
             image = try await capture.capture(tree.identity)
             guard let fresh = try read(epoch), fresh.fingerprint == tree.fingerprint else {
                 throw UserIssue("The window changed during capture.")
@@ -75,7 +78,7 @@ public actor NativeSession {
             image = nil
         }
         try gate.check(epoch)
-        hasImage = image != nil
+        imageDigest = image.map { SHA256.hash(data: Data($0.encoded.utf8)) }
         return RawView(
             target: wireTarget, generation: generation, fingerprint: tree.fingerprint,
             width: Int(tree.frame.width.rounded()), height: Int(tree.frame.height.rounded()),
@@ -113,8 +116,16 @@ public actor NativeSession {
             control = current
             bounds = rect.intersection(tree.frame)
         } else if let x = action.target?.x, let y = action.target?.y,
-            action.target?.type == .point, hasImage, gate.allowVisual
+            action.target?.type == .point, let imageDigest, gate.allowVisual
         {
+            guard x.isFinite, y.isFinite, x >= 0, y >= 0,
+                x < tree.frame.width, y < tree.frame.height,
+                let current = try await capture.capture(tree.identity),
+                SHA256.hash(data: Data(current.encoded.utf8)) == imageDigest,
+                let confirmed = try read(epoch), confirmed.fingerprint == fingerprint
+            else {
+                throw UserIssue("The visual target changed. Review a fresh observation.")
+            }
             control = nil
             bounds = CGRect(x: tree.frame.minX + x - 1, y: tree.frame.minY + y - 1, width: 2, height: 2)
         } else {

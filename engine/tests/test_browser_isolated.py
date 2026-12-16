@@ -130,3 +130,22 @@ async def test_three_isolated_agents_cancel_one() -> None:
             assert item(await backends[i].observe(), "search") == f"Search: {i}"
     finally:
         await asyncio.gather(*(backend.close() for backend in backends))
+
+
+async def test_partial_accessibility_roles_no_hidden_ax_text(desk: PlaywrightBackend) -> None:
+    first = await desk.observe()
+    assert (
+        await act(desk, first, "navigate", value=DEMO + "/accessibility.html")
+    ).verified == "VERIFIED"
+    observed = await desk.observe()
+    assert observed.image
+    roles = {entry.text: entry.role for entry in observed.elements}
+    assert roles["47"] == "slider"
+    assert roles["Task progress"] == "progressbar"
+    assert roles["Capacity"] == "meter"
+    assert roles["Advanced options"] == "button"
+    assert roles["66"] == "range"
+    assert "PRIVATE" not in observed.model_dump_json()
+    assert all(entry.text == "" for entry in observed.elements if entry.sensitive)
+    fresh = await desk.observe()
+    assert fresh.fingerprint == observed.fingerprint

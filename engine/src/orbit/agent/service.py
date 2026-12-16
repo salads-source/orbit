@@ -7,7 +7,7 @@ from pathlib import Path
 from time import monotonic
 
 from orbit.agent.loop import Runner
-from orbit.agent.sharing import BindValue, Share, bind_value, transfer
+from orbit.agent.sharing import BindValue, Share, bind_value, transfer, withdraw
 from orbit.agent.state import TERMINAL
 from orbit.agent.task import Task
 from orbit.browser import BrowserHub, ChromeBackend, PlaywrightBackend
@@ -126,7 +126,9 @@ class Service:
         return snap
 
     def _scope(self, spec: Run, replay: Replay | None) -> None:
-        if spec.target.startswith("native:"):
+        if spec.target.startswith(("native:", "display:")):
+            if replay:
+                raise Fault("Choose a permitted browser target for this workflow.")
             return
         if spec.target.startswith("chrome:"):
             origin = next(
@@ -184,6 +186,14 @@ class Service:
 
     def task_control(self, method: str, p: Ref) -> None:
         pool = self.pool
+        if method == "forget_context":
+            task = pool.tasks.get(p.id)
+            if task and task.state not in TERMINAL:
+                raise Fault("Use the privacy editor or revoke this active task.")
+            withdraw(pool, p.id)
+            if task:
+                task.forget_context()
+            return
         t = pool.get(p.id)
         if isinstance(p, Followup):
             control = CONTROLS.get(normalise(p.goal))
@@ -202,6 +212,7 @@ class Service:
             t.replay = None
             t.draft.discard()
             t.last_verified = ""
+            t.rechecking = False
             t.attempts.clear()
             pool.resume(t)
         elif isinstance(p, UpdatePolicy):
@@ -211,17 +222,12 @@ class Service:
             updated.check_scope()
             self._scope(updated, None)
             pool.halt(t, "Privacy settings changed. Review and resume.")
+            withdraw(pool, t.id)
             t.spec = updated
             t.grant.spec = updated
-            t.vault.clear()
+            t.forget_context()
             t.filter = t.filter.reconfigure(p.policy)
             t.vault = PlaceholderVault(t.id, t.filter)
-            t.history.clear()
-            t.context.clear()
-            t.replay = None
-            t.draft.discard()
-            t.attempts.clear()
-            t.last_verified = ""
             t.goal = t.filter.redact(t.goal)
             if isinstance(t.backend, Native):
                 t.backend.share = p.policy.share_image
@@ -237,6 +243,8 @@ class Service:
         elif method == "resume":
             pool.resume(t)
         elif method == "revoke":
+            withdraw(pool, t.id)
+            t.forget_context()
             pool.revoke(t)
         elif method == "cancel":
             pool.halt(t, "Cancelled", True)
@@ -354,6 +362,7 @@ class Service:
             await self.files.purge()
             for task_id, t in list(self.pool.tasks.items()):
                 if t.state in TERMINAL:
+                    withdraw(self.pool, task_id)
                     self.pool.tasks.pop(task_id)
             await self.db.purge()
         self.recovery_notice = ""

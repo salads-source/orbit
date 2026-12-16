@@ -20,7 +20,7 @@ from orbit.execution.permission import READ, Denied, Proposal, capabilities, des
 from orbit.execution.verification import includes_text
 from orbit.observation.buffer import Frame
 from orbit.planner.local import command
-from orbit.privacy import Classified, PlaceholderVault, PrivacyBlocked
+from orbit.privacy import Classified, PlaceholderVault, PrivacyBlocked, SanitizedObservation
 from orbit.storage.db import Store
 from orbit.workflows.recipe import Invalidation
 
@@ -57,9 +57,23 @@ class Runner:
                 except (TimeoutError, ValueError, TargetLost):
                     raw = raw.model_copy(update={"image": None})
             t.grant.check()
-            safe = await asyncio.to_thread(t.filter.sanitize, raw, observation_id or uuid4().hex)
+            privacy, flow, goal, history = t.filter, t.flow, t.goal, list(t.context)
+
+            def prepare() -> tuple[SanitizedObservation, str]:
+                view = privacy.sanitize(raw, observation_id or uuid4().hex)
+                instruction = privacy.redact(goal)
+                observed = Classified("", frozenset(view["labels"]))
+                flow.check_local(
+                    observed, flow.derive(instruction), *(flow.derive(s) for s in history)
+                )
+                return view, instruction
+
+            safe, filtered_goal = await asyncio.to_thread(prepare)
+            t.grant.check()
+            if privacy is not t.filter or goal != t.goal:
+                raise Stale("This observation is no longer current.")
             safe["available_actions"] = sorted(capabilities(t.spec, t.backend.capabilities))
-            t.goal = t.filter.redact(t.goal)
+            t.goal = filtered_goal
             previous = t.buffer.recent[-1] if t.buffer.recent else None
             frame = t.buffer.append(raw, safe, self.resources.versions[t.resource])
         if (
@@ -82,6 +96,18 @@ class Runner:
         t.clear_proposal()
         async with self.resources.reserve([t.resource], write=False):
             frame = await self.observe(t, pending.action.observation_id if pending else None)
+        if t.rechecking:
+            # A previously verified step left an explicit local condition unsatisfied.
+            # Resume may inspect this binding, never repeat the step or call the planner.
+            t.stats["completion_rechecks"] = t.stats.get("completion_rechecks", 0) + 1
+            if t.last_action and t.verifier.matches(frame):
+                t.rechecking = False
+                t.move(State.COMPLETED, "Required text is visible in the permitted view.")
+            else:
+                t.move(
+                    State.WAITING_FOR_USER, "Required text is still missing. Recheck when ready."
+                )
+            return
         if trigger and trigger.when_visible and not includes_text(frame, trigger.when_visible):
             t.next_check = t.buffer.next_delay
             t.move(State.WAITING_FOR_EVENT, "Waiting for text in the permitted view")
@@ -157,8 +183,9 @@ class Runner:
             t.move(State.COMPLETED, summary)
         else:
             t.stats["unverified_completions"] = t.stats.get("unverified_completions", 0) + 1
+            t.rechecking = outcome == "FAILED"
             message = (
-                "The expected text is missing from the permitted view. Check the target."
+                "The expected text is missing. Recheck when ready without repeating the action."
                 if outcome == "FAILED"
                 else "Completion is unverified. Check the target or give a more specific instruction."
             )
@@ -183,7 +210,7 @@ class Runner:
             return local
         t.grant.check()
         if t.spec.provider.remote or (t.spec.decision and t.spec.decision.remote):
-            contents = [t.goal, *t.context, *(e["text"] for e in frame.view["elements"])]
+            contents = [t.goal, *t.context]
 
             def validate_outbound() -> None:
                 taint = Classified("", frozenset(frame.view.get("labels", [])))
@@ -193,23 +220,15 @@ class Runner:
             t.grant.check()
         with timing(t, "planning_ms"):
             if t.decider:
-                advisory = await t.decider.decide(t.goal, frame.view, list(t.context))
+                with t.budget.call(t.decider):
+                    advisory = await t.decider.decide(t.goal, frame.view, list(t.context))
                 if advisory.possibly_stale:
                     raise Stale("Decision model requested a fresh view")
                 if advisory.risk == "review":
                     t.stats["risk_flags"] = t.stats.get("risk_flags", 0) + 1
             t.grant.check()
-            a = await t.planner.plan(t.goal, frame.view, list(t.context))
-        if (
-            sum(
-                p.metrics.get(k, 0)
-                for p in (t.planner, t.decider)
-                if p
-                for k in ("input_tokens", "output_tokens")
-            )
-            > t.spec.max_tokens
-        ):
-            raise Denied("Token budget reached.")
+            with t.budget.call(t.planner):
+                a = await t.planner.plan(t.goal, frame.view, list(t.context))
         return a
 
     async def dispatch(self, t: Task, frame: Frame, a: Action, *, confirmed: bool) -> None:
@@ -225,46 +244,48 @@ class Runner:
             if frame.signature != current.signature or frame.view != current.view:
                 raise Stale("The visible controls changed")
             t.grant.validate(a, current.view, t.backend.capabilities)
-            t.move(State.EXECUTING, "Executing " + a.action.replace("_", " "))
-            action_id = uuid4().hex
-            before = current.version
-            parents = [t.last_action] if t.last_action else []
-            await self.db.append(
-                t.id, action_id, t.resource_id, a.action, before, before, parents=parents
-            )
-            t.grant.check()
+            with timing(t, "dispatch_ms"):
+                t.move(State.EXECUTING, "Executing " + a.action.replace("_", " "))
+                action_id = uuid4().hex
+                before = current.version
+                parents = [t.last_action] if t.last_action else []
+                await self.db.append(
+                    t.id, action_id, t.resource_id, a.action, before, before, parents=parents
+                )
+                t.grant.check()
             t.in_flight = write
             try:
-                with timing(t, "dispatch_ms"):
-                    if a.action == "wait":
-                        t.move(State.WAITING_FOR_EVENT, "Waiting for a change")
+                if a.action == "wait":
+                    t.move(State.WAITING_FOR_EVENT, "Waiting for a change")
+                    with timing(t, "event_wait_ms"):
                         await asyncio.sleep(t.buffer.next_delay)
-                        result = Receipt(verified="VERIFIED", detail="Wait elapsed")
-                    elif a.action in {"read", "extract"}:
-                        result = Receipt(
-                            verified="VERIFIED" if current.view["elements"] else "INCONCLUSIVE",
-                            detail="Read visible controls",
+                    result = Receipt(verified="VERIFIED", detail="Wait elapsed")
+                elif a.action in {"read", "extract"}:
+                    result = Receipt(
+                        verified="VERIFIED" if current.view["elements"] else "INCONCLUSIVE",
+                        detail="Read visible controls",
+                    )
+                else:
+                    execute = a
+                    if t.vault.contains(a.value or ""):
+                        execute = a.model_copy(
+                            update={
+                                "value": t.vault.resolve(
+                                    a,
+                                    task_id=t.id,
+                                    target=t.spec.target,
+                                    origin=current.view["origin"],
+                                    confirmed=confirmed,
+                                )
+                            }
                         )
-                    else:
-                        execute = a
-                        if t.vault.contains(a.value or ""):
-                            execute = a.model_copy(
-                                update={
-                                    "value": t.vault.resolve(
-                                        a,
-                                        task_id=t.id,
-                                        target=t.spec.target,
-                                        origin=current.view["origin"],
-                                        confirmed=confirmed,
-                                    )
-                                }
-                            )
-                        try:
+                    try:
+                        with timing(t, "application_ms"):
                             result = await t.backend.execute(
                                 execute, current.generation, current.fingerprint
                             )
-                        finally:
-                            del execute
+                    finally:
+                        del execute
             except Stale:
                 t.in_flight = False
                 await self.db.append(

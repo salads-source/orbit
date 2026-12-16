@@ -92,6 +92,10 @@ public struct Onboarding: View {
                 "If you choose a remote model, it can receive the instruction, filtered observations and recent context. Its terms and usage costs apply."
             )
             InstructionRow(
+                "mic", "Voice input",
+                "Speech stays on this Mac unless you separately allow Apple network recognition for the session. A sent transcript becomes a task instruction."
+            )
+            InstructionRow(
                 "internaldrive", "Stored locally",
                 "Credentials belong in Keychain. A local journal stores filtered action records. Remove them in Storage settings."
             )

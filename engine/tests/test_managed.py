@@ -96,3 +96,101 @@ async def test_label_transfer_requires_explicit_grant_and_audit(app):
     audit = await app.dispatch("transfers", {})
     assert [row["allowed"] for row in audit["entries"]] == [1, 0, 0]
     assert "Save" not in str(audit)
+
+
+async def send_button(app, source, destination):
+    return await app.dispatch(
+        "share",
+        {
+            "id": source.id,
+            "recipient_id": destination.id,
+            "approved": True,
+            "observation_id": source.buffer.recent[-1].view["observation_id"],
+            "element_id": "button",
+        },
+    )
+
+
+async def test_forget_completed_context_withdraws_transitive_shares_only(app):
+    source, second, third, independent = [await ask(app) for _ in range(4)]
+    await app.dispatch("approve", {"id": source.id, "nonce": source.proposal.nonce, "allow": True})
+    await until(source, State.COMPLETED)
+    for task in (second, third):
+        await app.dispatch("pause", {"id": task.id})
+    await send_button(app, source, second)
+    await app.dispatch("resume", {"id": second.id})
+    await until(second, State.WAITING_FOR_USER)
+    await send_button(app, second, third)
+    assert third.context_sources == {source.id, second.id}
+    await app.dispatch("resume", {"id": third.id})
+    await until(third, State.WAITING_FOR_USER)
+    nonce = independent.proposal.nonce
+    original_id = source.buffer.recent[-1].view["observation_id"]
+    await app.dispatch("forget_context", {"id": source.id})
+    assert source.state == State.COMPLETED and source.grant.revoked
+    assert not source.history and not source.buffer.recent
+    for task in (second, third):
+        assert task.state == State.PAUSED and "withdrawn" in task.summary
+        assert (
+            not task.context
+            and not task.context_sources
+            and not task.proposal
+            and not task.buffer.recent
+        )
+    assert independent.proposal.nonce == nonce and independent.buffer.recent
+    with pytest.raises(Fault):
+        await app.dispatch(
+            "share",
+            {
+                "id": source.id,
+                "recipient_id": third.id,
+                "approved": True,
+                "observation_id": original_id,
+                "element_id": "button",
+            },
+        )
+    assert [r["allowed"] for r in (await app.dispatch("transfers", {}))["entries"]] == [0, 1, 1]
+
+
+async def test_policy_change_rejects_sharing_loop_and_retires_derived_data(app):
+    a, b = await ask(app), await ask(app)
+    await app.dispatch("pause", {"id": b.id})
+    await send_button(app, a, b)
+    await app.dispatch("resume", {"id": b.id})
+    await until(b, State.WAITING_FOR_USER)
+    await app.dispatch("pause", {"id": a.id})
+    with pytest.raises(Fault, match="cycle"):
+        await send_button(app, b, a)
+    await app.dispatch("update_policy", {"id": a.id, "policy": {"hidden_ids": ["button"]}})
+    assert b.state == State.PAUSED and not b.context and not b.buffer.recent
+    assert not b.proposal
+    with pytest.raises(Fault):
+        await app.dispatch("forget_context", {"id": b.id})
+
+
+async def test_disabling_detector_does_not_grant_local_access(app):
+    async def attempt(labels):
+        t = Task(
+            Run(
+                goal="Read",
+                mode="guide",
+                target="native:fixture",
+                policy={"categories": []},
+                labels=labels,
+            ),
+            app.control.changed,
+        )
+        backend = Form()
+        backend.received = "sample@example.invalid"
+        t.backend = backend
+        app.pool.submit(t)
+        return t
+
+    denied = await attempt(["PUBLIC"])
+    permitted = await attempt(["PUBLIC", "PERSONAL"])
+    await until(denied, State.COMPLETED)
+    assert "sample@example" not in str(denied.snapshot())
+    assert [e["id"] for e in denied.snapshot()["preview"]["elements"]] == ["button"]
+    await until(permitted, State.COMPLETED)
+    assert "sample@example.invalid" in str(permitted.snapshot()["preview"])
+    assert "PERSONAL" in permitted.snapshot()["preview"]["labels"]

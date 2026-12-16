@@ -253,9 +253,28 @@ private struct StoragePanel: View {
                         try await Whisper.removeAllModels()
                         studio.damagedPreferences = false
                         studio.preferences = Preferences()
+                        studio.mode = .dryRun
+                        studio.target = "demo"
+                        studio.address = ""
+                        studio.draft = ""
+                        studio.verifyText = ""
+                        studio.showVerification = false
+                        studio.followup = nil
+                        studio.activeCommand = nil
+                        studio.selected = nil
+                        studio.pendingRemote = nil
+                        studio.confirmRemote = false
                         studio.labels = ["PUBLIC"]
                         studio.externalLabels = ["PUBLIC"]
                         studio.customPatterns = ""
+                        studio.displaySelection = nil
+                        studio.displayLayouts.removeAll()
+                        studio.displayTitles.removeAll()
+                        studio.applicationURL = nil
+                        studio.nativeApp = nil
+                        studio.nativeName = nil
+                        studio.nativeWindowId = nil
+                        studio.windows.removeAll()
                         studio.activeScopes.removeAll()
                         studio.runPolicy.removeAll()
                         studio.setupStep = 0

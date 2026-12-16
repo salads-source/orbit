@@ -2,6 +2,9 @@ import CryptoKit
 import Foundation
 
 public struct Profile: Codable, Equatable, Sendable {
+    public var options: VendorOptionsPayload? = nil
+    public var inputUsdPerMillion: Double? = nil
+    public var outputUsdPerMillion: Double? = nil
     public var model = ""
     public var endpoint = ""
     public var vision = false
@@ -55,6 +58,7 @@ public struct Profile: Codable, Equatable, Sendable {
 
     public func problem(kind: ProviderKind, localOnly: Bool) -> String? {
         if kind == .mock { return nil }
+        if let issue = vendorProblem(kind: kind) { return issue }
         if model.isEmpty || model.count > 256 || model.contains(where: \.isWhitespace) {
             return "Enter a model identifier in Models."
         }
@@ -82,6 +86,9 @@ public struct Profile: Codable, Equatable, Sendable {
             kind: kind, model: model, endpoint: endpoint.isEmpty ? nil : endpoint,
             apiKey: key, allowRemote: !isLocal(kind), vision: vision, stream: stream)
         provider.structured = structured
+        provider.options = options
+        provider.inputUsdPerMillion = inputUsdPerMillion
+        provider.outputUsdPerMillion = outputUsdPerMillion
         return provider
     }
 }
@@ -93,6 +100,7 @@ public struct UserIssue: LocalizedError, Sendable {
 }
 
 public struct MaskSet: Codable, Equatable, Sendable {
+    public var displayLayout: String?
     public var rectangles: [Rect] = []
     public var hidden: [String] = []
     public var enabled = true
@@ -103,6 +111,7 @@ public struct MaskSet: Codable, Equatable, Sendable {
 }
 
 public struct Preferences: Codable, Sendable, Equatable {
+    public var maxCostUsd: Double? = nil
     public var onboarded = false
     public var localOnly = true
     public var decision: ProviderKind?

@@ -86,11 +86,14 @@ class TextFilter:
                 if len(self._protected) > 65536:
                     raise PrivacyBlocked("The private word budget was exceeded")
 
-    def retain_values_from(self, other: TextFilter) -> None:
+    def retain_values_from(self, other: TextFilter, *, retain_masks: bool) -> None:
         """A policy change may remove a manual mask, never reveal a local value."""
         self._key = other._key
         self._value_parts = other._value_parts.copy()
         self._value_words = other._value_words.copy()
+        if retain_masks:
+            self._protected = other._protected.copy()
+            self._prefixes = other._prefixes.copy()
 
     def protect_value(self, value: str) -> None:
         # A resolved field can later be rendered under a prefix, truncated by

@@ -84,7 +84,7 @@ class Library:
         records = await self.db.rows("SELECT recipe FROM workflows WHERE id=?", p.workflow_id)
         if not records:
             raise Fault("That workflow was deleted.")
-        if p.request.target.startswith("native:"):
+        if p.request.target.startswith(("native:", "display:")):
             raise Fault("Workflows require a browser target.")
         recipe = Recipe.model_validate_json(records[0]["recipe"])
         return Replay(recipe, p.arguments, p.repair, p.start_at, p.when_visible)

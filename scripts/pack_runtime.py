@@ -30,9 +30,7 @@ IGNORED = {"__pycache__", ".DS_Store", ".pytest_cache", ".mypy_cache", ".ruff_ca
 
 def copy(source: Path, destination: Path) -> None:
     if source.is_symlink() or not source.is_file() or destination.exists():
-        raise ValueError(
-            f"Expected a regular file and a new destination for {source.name}"
-        )
+        raise ValueError(f"Expected a regular file and a new destination for {source.name}")
     destination.parent.mkdir(exist_ok=True, parents=True)
     shutil.copyfile(source, destination)
     os.chmod(destination, 0o755 if os.access(source, os.X_OK) else 0o644)
@@ -64,11 +62,7 @@ def install_wheels(runtime: Path) -> None:
         for member in wheel.files:
             relative = Path(member)
             # RECORD can reference the console scripts above site-packages.
-            if (
-                ".." in relative.parts
-                or relative.is_absolute()
-                or relative.suffix == ".pyc"
-            ):
+            if ".." in relative.parts or relative.is_absolute() or relative.suffix == ".pyc":
                 continue
             if relative.name in {"REQUESTED", "INSTALLER", "direct_url.json", "RECORD"}:
                 continue
@@ -77,9 +71,7 @@ def install_wheels(runtime: Path) -> None:
                 raise RuntimeError("Wheel references a file outside site-packages")
             if member.hash and member.hash.mode == "sha256":
                 with source.open("rb") as handle:
-                    value = base64.urlsafe_b64encode(
-                        hashlib.file_digest(handle, "sha256").digest()
-                    )
+                    value = base64.urlsafe_b64encode(hashlib.file_digest(handle, "sha256").digest())
                 if value.rstrip(b"=").decode() != member.hash.value:
                     raise RuntimeError(f"Installed wheel file has changed: {relative}")
             if relative.name.lower().startswith(("license", "licence")):
@@ -87,9 +79,7 @@ def install_wheels(runtime: Path) -> None:
             copy(source, runtime / SITE / relative)
         if not notices:
             raise RuntimeError(f"No license notice found for {name}")
-    (runtime / "packages.json").write_text(
-        json.dumps(versions, indent=2, sort_keys=True) + "\n"
-    )
+    (runtime / "packages.json").write_text(json.dumps(versions, indent=2, sort_keys=True) + "\n")
 
 
 def stage(root: Path) -> None:
@@ -122,6 +112,8 @@ def stage(root: Path) -> None:
         "fixtures/browser": {".html", ".txt", ".css", ".js"},
         "extension/dist": {".json", ".html", ".css", ".js", ".png"},
         "docs": {".md"},
+        "shared/protocol": {".md"},
+        "shared/schemas": {".json"},
     }.items():
         for source in sorted((ROOT / location).rglob("*")):
             path = source.relative_to(ROOT)
@@ -135,12 +127,20 @@ def stage(root: Path) -> None:
         "engine/launch.py",
         "engine/uv.lock",
         "extension/manifest.json",
+        "extension/package-lock.json",
+        "docs/images/agents-light.png",
+        "docs/images/command.png",
+        "docs/images/masked.png",
+        "benchmarks/results/macos-arm64.json",
         "README.md",
         "LICENSE",
         "THIRD_PARTY.md",
         "PRIVACY.md",
         "SECURITY.md",
         "ARCHITECTURE.md",
+        "IMPLEMENTATION_STATUS.md",
+        "ROADMAP.md",
+        "BENCHMARKS.md",
     ):
         copy(ROOT / path, root / path)
     # Confirm that Python finds its new stdlib and dependencies in isolation.
@@ -167,9 +167,7 @@ def stage(root: Path) -> None:
         check=True,
         cwd=root,
     )
-    print(
-        f"Staged CPython {platform.python_version()} and {len(packages())} locked distributions"
-    )
+    print(f"Staged CPython {platform.python_version()} and {len(packages())} locked distributions")
 
 
 if __name__ == "__main__":

@@ -52,6 +52,14 @@ import SwiftUI
             windows.fit(windows.command, position: true)
             try await render(windows.command, "command", output)
             try inspectCommand(windows.command)
+            studio.pickingDisplays = true
+            try await settle()
+            guard let scope = windows.command.attachedSheet else {
+                throw UserIssue("The read-only display picker did not open")
+            }
+            try await render(scope, "display-access", output)
+            studio.pickingDisplays = false
+            try await settle()
             windows.show(.dismissCommand)
             studio.draft = ""
             studio.testTranscript("Search for Orbit", final: true)
@@ -79,6 +87,7 @@ import SwiftUI
             try await render(windows.workspace, "agents-light", output)
             studio.preferences.appearance = .dark
             try await render(windows.workspace, "agents-dark", output)
+            try await studio.checkLibrary(in: temporary)
             for page in [Destination.privacy, .browser, .library, .diagnostics] {
                 studio.page = page
                 try await render(windows.workspace, page.rawValue.lowercased(), output)
@@ -93,6 +102,9 @@ import SwiftUI
             studio.preferences.appearance = .light
             studio.settings(.models)
             try await render(windows.settings, "models", output)
+            studio.preferences.provider = .openai
+            try await render(windows.settings, "model-provider", output)
+            studio.preferences.provider = .mock
             studio.setting = .voice
             try await render(windows.settings, "voice", output)
             studio.setting = .privacy
@@ -122,7 +134,7 @@ import SwiftUI
             try await settle()
             guard !studio.emergency else { throw UserIssue("Unable to rearm") }
             print(
-                "Native UI check passed: onboarding, empty workspace, command bar, synthetic partial and final transcripts, isolated demos, image and semantic masks, settings, two Escape presses and rearm."
+                "Native UI check passed: onboarding, empty workspace, command bar, synthetic partial and final transcripts, Return key, local text check, workflow replay, reversible files, image and semantic masks, settings, two Escape presses and rearm."
             )
             code = 0
         } catch {
@@ -139,17 +151,13 @@ import SwiftUI
     // Query the app's own accessibility objects directly. This never examines other windows.
     private func inspectCommand(_ window: NSWindow) throws {
         guard let root = window.contentView else { throw UserIssue("Command bar unavailable") }
-        var pending: [Any] = [root]
-        var labels = Set<String>()
-        var remaining = 250
-        while remaining > 0, let next = pending.popLast() {
-            remaining -= 1
-            guard let node = next as? any NSAccessibilityProtocol else { continue }
-            if let label = node.accessibilityLabel() { labels.insert(label) }
-            if let title = node.accessibilityTitle() { labels.insert(title) }
-            pending.append(contentsOf: node.accessibilityChildren() ?? [])
+        let label = Brand.name + " command bar"
+        guard window.accessibilityTitle() == label || root.accessibilityLabel() == label,
+            window.firstResponder is NSTextView
+        else {
+            throw UserIssue("The floating command bar has no accessible title or text focus.")
         }
-        print("Local command labels", labels.sorted(), "Text focus", window.firstResponder is NSTextView)
+        print("Command window accessibility title and instruction keyboard focus verified.")
     }
 
     private func privacyCheck(_ output: URL) async throws {
@@ -189,7 +197,19 @@ import SwiftUI
         editor.orderFront(nil)
         try await render(editor, "mask-editor", output)
         editor.orderOut(nil)
-        print("Vision OCR, black search pixels, hidden search and submit controls verified.")
+        studio.savePrivacy("demo", maskSet: set)
+        for _ in 0..<80 {
+            if studio.snapshot.tasks.allSatisfy({ $0.target != "demo" || $0.preview == nil }) { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard studio.problem == nil, studio.commandAgent?.id == masked.id,
+            studio.commandAgent?.preview == nil,
+            studio.snapshot.tasks.allSatisfy({ $0.target != "demo" || $0.preview == nil })
+        else {
+            throw UserIssue("A completed preview survived a privacy policy change.")
+        }
+        studio.status = nil
+        print("Vision OCR, black search pixels, hidden elements and preview retirement verified.")
     }
 
     private func settle() async throws {
@@ -199,6 +219,9 @@ import SwiftUI
     private func waitForTask(mode: Mode) async throws {
         for _ in 0..<150 {
             if let issue = studio.problem { throw UserIssue(issue) }
+            if let task = studio.commandAgent, task.mode == mode, task.state == .paused {
+                throw UserIssue("Task paused: " + task.summary)
+            }
             if let task = studio.commandAgent, task.mode == mode, task.state.isTerminal {
                 guard task.state == .completed, task.preview != nil else {
                     throw UserIssue("Task failed: " + task.summary)
@@ -207,7 +230,10 @@ import SwiftUI
             }
             try await Task.sleep(for: .milliseconds(100))
         }
-        throw UserIssue("No terminal task in 15 s")
+        let current = studio.commandAgent?.state.rawValue ?? "none"
+        throw UserIssue(
+            "No terminal task in 15 s (\(mode.rawValue), current \(current), connection \(studio.connection.rawValue), \(studio.status ?? "no status"))"
+        )
     }
 
     private func render(_ window: NSWindow, _ name: String, _ output: URL) async throws {

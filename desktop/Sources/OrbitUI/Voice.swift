@@ -235,6 +235,8 @@ struct VoiceSettings: View {
                 "Apple Speech may send your voice to Apple servers for transcription. Orbit cannot remove personal details from raw speech. You can turn this off at any time."
             )
         }
+        .onChange(of: studio.preferences.whisperModel) { _, _ in studio.cancelVoice() }
+        .onChange(of: studio.preferences.speechLocale) { _, _ in studio.cancelVoice() }
         .onChange(of: studio.preferences.useWhisper) { _, _ in
             studio.cancelVoice()
             studio.appleSpeechNetwork = false

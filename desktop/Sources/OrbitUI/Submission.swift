@@ -1,11 +1,13 @@
 import AppKit
 import OrbitAccessibility
+import OrbitCapture
 import OrbitCore
 import OrbitIPC
 import UniformTypeIdentifiers
 
 extension Studio {
     public var supportedModes: [Mode] {
+        if target.hasPrefix("display:") { return [.dryRun, .guide] }
         if target.hasPrefix("native:") { return [.dryRun, .guide, .background, .companion] }
         if target.hasPrefix("chrome:") { return [.dryRun, .guide, .background] }
         return [.dryRun, .guide, .autonomous]
@@ -37,7 +39,9 @@ extension Studio {
             if exclude {
                 self.preferences.excludedApps.insert(bundle)
                 for task in self.snapshot.tasks
-                where !task.state.isTerminal && task.target == "native:" + bundle {
+                where !task.state.isTerminal
+                    && (task.target == "native:" + bundle || task.target.hasPrefix("display:"))
+                {
                     self.control(.revoke, task.id)
                 }
             } else if bundle != Brand.bundleIdentifier && !self.preferences.excludedApps.contains(bundle)
@@ -58,6 +62,10 @@ extension Studio {
 
     func targetName(_ id: String, task: Agent? = nil) -> String {
         if id == "demo" { return "Offline demo" }
+        if id.hasPrefix("display:") {
+            if let task { return displayTitles[task.id] ?? id }
+            return displaySelection?.title ?? "Choose displays"
+        }
         if id == "web" { return task?.preview?["origin"]?.string ?? "Isolated browser" }
         if id.hasPrefix("chrome:") {
             if let binding = snapshot.bindings.first(where: { $0.target == id }) {
@@ -89,6 +97,13 @@ extension Studio {
             throw UserIssue("Restore privacy settings in Storage before granting new access.")
         }
         if target == "demo" { return target }
+        if target.hasPrefix("display:") {
+            guard let selection = displaySelection, selection.target == target else {
+                throw UserIssue("Choose displays and included applications first.")
+            }
+            try selection.validate(preferences)
+            return target
+        }
         let origin: String
         if target.hasPrefix("chrome:") {
             guard let binding = snapshot.bindings.first(where: { $0.target == target }) else {
@@ -99,6 +114,21 @@ extension Studio {
             guard let bundle = nativeApp, "native:" + bundle == target,
                 !preferences.excludedApps.contains(bundle), bundle != Brand.bundleIdentifier
             else { throw UserIssue("Choose a permitted application.") }
+            if preferences.masks.contains(where: { key, value in
+                key.hasPrefix("display:") && value.enabled && value.count > 0
+            }) {
+                throw UserIssue(
+                    "A display mask cannot be projected onto a single window. Use the protected display scope."
+                )
+            }
+            if (!preferences.sites.isEmpty
+                || preferences.masks.contains(where: { key, value in
+                    key.hasPrefix("http") && value.enabled && value.count > 0
+                })),
+                DisplaySafety.isBrowser(bundle, registered: DisplaySafety.webHandlers)
+            {
+                throw UserIssue("Use an assigned Chrome tab to preserve your website restrictions.")
+            }
             return target
         } else if target == "web", let site = Self.webOrigin(address) {
             origin = site
@@ -149,10 +179,10 @@ extension Studio {
         }
     }
 
-    func savePrivacy(_ scope: String, maskSet: MaskSet) {
+    public func savePrivacy(_ scope: String, maskSet: MaskSet) {
         preferences.masks[scope] = maskSet.count > 0 ? maskSet : nil
         notify(
-            "Protection updated. Existing previews show the original filtered input. Run a new local preview to check your changes."
+            "Protection updated. Run a fresh local preview. Information already sent to other apps or providers cannot be recalled."
         )
         updateLivePolicies(scope: scope)
     }
@@ -163,8 +193,28 @@ extension Studio {
             run { [self] in _ = try await client.call("end_learning", Empty(), as: Empty.self) }
         }
         struct RefreshPolicy: Encodable, Sendable { let id: String; let policy: Policy }
-        for task in snapshot.tasks where !task.state.isTerminal {
-            guard let saved = activeScopes[task.id], scope == nil || saved == scope else { continue }
+        struct Forget: Encodable, Sendable { let id: String }
+        for task in snapshot.tasks {
+            guard let saved = activeScopes[task.id] else { continue }
+            let matching = scope == nil || saved == scope
+            let differentProjection =
+                !matching
+                && (task.target.hasPrefix("display:")
+                    || (scope?.hasPrefix("display:") == true && task.target.hasPrefix("native:"))
+                    || (scope?.hasPrefix("http") == true && task.target.hasPrefix("native:")))
+            guard matching || differentProjection else { continue }
+            if task.state == .completed {
+                let reference = Forget(id: task.id)
+                run { [self] in
+                    _ = try await client.call("forget_context", reference, as: Empty.self)
+                }
+                continue
+            }
+            guard !task.state.isTerminal else { continue }
+            if differentProjection {
+                control(.revoke, task.id)
+                continue
+            }
             native.halt(task.id)
             var updated = policy(target: task.target, scope: saved)
             // A new image permission requires a fresh start and destination review.
@@ -218,6 +268,10 @@ extension Studio {
             ? "Read" : demo ? "Search for Orbit" : draft.trimmingCharacters(in: .whitespacesAndNewlines)
         if !local && controlPhrase(goal) { draft = ""; return }
         guard canDispatch, !goal.isEmpty else { return }
+        if !local && followup == nil && target.hasPrefix("display:") && !remoteRecipients.isEmpty {
+            problem = "Display observation requires a local planner and local decision model."
+            return
+        }
         let context = CommandScope(self)
         if allowRemote {
             let approved = pendingRemote
@@ -260,6 +314,7 @@ extension Studio {
             return
         }
         let chosen = nativeSelection
+        let display = target.hasPrefix("display:") ? displaySelection : nil
         let previous = cancellationGeneration
         let revision = policyRevision
         launching = true
@@ -270,17 +325,27 @@ extension Studio {
                     throw UserIssue("Choose an application and allow Accessibility in Permissions.")
                 }
             }
+            if target.hasPrefix("display:") {
+                guard let display, display.target == target, display == displaySelection,
+                    mode == .guide || mode == .dryRun
+                else {
+                    throw UserIssue("Display capture supports Guide and Dry run only.")
+                }
+            }
             let scope = try scope(target)
             let policy = policy(target: target, scope: scope)
             let selected = try await provider(local ? .mock : settings.provider, settings: settings)
             var request = Start(
                 goal: goal, mode: mode, target: target, url: url, headless: settings.headless,
-                provider: selected, policy: policy, readOnly: !demo && settings.readOnly,
+                provider: selected, policy: policy,
+                readOnly: display != nil || (!demo && settings.readOnly),
                 ttlSeconds: settings.ttlMinutes * 60)
             if !local {
                 if !expected.isEmpty { request.verifyText = expected }
-                request.labels = labels
-                request.externalLabels = externalLabels
+                if display == nil {
+                    request.labels = labels
+                    request.externalLabels = externalLabels
+                }
             }
             request.maxSteps = settings.maxSteps
             request.maxTokens = settings.maxTokens
@@ -288,6 +353,7 @@ extension Studio {
             if !local, let decision = settings.decision {
                 request.decision = try await provider(decision, settings: settings)
             }
+            try request.applyCostLimit(settings.maxCostUsd)
             guard !emergency, previous == cancellationGeneration, revision == policyRevision,
                 connection == .online, local || context == CommandScope(self),
                 !preferences.localOnly
@@ -307,7 +373,12 @@ extension Studio {
                 native.install(
                     id, assignment: chosen, request: request, preferences: settings, client: client)
             }
-            selectedTask(id, scope: scope, request: request)
+            if let display {
+                native.installDisplay(id, assignment: display, request: request, client: client)
+                displayLayouts[id] = display.layout
+                displayTitles[id] = display.title
+            }
+            registerWorkspace(id, scope: scope, request: request)
             if localPreview {
                 open(.privacy)
             } else if demo {
@@ -322,7 +393,7 @@ extension Studio {
         }
     }
 
-    private func selectedTask(_ id: String, scope: String, request: Start) {
+    func registerWorkspace(_ id: String, scope: String, request: Start) {
         selected = id
         activeCommand = id
         activeScopes[id] = scope

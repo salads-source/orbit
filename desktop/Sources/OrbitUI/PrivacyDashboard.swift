@@ -21,10 +21,23 @@ public struct RenderedPreview {
         image = raw.removeValue(forKey: "image")?.string
         self.width = width
         self.height = height
-        self.source = raw["source"]?.string ?? "Unknown"
+        self.source =
+            switch raw["source"]?.string {
+            case "playwright": "Isolated browser"
+            case "chrome", "cdp": "Assigned Chrome tab"
+            case "native", "accessibility": "Mac application"
+            case "display": "Selected display windows"
+            default: raw["source"]?.string ?? "Unknown"
+            }
         self.identity = raw["observation_id"]?.string ?? ""
         if case .array(let values) = raw["shared_categories"] {
-            categories = values.compactMap(\.string)
+            categories = values.compactMap(\.string).map { item in
+                switch item {
+                case "ui_text": "Visible text"
+                case "screen_image": "Sanitised image"
+                default: item
+                }
+            }
         } else {
             categories = []
         }
@@ -155,6 +168,12 @@ struct PreviewPanel: View {
                         Caption("Masked areas")
                         Text("\(view.regions.count)")
                     }
+                    if case .array(let labels) = view.metadata["labels"] {
+                        GridRow {
+                            Caption("Access categories")
+                            Text(labels.compactMap(\.string).map(\.capitalized).joined(separator: ", "))
+                        }
+                    }
                 }.font(.callout)
                 if let scope = studio.activeScopes[task.id] {
                     HStack {
@@ -166,7 +185,9 @@ struct PreviewPanel: View {
                         }
                     }
                     .sheet(isPresented: $showMasks) {
-                        MaskEditor(studio: studio, scope: scope, preview: view)
+                        MaskEditor(
+                            studio: studio, scope: scope, preview: view,
+                            displayLayout: studio.displayLayouts[task.id])
                     }
                 }
                 if let image = view.image {

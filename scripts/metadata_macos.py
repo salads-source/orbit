@@ -32,6 +32,4 @@ def preserve_quarantine(source: Path, destination: Path) -> None:
         raise OSError(code, os.strerror(code), str(source))
     data = subprocess.check_output(("/usr/bin/xattr", "-px", _ATTRIBUTE, source))
     stamp = "".join(data.decode("ascii").split())
-    subprocess.run(
-        ("/usr/bin/xattr", "-wx", _ATTRIBUTE, stamp, destination), check=True
-    )
+    subprocess.run(("/usr/bin/xattr", "-wx", _ATTRIBUTE, stamp, destination), check=True)

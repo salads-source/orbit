@@ -16,7 +16,9 @@ struct AgentInspector: View {
                 TaskActions(studio: studio, task: task)
                 Menu {
                     Button("Review privacy") { studio.open(.privacy) }
-                    Button("Show journal") { studio.open(.diagnostics) }
+                    Button("Show journal") {
+                        studio.diagnosticsTab = 1; studio.open(.diagnostics)
+                    }
                     if !task.state.isTerminal {
                         Divider()
                         Menu("Priority") {

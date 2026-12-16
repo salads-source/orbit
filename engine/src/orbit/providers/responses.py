@@ -37,6 +37,8 @@ def _count(value: object) -> int:
 class Tokens:
     input: int = 0
     output: int = 0
+    saw_input: bool = False
+    saw_output: bool = False
 
     def update(self, usage: Json | None, kind: Kind) -> None:
         if not usage:
@@ -50,10 +52,12 @@ class Tokens:
         incoming, outgoing = names.get(kind, ("input_tokens", "output_tokens"))
         if incoming in usage:
             self.input = _count(usage[incoming])
+            self.saw_input = True
         if outgoing in usage:
             self.output = _count(usage[outgoing])
             if kind == "gemini":
                 self.output += _count(usage.get("total_thought_tokens", 0))
+            self.saw_output = True
 
 
 class Decoder:
@@ -67,6 +71,17 @@ class Decoder:
         self._done = False
         self._stop = False
         self._block: int | None = None
+
+    @property
+    def complete_usage(self) -> bool:
+        # An opening event can carry provisional token counts even when a stream
+        # fails before the final usage record. Such a call is unsafe to price.
+        return bool(
+            self._done
+            and self.tokens.saw_input
+            and self.tokens.saw_output
+            and self.tokens.input + self.tokens.output > 0
+        )
 
     def _accept(self, text: str) -> None:
         if self._stop and text:
@@ -152,6 +167,9 @@ class Decoder:
         kind = event["type"]
         if kind == "message_start":
             self.tokens.update(event["message"].get("usage"), self.kind)
+            # The initial output count is provisional. Require a cumulative
+            # message_delta output count before pricing this streamed turn.
+            self.tokens.saw_output = False
         elif kind == "content_block_start":
             block = event["content_block"]
             if block["type"] == "text":
@@ -198,6 +216,9 @@ class Decoder:
                 raise invalid()
             self._accept(event["delta"]["text"])
         elif kind == "step.stop" and event["index"] == self._block:
+            # Interactions may report cumulative usage on the final model step.
+            # The interaction completion event is still required for dispatch.
+            self.tokens.update(event.get("usage"), self.kind)
             self._block = None
         elif kind == "interaction.completed":
             if self._block is not None:

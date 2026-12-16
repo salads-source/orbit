@@ -30,6 +30,7 @@ let package = Package(
             name: "NativeTests",
             dependencies: [
                 "OrbitCore", "OrbitAccessibility", "OrbitPrivacy", "OrbitCapture", "OrbitOverlay",
+                "OrbitIPC",
             ]),
         .executableTarget(name: "OrbitApp", dependencies: ["OrbitCore", "OrbitUI", "OrbitIPC"]),
         .testTarget(name: "OrbitUITests", dependencies: ["OrbitCore", "OrbitUI", "OrbitAudio"]),

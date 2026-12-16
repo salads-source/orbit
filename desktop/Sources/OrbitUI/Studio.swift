@@ -3,6 +3,7 @@ import Foundation
 import Observation
 import OrbitAccessibility
 import OrbitAudio
+import OrbitCapture
 import OrbitCore
 import OrbitIPC
 import OrbitKeychain
@@ -90,6 +91,7 @@ public final class Studio {
         }
     }
     public var libraryTab = 0
+    var diagnosticsTab = 0
     public var page = Destination.agents
     @ObservationIgnored private var reissues: [String: UUID] = [:]
     public var setting = Setting.general
@@ -116,11 +118,16 @@ public final class Studio {
     public var snapshot = Snapshot()
     public var connection = Connection.offline
     public var emergency = false
+    public private(set) var awaitingStop = false
     public var launching = false
     public var setupStep = 0
     public var demoID: String?
     @ObservationIgnored let native = NativeCoordinator()
     public var windows: [WindowChoice] = []
+    public var pickingDisplays = false
+    var displaySelection: DisplaySelection?
+    @ObservationIgnored var displayLayouts: [String: String] = [:]
+    @ObservationIgnored var displayTitles: [String: String] = [:]
     public var nativeWindowId: UUID?
     public var applicationURL: URL?
     public var nativeApp: String?
@@ -183,6 +190,8 @@ public final class Studio {
     }
     public func newAgent() {
         cancelVoice()
+        pendingRemote = nil
+        confirmRemote = false
         draft = ""
         showVerification = false
         verifyText = ""
@@ -230,7 +239,11 @@ public final class Studio {
                 while !Task.isCancelled {
                     do { try await Task.sleep(for: .seconds(6)) } catch { break }
                     guard let self, self.session == current else { return }
-                    do { try await self.client.health() } catch {
+                    do { try await self.client.health() } catch is CancellationError {
+                        // A priority stop invalidates unsent health checks.
+                        if Task.isCancelled { return }
+                        continue
+                    } catch {
                         if self.session == current && !Task.isCancelled {
                             self.lost()
                             await self.client.shutdown()
@@ -259,11 +272,16 @@ public final class Studio {
                 native.halt(task.id)
             }
         }
-        if next.stopped { emergency = true }
+        if next.stopped && !emergency {
+            emergency = true
+            interrupt()
+        }
         let running = Set(next.tasks.filter { !$0.state.isTerminal }.map(\.id))
         runPolicy = runPolicy.filter { running.contains($0.key) }
         let known = Set(next.tasks.map(\.id))
         activeScopes = activeScopes.filter { known.contains($0.key) }
+        displayLayouts = displayLayouts.filter { known.contains($0.key) }
+        displayTitles = displayTitles.filter { known.contains($0.key) }
         runProviders = runProviders.filter { running.contains($0.key) }
         remoteEndpoints = remoteEndpoints.filter { running.contains($0.key) }
         recipients = recipients.filter { known.contains($0.key) }
@@ -299,12 +317,11 @@ public final class Studio {
 
     private func lost() {
         guard connection != .offline else { return }
+        emergency = true
         interrupt()
-        native.haltAll(revoke: true)
         monitor?.cancel()
         session = UUID()
         connection = .offline
-        emergency = true
         snapshot = .init()
         problem = IPCError.offline.localizedDescription
         if preferences.autoRestart && !restarting {
@@ -320,6 +337,11 @@ public final class Studio {
         cancelVoice()
         reissues.removeAll()
         native.haltAll(revoke: emergency)
+        if emergency {
+            pickingDisplays = false
+            displaySelection = nil
+            if target.hasPrefix("display:") { selectTarget("demo") }
+        }
         cancellationGeneration = UUID()
         confirmRemote = false
         pendingRemote = nil
@@ -340,16 +362,29 @@ public final class Studio {
     public func emergencyStop() {
         emergency = true
         interrupt()
-        if connection == .online {
-            run { [self] in try await client.control(.stop) }
+        if connection == .online, !awaitingStop {
+            awaitingStop = true
+            Task(priority: .high) { [self] in
+                defer { awaitingStop = false }
+                do {
+                    try await client.control(.stop)
+                } catch {
+                    problem =
+                        "The engine did not acknowledge the stop. Check the target before restarting."
+                }
+            }
         }
         open(.agents)
     }
 
     public func resetStop() {
+        guard !awaitingStop, emergency, connection == .online else { return }
+        let attempt = cancellationGeneration
         run { [self] in
+            guard attempt == cancellationGeneration else { return }
             try await client.control(.resetStop)
             let fresh = try await client.snapshot()
+            guard attempt == cancellationGeneration else { return }
             emergency = fresh.stopped
             apply(fresh)
         }

@@ -118,6 +118,40 @@ function orbitPage(command) {
   const width = innerWidth,
     height = innerHeight;
   if (!width || !height) return { code: "lost" };
+  // Resolve at most four weak handles from the immediately preceding DOM
+  // scan. The controller cannot pass selectors or inspect other AX nodes.
+  function eligible(el) {
+    return (
+      el.matches("input[type=range],meter,progress,summary,select[multiple]") &&
+      !el.hasAttribute("role") &&
+      !sensitive(el)
+    );
+  }
+  if (command.axNode) {
+    const held = state.ax;
+    if (!held || held.fingerprint !== command.fingerprint) return null;
+    const el = held.nodes.get(command.axNode)?.deref();
+    held.nodes.delete(command.axNode);
+    if (
+      !el?.isConnected ||
+      !eligible(el) ||
+      el.closest("[hidden],[inert],[aria-hidden=true]") ||
+      !el.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+    )
+      return null;
+    const box = el.getBoundingClientRect();
+    if (
+      box.width <= 0 ||
+      box.height <= 0 ||
+      box.right <= 0 ||
+      box.bottom <= 0 ||
+      box.top >= height ||
+      box.left >= width
+    )
+      return null;
+    return el;
+  }
+  state.ax = undefined;
   const compact = (text) =>
     String(text || "")
       .replace(/\s+/g, " ")
@@ -331,6 +365,10 @@ function orbitPage(command) {
     }
     revision.push([
       serial,
+      el.tagName,
+      el.getAttribute("type"),
+      el.hasAttribute("multiple"),
+      el.hasAttribute("open"),
       el.href,
       el.form?.action,
       el.disabled,
@@ -490,7 +528,38 @@ function orbitPage(command) {
     const framed = !!document.querySelector(
       "iframe,frame,embed,object,portal,fencedframe",
     );
-    return { width, height, elements, fingerprint, framed };
+    const result = { width, height, elements, fingerprint, framed };
+    const candidates =
+      command.inspectAX || command.axRoles
+        ? rows.filter(({ el }) => eligible(el)).slice(0, 4)
+        : [];
+    if (candidates.length && !command.fingerprint && command.inspectAX) {
+      state.ax = {
+        fingerprint,
+        nodes: new Map(
+          candidates.map(({ item, el }) => [item.id, new WeakRef(el)]),
+        ),
+      };
+      result.ax = [...state.ax.nodes.keys()];
+    }
+    if (command.axRoles && command.fingerprint === fingerprint) {
+      // No accessibility names, descriptions, values or additional entries.
+      for (const { item, el } of candidates) {
+        const role = command.axRoles[item.id];
+        if (el.tagName === "INPUT" && role === "slider") item.role = "slider";
+        if (el.tagName === "METER" && role === "meter") item.role = "meter";
+        if (el.tagName === "PROGRESS" && role === "progressbar")
+          item.role = "progressbar";
+        if (el.tagName === "SELECT" && role === "listbox")
+          item.role = "listbox";
+        if (
+          el.tagName === "SUMMARY" &&
+          ["DisclosureTriangle", "button"].includes(role)
+        )
+          item.role = "button";
+      }
+    }
+    return result;
   }
 
   // Validate and act synchronously in this single JS turn. No untrusted

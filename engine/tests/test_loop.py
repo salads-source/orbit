@@ -1,21 +1,15 @@
 import asyncio
-from pathlib import Path
 
 import pytest
-import pytest_asyncio
 
-from orbit.agent.loop import Runner
 from orbit.agent.state import TERMINAL, State
 from orbit.agent.task import Task
 from orbit.browser import PlaywrightBackend
-from orbit.concurrency.resources import Coordinator
 from orbit.configuration.run import Run
 from orbit.contracts import Action, Element, RawView, Receipt
 from orbit.ipc.control import Fault
 from orbit.privacy import Policy
 from orbit.providers import MockProvider
-from orbit.scheduler.pool import Pool
-from orbit.storage.db import Store
 
 
 class Fixture:
@@ -46,18 +40,6 @@ class Fixture:
 
     async def close(self):
         self.closed = True
-
-
-@pytest_asyncio.fixture
-async def pool(tmp_path: Path):
-    db = Store(tmp_path / "store.db")
-    await db.open()
-    p = Pool(Runner(db, Coordinator()), lambda: None, lambda _: None)
-    try:
-        yield p
-    finally:
-        await p.close()
-        await db.close()
 
 
 async def until(t: Task, state: State):
@@ -205,6 +187,38 @@ async def test_explicit_completion_checks_only_sanitised_view(pool, required, su
     assert not t.spec.verify_text
     journal = await pool.runner.db.rows("SELECT * FROM journal")
     assert required not in str(journal)
+
+
+async def test_resume_on_delayed_condition_only_rechecks_without_second_dispatch(pool):
+    class Late(Fixture):
+        ready = False
+
+        async def observe(self):
+            result = await super().observe()
+            if self.ready:
+                result.elements.append(Element(id="r", role="text", text="Page two"))
+            return result
+
+    t = Task(
+        Run(goal="Scroll down", mode="background", target="native:fixture", verify_text="Page two"),
+        pool.changed,
+    )
+    t.backend = Late()
+    pool.submit(t)
+    await until(t, State.WAITING_FOR_USER)
+    pool.approve(t, t.proposal.nonce, True)
+    await until(t, State.WAITING_FOR_USER)
+    assert t.snapshot()["rechecking"] and t.proposal is None
+    pool.halt(t)
+    pool.resume(t)
+    await until(t, State.WAITING_FOR_USER)
+    assert t.proposal is None and t.steps == 1
+    t.backend.ready = True
+    pool.resume(t)
+    await until(t, State.COMPLETED)
+    assert t.stats["completion_rechecks"] == 2
+    assert t.steps == 1 and t.backend.writes == 1 and len(t.history) == 1
+    assert not t.snapshot()["rechecking"]
 
 
 @pytest.mark.integration

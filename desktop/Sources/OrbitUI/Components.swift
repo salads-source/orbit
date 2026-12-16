@@ -155,7 +155,7 @@ struct ConnectionBar: View {
                 } else if studio.connection == .offline {
                     Button("Connect") { Task { await studio.connect() } }
                 } else if studio.emergency {
-                    Button("Allow new tasks") { studio.resetStop() }
+                    Button("Allow new tasks") { studio.resetStop() }.disabled(studio.awaitingStop)
                 }
             }
             .font(.callout)

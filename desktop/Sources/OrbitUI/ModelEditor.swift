@@ -8,6 +8,7 @@ struct ModelEditor: View {
     @State private var editingEndpoint = ""
     @State private var remove = false
     @State private var reviewedAccount: String?
+    @State private var reviewedProfile: Profile?
     @State private var feedback: String?
     @State private var reviewConsent = false
     private var kind: ProviderKind { studio.preferences.provider }
@@ -56,6 +57,7 @@ struct ModelEditor: View {
                 Toggle(
                     "Use provider structured output", isOn: $studio.preferences.activeProfile.structured)
 
+                VendorOptions(studio: studio)
                 if !profile.isLocal(kind), !destination.isEmpty {
                     if profile.approvedEndpoint == destination {
                         HStack {
@@ -68,7 +70,7 @@ struct ModelEditor: View {
                         }
                     } else {
                         Button("Review destination…") {
-                            reviewedAccount = account; reviewConsent = true
+                            reviewedAccount = account; reviewedProfile = profile; reviewConsent = true
                         }
                     }
                     if studio.preferences.localOnly {
@@ -114,7 +116,7 @@ struct ModelEditor: View {
         .alert("Approve this provider destination?", isPresented: $reviewConsent) {
             Button("Cancel", role: .cancel) {}
             Button("Approve") {
-                guard reviewedAccount == account else {
+                guard reviewedAccount == account, reviewedProfile == profile else {
                     feedback = "The destination changed. Review the new destination."
                     return
                 }

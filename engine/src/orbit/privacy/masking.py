@@ -8,6 +8,7 @@ from time import monotonic
 
 from orbit.contracts import Element, RawView, Rect
 
+from .flow import Label, infer
 from .image import intersects, valid_region
 from .policy import PrivacyBlocked
 from .text import TextFilter, normalise
@@ -20,7 +21,7 @@ _ROLES = frozenset(
     code columnheader combobox complementary contentinfo definition dialog directory document
     feed figure form generic grid gridcell group heading image img input label link list
     listbox listitem log main marquee math menu menubar menuitem menuitemcheckbox menuitemradio
-    meter navigation none note option paragraph presentation progressbar radio radiogroup
+    meter navigation none note ocr option paragraph presentation progressbar radio radiogroup
     range region row rowgroup rowheader scrollbar search searchbox separator slider spinbutton
     status switch tab table tablist tabpanel term text textarea textbox time timer toolbar
     tooltip tree treegrid treeitem
@@ -59,7 +60,13 @@ class Masked:
     image_safe: bool
 
 
-def correlate(raw: RawView, initial: list[Rect], text: TextFilter) -> Masked:
+def correlate(
+    raw: RawView,
+    initial: list[Rect],
+    text: TextFilter,
+    *,
+    allowed_labels: frozenset[Label] | None = None,
+) -> Masked:
     """Block cross-channel echoes even when an OCR detection arrives last.
 
     Read all direct detections before including any element. Propagate their
@@ -80,6 +87,17 @@ def correlate(raw: RawView, initial: list[Rect], text: TextFilter) -> Masked:
     hidden: set[int] = set()
     image_safe = bool(raw.image and raw.ocr_complete)
     deadline = monotonic() + 2.0
+    denied: dict[str, bool] = {}
+
+    def outside_grant(value: str) -> bool:
+        if allowed_labels is None:
+            return False
+        if value not in denied:
+            # Reuse within this pass only. Display observations can contain the
+            # same row twice, once as an element and once as a Vision line.
+            labels = infer(value)
+            denied[value] = "CREDENTIAL" in labels or not labels.issubset(allowed_labels)
+        return denied[value]
 
     def cover(item: Element) -> None:
         nonlocal image_safe
@@ -93,7 +111,11 @@ def correlate(raw: RawView, initial: list[Rect], text: TextFilter) -> Masked:
     for i, item in enumerate(items):
         if i % 32 == 0 and monotonic() > deadline:
             raise PrivacyBlocked("Privacy matching exceeded its time budget")
-        if _sensitive(item) or text.redact(item.text, remembered=False) != normalise(item.text):
+        if (
+            _sensitive(item)
+            or text.redact(item.text, remembered=False) != normalise(item.text)
+            or outside_grant(item.text)
+        ):
             hidden.add(i)
             cover(item)
     # An explicit mask can cover only part of an OCR line. Hide the entire

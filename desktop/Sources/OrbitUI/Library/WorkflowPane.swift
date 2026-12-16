@@ -28,7 +28,7 @@ struct RecordedBrowserSteps: Codable, Sendable {
         return recipe
     }
 }
-private struct WorkflowList: Decodable, Sendable {
+struct WorkflowList: Decodable, Sendable {
     struct Workflow: Identifiable, Decodable, Sendable {
         let id, name, origin: String
         let revision: Int
@@ -37,12 +37,12 @@ private struct WorkflowList: Decodable, Sendable {
     let workflows: [Workflow]
 }
 
-private struct SaveWorkflow: Encodable, Sendable {
+struct SaveWorkflow: Encodable, Sendable {
     let name: String
     let taskId: String?
     let recording: RecordedBrowserSteps?
 }
-private struct WorkflowID: Decodable, Sendable { let id: String }
+struct WorkflowID: Decodable, Sendable { let id: String }
 private struct LearnRequest: Encodable, Sendable { let bindingId: String; let policy: Policy }
 struct PlayWorkflow: Encodable, Sendable {
     let workflowId: String
@@ -341,10 +341,7 @@ struct WorkflowPane: View {
             }
             arguments = [:]
             requiredText = ""; completionText = ""; scheduled = false
-            studio.activeScopes[result.id] = scope
-            studio.runPolicy[result.id] = spec.policy
-            studio.selected = result.id
-            studio.activeCommand = result.id
+            studio.registerWorkspace(result.id, scope: scope, request: spec)
             studio.open(.agents)
         }
     }

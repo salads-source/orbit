@@ -238,7 +238,13 @@ class Controller:
             session.send({"id": first.id, "result": {"version": 1}})
             pump = asyncio.create_task(self.events(session))
             last = first.id
-            while session.alive and (line := await reader.readline()):
+            while session.alive:
+                # Do not hold the previous native frame, file edit or credential
+                # for the duration of an otherwise idle control connection.
+                req = None
+                line = await reader.readline()
+                if not line:
+                    break
                 try:
                     req = Request.model_validate_json(line)
                 except ValidationError:
@@ -246,6 +252,8 @@ class Controller:
                         {"id": None, "error": {"code": -32600, "message": "Invalid request"}}
                     )
                     continue
+                finally:
+                    del line
                 if req.id <= last:
                     session.send(
                         {"id": req.id, "error": {"code": -32600, "message": "Repeated request ID"}}

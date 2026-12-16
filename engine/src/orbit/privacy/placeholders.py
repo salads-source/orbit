@@ -49,6 +49,7 @@ class PlaceholderVault:
 
     def _discard(self, token: str) -> None:
         self._grants.pop(token, None)
+        self._filter.forget_token(token)
         handle = self._timers.pop(token, None)
         if handle:
             handle.cancel()

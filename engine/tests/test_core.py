@@ -103,3 +103,41 @@ async def test_mock_actions_are_typed_and_local():
     assert action.action == "read" and action.observation_id == "id"
     assert mock.metrics["llm_calls"] == 0
     await mock.close()
+
+
+async def test_idle_control_socket_releases_last_decoded_native_reply():
+    import weakref
+
+    class ObservedController(Controller):
+        last_native = None
+
+        async def respond(self, session, req):
+            self.last_native = weakref.ref(req)
+            await super().respond(session, req)
+
+    async def dispatch(method, params):
+        return {}
+
+    token = secrets.token_hex(32)
+    with tempfile.TemporaryDirectory(dir="/tmp") as directory:
+        path = Path(directory) / "control"
+        async with ObservedController(path, token, dispatch, dict, lambda: None) as controller:
+            reader, writer = await asyncio.open_unix_connection(path)
+            writer.write(
+                encode({"id": 1, "method": "hello", "params": {"token": token, "version": 1}})
+            )
+            await reader.readline()
+            writer.write(
+                encode(
+                    {
+                        "id": 2,
+                        "method": "native.result",
+                        "params": {"result": {"image": "X" * 200_000}},
+                    }
+                )
+            )
+            assert json.loads(await reader.readline())["id"] == 2
+            await asyncio.sleep(0)
+            assert controller.last_native is not None and controller.last_native() is None
+            writer.close()
+            await writer.wait_closed()

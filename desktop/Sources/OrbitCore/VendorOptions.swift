@@ -120,3 +120,55 @@ public struct VendorOptionsPayload: Codable, Equatable, Sendable {
         }
     }
 }
+
+extension Profile {
+    public func vendorProblem(kind: ProviderKind) -> String? {
+        options?.problem(for: kind)
+            ?? VendorOptionsPayload.priceProblem(input: inputUsdPerMillion, output: outputUsdPerMillion)
+    }
+
+    /// Applying a routing change requires fresh approval for downstream model hosts.
+    /// Non-routing parameters leave the approved network destination untouched.
+    public mutating func applyVendorOptions(
+        for kind: ProviderKind, options: VendorOptionsPayload?, inputPrice: Double?, outputPrice: Double?
+    ) throws {
+        guard kind != .mock, options == nil || options?.kind == kind else {
+            throw UserIssue("Select options for the active model provider.")
+        }
+        var updated = self
+        updated.options = options?.isEmpty == true ? nil : options
+        updated.inputUsdPerMillion = inputPrice
+        updated.outputUsdPerMillion = outputPrice
+        if let message = updated.vendorProblem(kind: kind) { throw UserIssue(message) }
+        if kind == .openrouter && updated.options != self.options { updated.approvedEndpoint = nil }
+        self = updated
+    }
+}
+
+extension Start {
+    public static func validateCostLimit(_ amount: Double) throws {
+        guard amount.isFinite, amount > 0, amount <= 100_000 else {
+            throw UserIssue("Enter a task limit above zero and at most USD 100,000.")
+        }
+    }
+
+    /// Only actual inference providers consume a budget. Forced offline demos remain local.
+    public mutating func applyCostLimit(_ amount: Double?) throws {
+        let models = [provider, decision].compactMap { $0 }.filter { $0.kind != .mock }
+        guard let amount, !models.isEmpty else {
+            maxCostUsd = nil
+            return
+        }
+        try Self.validateCostLimit(amount)
+        for model in models {
+            guard let input = model.inputUsdPerMillion, let output = model.outputUsdPerMillion,
+                VendorOptionsPayload.priceProblem(input: input, output: output) == nil
+            else {
+                throw UserIssue(
+                    "Set both token prices for \(model.kind.title) in Models or clear the task cost limit."
+                )
+            }
+        }
+        maxCostUsd = amount
+    }
+}

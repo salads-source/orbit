@@ -11,6 +11,7 @@
   "file_prepare": "FilePrepare.schema.json",
   "files_list": "FilesList.schema.json",
   "followup": "Followup.schema.json",
+  "forget_context": "Ref.schema.json",
   "health": "Strict.schema.json",
   "hello": "Hello.schema.json",
   "intervene": "Ref.schema.json",

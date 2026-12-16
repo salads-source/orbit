@@ -30,6 +30,8 @@ type CDPMethod =
   | "Page.createIsolatedWorld"
   | "Page.enable"
   | "Runtime.callFunctionOn"
+  | "Runtime.releaseObjectGroup"
+  | "Accessibility.getPartialAXTree"
   | "Runtime.addBinding"
   | "Runtime.enable"
   | "Target.getTargetInfo"
@@ -39,7 +41,15 @@ type CDPMethod =
   | "DOM.enable"
   | "Page.captureScreenshot"
   | "Page.getLayoutMetrics";
-type Observed = Surface & { framed: boolean };
+type Observed = Surface & { framed: boolean; ax?: string[] };
+type Invocation = {
+  action?: Action;
+  generation?: number;
+  fingerprint?: string;
+  monitor?: boolean;
+  inspectAX?: boolean;
+  axRoles?: Record<string, string>;
+};
 type Effect = { verified?: true; accepted?: true; highlight?: Rect };
 type Epoch = { deadline: number; epoch: number };
 const delay = (ms: number) =>
@@ -253,13 +263,7 @@ export class Session {
       });
       await this.current(token);
       // Arm takeover on assignment, before any model or observation exists.
-      const monitor = await this.invoke<Effect>(
-        token,
-        undefined,
-        undefined,
-        undefined,
-        true,
-      );
+      const monitor = await this.invoke<Effect>(token, { monitor: true });
       if (!monitor.verified) throw new ScopeError("lost");
     } catch {
       await this.close();
@@ -326,11 +330,9 @@ export class Session {
 
   private async invoke<T extends object>(
     token: Epoch,
-    action?: Action,
-    generation?: number,
-    fingerprint?: string,
-    monitor = false,
+    options: Invocation = {},
   ): Promise<T> {
+    const { generation, action } = options;
     const { frame } = await this.current(token);
     if (generation !== undefined && generation !== this.generation)
       throw new ScopeError("stale");
@@ -343,11 +345,9 @@ export class Session {
     this.monitorContext = executionContextId;
     const value = {
       origin: this.site.origin,
-      monitor,
+      ...options,
       fixture: false,
       signal: this.signal,
-      action,
-      fingerprint,
       deadline: Math.min(token.deadline, Date.now() + 1000),
     };
     const result = await this.cdp<{
@@ -373,9 +373,80 @@ export class Session {
     return response as T;
   }
 
-  private async observe(token: Epoch, image = false): Promise<RawView> {
-    const raw = await this.invoke<Observed>(token);
+  private async computedRoles(
+    token: Epoch,
+    raw: Observed,
+  ): Promise<Record<string, string>> {
+    const executionContextId = this.monitorContext;
+    const roles: Record<string, string> = Object.create(null);
+    if (!executionContextId || !raw.ax?.length) return roles;
+    const objectGroup = this.world + "-ax";
+    const until = Math.min(token.deadline - 250, Date.now() + 150);
+    try {
+      for (const id of raw.ax.slice(0, 4)) {
+        if (Date.now() >= until) break;
+        const { result } = await this.cdp<{
+          result?: { subtype?: string; objectId?: string };
+        }>(token, "Runtime.callFunctionOn", {
+          executionContextId,
+          functionDeclaration: PAGE_FUNCTION,
+          arguments: [
+            {
+              value: {
+                origin: this.site.origin,
+                axNode: id,
+                fingerprint: raw.fingerprint,
+              },
+            },
+          ],
+          objectGroup,
+          returnByValue: false,
+        });
+        if (result?.subtype !== "node" || !result.objectId) continue;
+        // Discard AX names, descriptions, values and related references in this
+        // worker. Never attach a raw result to a status message or observation.
+        const { nodes } = await this.cdp<{
+          nodes?: { ignored: boolean; role?: { value?: string } }[];
+        }>(token, "Accessibility.getPartialAXTree", {
+          objectId: result.objectId,
+          fetchRelatives: false,
+        });
+        const role = nodes?.[0]?.role?.value;
+        if (
+          nodes?.length === 1 &&
+          !nodes[0]?.ignored &&
+          role &&
+          [
+            "slider",
+            "meter",
+            "progressbar",
+            "listbox",
+            "DisclosureTriangle",
+            "button",
+          ].includes(role)
+        )
+          roles[id] = role;
+      }
+    } catch (error) {
+      // Unsupported AX domains can keep the original visible DOM semantics.
+      if (error instanceof ScopeError) throw error;
+    } finally {
+      await this.cdp(token, "Runtime.releaseObjectGroup", {
+        objectGroup,
+      }).catch(() => undefined);
+    }
+    return roles;
+  }
+  private async observe(
+    token: Epoch,
+    image = false,
+    inspectAX = true,
+  ): Promise<RawView> {
+    const raw = await this.invoke<Observed>(token, { inspectAX });
     const generation = this.generation;
+    const axRoles = raw.ax?.length
+      ? await this.computedRoles(token, raw)
+      : undefined;
     const view: RawView = {
       source: "chrome",
       target: "chrome:" + this.id,
@@ -415,19 +486,21 @@ export class Session {
             },
           },
         );
-        const after = await this.invoke<Observed>(
-          token,
-          undefined,
-          generation,
-          raw.fingerprint,
-        );
-        if (after.framed) throw new ScopeError("stale");
         const scale = imageScale(shot.data, view.width, view.height);
         if (scale !== null) {
           view.scale = scale;
           view.image = shot.data;
         }
       }
+    }
+    if (axRoles || view.image) {
+      const after = await this.invoke<Observed>(token, {
+        generation,
+        fingerprint: raw.fingerprint,
+        axRoles,
+      });
+      if (after.framed && view.image) throw new ScopeError("stale");
+      view.elements = after.elements;
     }
     if (generation !== this.generation) throw new ScopeError("stale");
     return view;
@@ -451,12 +524,11 @@ export class Session {
       origin(action.value ?? "") !== this.site.origin
     )
       throw new ScopeError("denied");
-    const effect = await this.invoke<Effect>(
-      token,
+    const effect = await this.invoke<Effect>(token, {
       action,
       generation,
       fingerprint,
-    );
+    });
     if (effect.highlight) {
       await this.cdp(token, "DOM.enable");
       await this.cdp(token, "Overlay.enable");
@@ -474,7 +546,7 @@ export class Session {
       for (let attempt = 0; attempt < 10; attempt++) {
         await delay(80);
         try {
-          const after = await this.observe(token);
+          const after = await this.observe(token, false, false);
           if (action.action === "navigate") {
             if (
               after.generation > generation &&

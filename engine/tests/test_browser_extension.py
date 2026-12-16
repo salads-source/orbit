@@ -32,6 +32,7 @@ async def _fixture(route: Route) -> None:
     if request.hostname not in ("desk.orbit.invalid", "other.orbit.invalid") or name not in (
         "index.html",
         "detail.html",
+        "accessibility.html",
         "sample.txt",
     ):
         await route.abort()
@@ -522,18 +523,63 @@ async def test_worker_reload_discards_bindings_and_needs_consent(installed: Chro
     await lease.observe()
     lost = asyncio.Event()
     lease.on_lost = lost.set
-    worker = desk.context.service_workers[0]
-    async with desk.context.expect_event("serviceworker", timeout=6500) as restart:
-        await worker.evaluate("()=>{setTimeout(()=>chrome.runtime.reload(),0)}")
-    assert (await restart.value).url == worker.url
+    # Stop only the test extension's worker in this fresh synthetic profile.
+    session = await desk.context.new_cdp_session(desk.popup)
+    version: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+
+    def changed(data: dict[str, Any]) -> None:
+        for row in data["versions"]:
+            if (
+                row["scriptURL"] == EXTENSION_ORIGIN + "background/service.js"
+                and row["runningStatus"] == "running"
+                and not version.done()
+            ):
+                version.set_result(row["versionId"])
+
+    session.on("ServiceWorker.workerVersionUpdated", changed)
+    await session.send("ServiceWorker.enable")
+    await session.send(
+        "ServiceWorker.stopWorker", {"versionId": await asyncio.wait_for(version, 4)}
+    )
+    await session.detach()
     await asyncio.wait_for(lost.wait(), 5)
     assert not desk.hub.bindings
     with pytest.raises(TargetLost):
         await lease.observe()
-    desk.popup = await desk.context.new_page()
-    await desk.popup.goto(EXTENSION_ORIGIN + "popup.html")
+    await desk.popup.bring_to_front()
+    await desk.popup.reload()
     await desk.popup.wait_for_selector("#connect:visible")
     await desk.popup.locator("#connect").click()
     await desk.popup.wait_for_selector("#disconnect:visible")
     assert desk.hub.connected and not desk.hub.bindings
     assert await desk.assign() != bid
+
+
+async def test_chrome_partial_ax_is_bounded_and_excludes_hidden_text(installed: Chrome) -> None:
+    desk = installed
+    await desk.page.goto(desk.url + "accessibility.html")
+    bid = await desk.assign()
+    backend = desk.hub.bind("chrome:" + bid, "accessibility")
+    worker = desk.context.service_workers[0]
+    await worker.evaluate("""()=>{
+      const api=chrome.debugger, send=api.sendCommand.bind(api);
+      self.axRequests=[];
+      api.sendCommand=async(...args)=>{
+        if (args[1].startsWith("Accessibility."))
+          self.axRequests.push([args[1],args[2].fetchRelatives]);
+        return send(...args);
+      };
+    }""")
+    observed = await backend.observe()
+    assert (
+        await worker.evaluate("self.axRequests") == [["Accessibility.getPartialAXTree", False]] * 4
+    )
+    assert not observed.image
+    roles = {entry.text: entry.role for entry in observed.elements}
+    assert roles["47"] == "slider"
+    assert roles["Task progress"] == "progressbar"
+    assert roles["Capacity"] == "meter"
+    assert roles["Advanced options"] == "button"
+    assert roles["66"] == "range"
+    assert "PRIVATE" not in observed.model_dump_json()
+    assert any(entry.sensitive and not entry.text for entry in observed.elements)

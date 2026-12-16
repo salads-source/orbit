@@ -30,6 +30,7 @@ struct NativeTree {
     let handles: [String: AXUIElement]
     let fingerprint: String
     let selected: AXUIElement?
+    let clipped: Bool
 
     var identity: WindowIdentity {
         .init(pid: process.processIdentifier, frame: frame, title: title)
@@ -75,6 +76,7 @@ struct NativeTree {
         var frontier: [(AXUIElement, String, Int)] = [(window, "0", 0)]
         var index = 0
         var bytes = 0
+        var clipped = false
         let limit = 240
         let deadline = ContinuousClock.now.advanced(by: .seconds(3))
         var identifiers: [String: Int] = [:]
@@ -93,6 +95,7 @@ struct NativeTree {
             }
             guard item.pid == pid, !role.isEmpty, role.count < 128 else { continue }
             let sensitive = item.protected
+            if depth >= 14 || frontier.count >= limit { clipped = true }
             if !sensitive && depth < 14 && frontier.count < limit {
                 let remaining = limit - frontier.count
                 var children = item.descendants(kAXVisibleChildrenAttribute, limit: remaining)
@@ -165,6 +168,6 @@ struct NativeTree {
         return .init(
             window: window, app: app, process: process, frame: frame, title: title,
             elements: elements, handles: handles,
-            fingerprint: try NativeIdentity.fingerprint(digest), selected: selected)
+            fingerprint: try NativeIdentity.fingerprint(digest), selected: selected, clipped: clipped)
     }
 }

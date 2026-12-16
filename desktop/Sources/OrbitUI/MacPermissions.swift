@@ -15,9 +15,10 @@ enum MacPermission: String, CaseIterable, Identifiable {
     var purpose: String {
         switch self {
         case .accessibility: "Read controls and use permitted native actions."
-        case .screen: "Capture the assigned window when images are enabled."
+        case .screen: "Capture an assigned window for images or read the display windows you include."
         case .microphone: "Receive speech during an active voice session."
-        case .speech: "Use Apple’s on-device recognizer for supported languages."
+        case .speech:
+            "Apple uses on-device recognition by default. Network processing requires separate consent."
         case .listen: "Detect two Escape presses outside Orbit and pause for your input."
         }
     }

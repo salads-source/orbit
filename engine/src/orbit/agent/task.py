@@ -13,6 +13,7 @@ from orbit.contracts import Backend
 from orbit.execution.permission import PermissionEvaluator, Proposal
 from orbit.execution.verification import ActionVerifier
 from orbit.observation.buffer import Buffer
+from orbit.planner.budget import Budget
 from orbit.privacy import FlowPolicy, PlaceholderVault, PrivacyFilter
 from orbit.providers import ModelProvider, Provider, create_provider
 from orbit.workflows.recipe import Draft, Replay
@@ -40,8 +41,9 @@ class Task(Lifecycle):
         self.started = monotonic()
         self.grant = PermissionEvaluator(self.spec)
         self.verifier = ActionVerifier(spec.verify_text)
-        self.filter = PrivacyFilter(spec.policy)
+        self.budget = Budget(self.spec)
         self.flow = FlowPolicy(spec.labels, spec.external_labels)
+        self.filter = PrivacyFilter(spec.policy, allowed_labels=self.flow.labels)
         self.vault = PlaceholderVault(self.id, self.filter)
         self.goal = self.filter.redact(spec.goal)
         self.spec = self.spec.model_copy(update={"goal": self.goal})
@@ -59,10 +61,12 @@ class Task(Lifecycle):
         self.uncertain = False
         self.last_verified = ""
         self.last_action = ""
+        self.rechecking = False
         self.steps = 0
         self.retries = 0
         self.history: deque[str] = deque(maxlen=40)
         self.context: deque[str] = deque(maxlen=16)
+        self.context_sources: set[str] = set()
         self.attempts: deque[tuple[str, str]] = deque(maxlen=6)
         self.stats: dict[str, int | float] = {"conflicts": 0, "cache_hits": 0, "retries": 0}
         self.resource = spec.target if ":" in spec.target else f"context:{self.id}"
@@ -81,6 +85,7 @@ class Task(Lifecycle):
             **self.stats,
             **self.filter.metrics,
             **self.planner.metrics,
+            **self.budget.metrics,
             "deduplicated": self.buffer.duplicates,
         }
         if self.decider:
@@ -102,6 +107,7 @@ class Task(Lifecycle):
             "priority": self.priority,
             "history": list(self.history),
             "confirmation": proposal,
+            "rechecking": self.rechecking and self.state not in TERMINAL,
             "metrics": metrics,
             "preview": self.buffer.recent[-1].view if self.buffer.recent else None,
         }
@@ -117,6 +123,26 @@ class Task(Lifecycle):
     def clear_proposal(self) -> None:
         self.proposal = None
         self.approved = False
+
+    def forget_context(self) -> None:
+        """Remove reusable content without altering journal evidence or target ownership."""
+        self.context.clear()
+        self.context_sources.clear()
+        self.history.clear()
+        self.buffer.clear()
+        self.clear_proposal()
+        self.vault.clear()
+        self.replay = None
+        self.draft.discard()
+        self.attempts.clear()
+        self.last_verified = ""
+        if self.state in TERMINAL:
+            self.grant.revoked = True
+            self.goal = "Previous task"
+            self.summary = "Content removed after a privacy change."
+            self.spec = self.spec.model_copy(update={"goal": ""})
+            self.grant.spec = self.spec
+        self.changed()
 
     def interrupt(self, state: State, reason: str) -> None:
         if self.state in TERMINAL:

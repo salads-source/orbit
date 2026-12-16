@@ -1,0 +1,108 @@
+# Using Orbit on your Mac
+
+Orbit is a native SwiftUI and AppKit application for Apple Silicon Macs with macOS 14 or later. It has a normal workspace, a floating command bar and a menu-bar item. The desktop process supervises the local Python engine. Launching the app is enough to start it.
+
+## Build and first run
+
+Use the [repository setup instructions](../README.md) to install Xcode, uv and Node. From the checkout root, run the following.
+
+```sh
+make bootstrap
+make build
+open build/Orbit.app
+```
+
+The debug app expects this checkout and its virtual environment to stay in place. Use `make package` for the local release build. Both commands write `build/Orbit.app`. Quit the running copy before rebuilding or switching builds. The local signature is ad hoc. macOS can require you to review permissions again after rebuilding. For the optional Whisper helper, run `make whisper` before building or packaging.
+
+1. Leave **Mock · Offline** selected. Skip system permissions, credentials and Chrome if you just want to explore.
+2. Keep **Local-only models** on and images off.
+3. On the final onboarding page choose **Preview steps**. The dry run should propose typing into the synthetic search field.
+4. Choose **Run offline demo**. The engine uses a fresh browser context for a real search of the synthetic page. The verified activity should end with **Results for Orbit**.
+5. Open **Agents** and select the run. Inspect **Activity**, **What Orbit sees** and **Performance**. Under **Diagnostics**, open **Action journal** for resource versions and verification outcomes.
+
+If you skipped setup, use **Settings → General → Show onboarding again**. **New Agent** starts on the offline demo. A new command can use the configured planner. Use **Preview target with offline mock** in the hand menu when you need a local preview regardless of planner choice.
+
+## Command bar and agents
+
+| Control | Effect |
+| --- | --- |
+| Control–Option–Space | Show the floating bar on the display containing the pointer. Drag its header to reposition it. |
+| Control–Option–V | Hold to dictate and release to end the phrase. |
+| Command–K | Show the command bar while Orbit is active. |
+| Command–N | Start a fresh command. |
+| Command–1 or Command–2 | Open the workspace or privacy view. |
+| Command–comma | Open settings. |
+| Return | Send the typed instruction. A partial voice transcript cannot submit a task. |
+| Magnifying glass next to the model | Require specific text in the filtered final view of an executing task. The optional check stays local and clears after submission. |
+| Hand menu | Preview the current target with the offline mock, inspect the privacy view or configure privacy. |
+| Escape twice within 850 ms | Stop all agents, interrupt speech, cancel pending native work and release held pointer input. Outside Orbit this depends on macOS permissions. |
+| Menu bar → Emergency Stop | Stop without a keyboard shortcut or model call. |
+| Allow new tasks | Rearm after emergency stop. Cancelled tasks stay cancelled. |
+
+Change the two global shortcuts in **Settings → Shortcuts**. A conflicting shortcut is reported there. The floating bar remains visible over other applications. Close it with the x button or Escape. Closing the bar cancels voice capture and leaves running tasks visible in the workspace.
+
+Pick an assigned tab, an isolated browser, a native app or a display view from the target menu. The mode menu narrows to supported modes for that target. Start another agent for a different target. **Settings → Agents** controls concurrency, steps, retries and token budgets. Use the selected agent's controls to pause, resume, stop, follow up, change priority or revoke access. A paused task with an uncertain result requires human review. An expired or revoked grant needs a new task.
+
+The offline mock supports the demo and specific deterministic commands. It cannot reason about arbitrary tasks. To use an AI model, follow [model setup](GATEWAY.md). Enter a model identifier, apply the base URL and save the credential with **Settings → Models**. Keys are scoped to provider and destination in macOS Keychain. Changing the URL requires a separate credential. Model capabilities must match the chosen endpoint. For remote operation, review and approve the destination, enable remote providers in Privacy and review each task before sending. A separate decision model has its own profile. A changed task, endpoint or privacy configuration invalidates pending consent.
+
+Use [the Chrome guide](BROWSER.md) for assignment and takeover. The desktop **Chrome** pane shows registration, connection and assigned window and tab numbers. With the packaged app, **Register bridge** exports an unpacked extension to `~/Library/Application Support/Orbit/Extension`. Load that folder in Chrome. The debug installation uses `extension/dist` from the checkout. Keep the app in its final location and update registration after moving it.
+
+## macOS permissions
+
+Request each capability separately in **Settings → Permissions**. Grant access only to the intended copy of Orbit. If macOS requires a restart, quit and reopen the app before testing. Use **Refresh access** to check status.
+
+| Permission | Used for |
+| --- | --- |
+| Accessibility | Read the selected application's controls and use supported, individually approved actions. |
+| Screen Recording | Capture an optional image of the assigned application window or read the windows included in a display view. |
+| Input Monitoring | Detect the double-Escape stop and human intervention outside the app. Orbit reads the Escape key code and input event types. It does not record global keystrokes. |
+| Microphone | Capture during a visible voice session. |
+| Speech Recognition | Apple Speech recognition. Whisper only needs Microphone. |
+
+The offline text demonstration and browser targeting do not need desktop capture or microphone permissions. If macOS suppresses events, an application has secure input enabled or a permission is missing, use **Emergency Stop** from the menu bar. Emergency stop is independent of inference. It cannot recall an action already processed by another application or server.
+
+## Privacy and observation
+
+- A selected native app is narrowed to one pinned window. Use the window picker or choose **Pin current window at start**. If that window closes or the app restarts, select it again. Native background tasks use scoped Accessibility operations only. Visual clicks, dragging and keyboard shortcuts require Companion. Point-based input also requires **Allow visual input in Companion**. A foreground action must pass focus and target checks.
+- **Choose displays…** authorizes only the selected apps' current eligible windows on one display or all displays. Orbit passes explicit window IDs to [ScreenCaptureKit](https://developer.apple.com/documentation/screencapturekit/sccontentfilter/init%28display%3Aincluding%3A%29). Other regions stay black. It excludes the desktop, menu bar, Orbit, excluded apps and recognized browsers. Covered parts of included windows can appear. New windows never inherit the grant.
+- Display observation supports local Guide and Dry run only. Even with images off, Orbit captures the selected windows locally to produce text with Apple Vision. Changing display geometry, hiding or moving a selected window, revoking access or encountering a conflicting mask can invalidate the selection. Choose displays again. Mirrored layouts with overlapping coordinates are rejected. A composite of multiple displays is sampled sequentially.
+- **Include sanitised images** is off by default. When on, new tasks may send images after local filtering to the selected model. Review images locally first. If OCR cannot validate an image or the transport size is exceeded, Orbit can withhold the image or stop observation. OCR and pattern rules can miss sensitive content. An app can embed web content without registering as a browser. Include only windows you trust.
+- Choose **Privacy → What Orbit sees**. Select the task to inspect its filtered observation. With images off, the exposed elements and their bounds still support region editing. **Edit masks…** lets you draw, move, resize or remove rectangles. The stepper fields support precise adjustments. The original screen stays unchanged.
+- The eye-slash button hides an element with a stable identifier on future observations. Ambiguous controls and display OCR rows do not offer persistent element masks. A missing protected element blocks observation until the identity is reliable again. Use regions for stationary content and stable element masks for moving controls.
+- Masks are scoped to application identifier, exact website origin, the demo or a display layout. Display region masks retain a local layout digest, without preserving the selection. Orbit refuses conflicting cross-scope captures when the mask cannot be projected. Display masks also block separate native window observation while active. Temporary disabling requires confirmation and reverts on restart.
+- Saving masks pauses affected active agents or revokes incompatible grants, then retires matching completed previews. Run a new local preview to verify the change. Data already sent outside Orbit cannot be recalled. Custom privacy patterns apply for the current session only. If stored privacy settings are unreadable, task submission remains disabled until reviewed and reset.
+- **Library → Sharing** covers managed cross-agent transfers. Display observations are ineligible for this feature. For file operations, review [recovery and undo](RECOVERY.md). **Settings → Storage** controls retention, clearing workflows, deleting completed history, removing credentials and resetting local data. Clearing history discards recovery copies. Orbit Trash remains in the selected folder.
+
+## Voice
+
+**Settings → Voice** defaults to Apple Speech with [on-device recognition required](https://developer.apple.com/documentation/speech/sfspeechrecognitionrequest/requiresondevicerecognition). Choose a supported language. The app reports an error if local recognition is unavailable. [Whisper.cpp](WHISPER.md) is an optional local alternative with user-initiated, integrity-checked model downloads.
+
+For the first test, turn off **Send confident final transcripts automatically**. Select Dry run and the offline demo. Tap the microphone, say “Search for Orbit” and wait for silence or tap again to finish. The red microphone indicator and waveform show actual capture. Apple Speech can display partial transcriptions. Whisper transcribes the completed phrase. Review the final text and press Return. Hold the push-to-talk shortcut for another phrase. If you release it while permissions are still being requested, start a new phrase after granting access.
+
+Automatic submission only uses a final recognition result and requires an unchanged command context and an empty draft. Confidence is a heuristic. Whisper uses detected speech activity. Speech recognition can mishear words. Consequential actions still need approval. **Listen for another phrase after sending** is opt-in, and does not restart capture after an ambiguous result, remote confirmation or interruption. Recording has a 55-second phrase limit. Say “Stop listening” to end a voice session or “Emergency stop” to stop all agents. The keyboard stop works while transcription is pending.
+
+**Speak completed task summaries** uses local speech synthesis. **Interrupt** stops playback. The command bar and menu bar also offer speech interruption. Optional Apple network recognition requires leaving local-only mode and approving a separate session-specific prompt. Apple may receive raw microphone audio during that session. Returning to local-only mode cancels voice capture and removes the consent. Transcribed instructions follow the planner's separate data policy.
+
+## Verification and troubleshooting
+
+From the repository root, run the automated checks below with no personal content.
+
+```sh
+desktop/scripts/swift.sh test
+desktop/scripts/swift.sh test -Xswiftc -DORBIT_ENGINE_TEST --filter EngineIntegrationTests
+make test-ui
+make fixture-desktop
+```
+
+The integration suite uses scratch databases, a disposable Chrome profile and synthetic display pixels. It suspends one isolated test interpreter to exercise the 750 ms stop acknowledgement timeout and verifies a fresh launch. The UI smoke test builds the debug app and writes only its own rendered content to `build/ui-check/`. It checks onboarding, keyboard focus, a synthetic Return, display permission fallback, synthetic transcript handling, real isolated browser execution, local OCR, black pixels, semantic masking, workflow replay, reviewed file changes, preview retirement and two local Escape events. It never requests system access. The fixture self-test exercises AppKit controls in the fixture process.
+
+Run the following manual checks on a Mac when you want to verify capabilities gated by system consent.
+
+1. **Cross-process Accessibility.** Run `desktop/scripts/test-fixture.sh` once. A skipped check exits with code 77 if access is absent. With the debug app open, request Accessibility in Permissions. Quit Orbit and any existing OrbitFixture process. Run `build/Orbit.app/Contents/MacOS/Orbit --fixture-check` without rebuilding. It should open only the synthetic fixture, type “Nebula”, click **Run search**, verify “Results for Nebula”, omit the protected value and close the fixture. This harness exists only in debug builds.
+2. **Window capture and takeover.** Run `open build/OrbitFixture.app` and `open build/Orbit.app`. Choose the fixture app in a new command, use the mock, grant Screen Recording and enable filtered images. Preview the selected window. Move it to a second display and repeat the preview. Select Background and enter “Type Nebula in Search”. Approve once, then run “Click Run search”. Confirm the result by reading the window. Try a new action, interact with the assigned app before approving and verify that the task pauses or the stale action is refused.
+3. **Display capture.** Select **Choose displays…**, one display and only OrbitFixture. Use **Read** in Guide. Confirm the result contains only fixture text, and the optional image has black space outside eligible windows. Repeat with **All displays**. Add a region mask over the search field and repeat the preview. Move the fixture window. The previous selection should fail closed. Remove the test mask explicitly before reassigning a changed layout.
+4. **Voice and global stop.** Follow the local voice test above. Confirm partial text never starts work. Grant Input Monitoring. Start a second voice session, bring OrbitFixture forward and press Escape twice. Verify the microphone and any speech stop, agents stop and new commands remain blocked until **Allow new tasks**.
+5. **Keyboard and accessibility.** Switch General appearance through light, dark and system modes. Resize the windows and move the command bar between displays. With Full Keyboard Access and VoiceOver enabled, navigate the instruction field, mode, target, provider, verification and privacy controls. Confirm readable labels, Return submission, keyboard cancellation and disabled controls when the engine is offline.
+6. **Credential isolation.** With local-only mode still enabled, save a disposable test string in a test provider profile. Change the profile's base URL. The new destination requires separate credentials and approval. Remove the test item through Storage. Do not send a model request.
+
+If the engine cannot launch, quit other copies first. Check the checkout location for debug builds, the signed bundle for release builds and owner-only permissions on `~/Library/Application Support/Orbit` and `/tmp/orbit-<uid>`. Rebuild the app after moving a debug checkout. Reconnect from the workspace after reviewing any interrupted external action. A reconnect does not replay old commands.

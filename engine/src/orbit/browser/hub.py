@@ -162,8 +162,11 @@ class BrowserHub:
                         pending[1].set_result(
                             packet.answer if pending[0] == packet.binding_id else Fault(code="lost")
                         )
+                    del pending
                 else:
                     return
+                # An idle native connection must not pin the previous raw frame.
+                del packet, line
         except (OSError, TimeoutError, ValueError, TargetLost):
             pass
         finally:

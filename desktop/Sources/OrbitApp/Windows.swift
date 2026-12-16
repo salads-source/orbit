@@ -19,8 +19,8 @@ import SwiftUI
         "Set up " + Brand.name, size: .init(width: 604, height: 602), view: Onboarding(studio))
     lazy var settings = window(
         "Settings", size: .init(width: 790, height: 590), view: SettingsPanel(studio))
-    lazy var command = panel(CommandBar(studio))
-    lazy var confirmation = panel(ReviewPanel(studio))
+    lazy var command = panel(Brand.name + " command bar", CommandBar(studio))
+    lazy var confirmation = panel(Brand.name + " action review", ReviewPanel(studio))
     private var commandShown = false
     private var confirmationShown = false
 
@@ -46,10 +46,11 @@ import SwiftUI
         return window
     }
 
-    private func panel<V: View>(_ view: V) -> FloatingPanel {
+    private func panel<V: View>(_ title: String, _ view: V) -> FloatingPanel {
         let panel = FloatingPanel(
             contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered, defer: false)
+        panel.title = title
         panel.level = .floating
         panel.isFloatingPanel = true
         panel.isReleasedWhenClosed = false
@@ -60,6 +61,7 @@ import SwiftUI
         panel.isMovableByWindowBackground = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         let hosted = NSHostingView(rootView: view)
+        hosted.setAccessibilityLabel(title)
         hosted.sizingOptions = .intrinsicContentSize
         panel.contentView = hosted
         return panel

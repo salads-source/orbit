@@ -49,7 +49,9 @@ struct SharingPane: View {
 
     private var task: Agent? { studio.snapshot.tasks.first { $0.id == source } }
     private var targets: [Agent] {
-        studio.snapshot.tasks.filter { $0.id != source && $0.state == .paused }
+        studio.snapshot.tasks.filter {
+            $0.id != source && $0.state == .paused && !$0.target.hasPrefix("display:")
+        }
     }
     private var elements: [Selection] {
         guard case .array(let list) = task?.preview?["elements"] else { return [] }
@@ -143,38 +145,48 @@ struct SharingPane: View {
                 .foregroundStyle(.secondary)
             }.font(.callout)
         }
-        .onAppear { reload() }
-        .onChange(of: studio.connection) { _, _ in reload() }
-        .onChange(of: source) { _, _ in
-            selected = ""; recipient = ""; secret = ""
-        }
-        .onChange(of: selected) { _, _ in secret = "" }
-        .onDisappear { secret = "" }
-        .alert(
-            "Share this selection?",
-            isPresented: Binding(get: { transfer != nil }, set: { if !$0 { transfer = nil } }),
-            presenting: transfer
-        ) { request in
-            Button("Share") {
-                studio.run {
-                    defer { reload() }
-                    _ = try await studio.client.call("share", request, as: Empty.self)
-                    studio.notify("Selection shared. The recipient is still paused.")
-                }
+        // The audit collection starts empty. Its rows have no appearance
+        // lifecycle until we have made this initial request.
+        Color.clear.frame(height: 0)
+            .onAppear {
+                if studio.isTesting, let sample = studio.commandAgent { source = sample.id }
+                reload()
             }
-            Button("Cancel", role: .cancel) {}
-        } message: { request in
-            Text(
-                "Send the selected text to \(targets.first(where:{$0.id==request.recipientId}).map(title) ?? "the paused agent")? Its provider may receive the selection on resume."
-            )
-        }
+            .onChange(of: studio.connection) { _, _ in reload() }
+            .onChange(of: source) { _, _ in
+                selected = ""; recipient = ""; secret = ""
+            }
+            .onChange(of: selected) { _, _ in secret = "" }
+            .onDisappear { secret = "" }
+            .alert(
+                "Share this selection?",
+                isPresented: Binding(get: { transfer != nil }, set: { if !$0 { transfer = nil } }),
+                presenting: transfer
+            ) { request in
+                Button("Share") {
+                    studio.run {
+                        defer { reload() }
+                        _ = try await studio.client.call("share", request, as: Empty.self)
+                        studio.notify("Selection shared. The recipient is still paused.")
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { request in
+                Text(
+                    "Send this text to \(targets.first(where:{$0.id==request.recipientId}).map(title) ?? "the paused agent")? Its provider may receive the selection on resume.\n\n\(String(element?.text.prefix(450) ?? ""))"
+                )
+            }
     }
 
     private var selectors: some View {
         VStack(alignment: .leading, spacing: 10) {
             Picker("Source", selection: $source) {
                 Text("Choose an agent with a preview").tag("")
-                ForEach(studio.snapshot.tasks.filter { $0.preview != nil }) { agent in
+                ForEach(
+                    studio.snapshot.tasks.filter {
+                        $0.preview != nil && !$0.target.hasPrefix("display:")
+                    }
+                ) { agent in
                     Text(title(agent)).tag(agent.id)
                 }
             }

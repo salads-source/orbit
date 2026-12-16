@@ -15,7 +15,7 @@ class Run(Strict):
     verify_text: str | None = Field(default=None, min_length=1, max_length=256, repr=False)
     target: str = Field(
         default="demo",
-        pattern=r"^(demo|web|chrome:[a-z0-9-]+|native:[A-Za-z0-9._-]+)$",
+        pattern=r"^(demo|web|chrome:[a-z0-9-]+|native:[A-Za-z0-9._-]+|display:(all|[1-9][0-9]{0,9}))$",
         max_length=256,
     )
     mode: Mode = "dry_run"
@@ -29,6 +29,7 @@ class Run(Strict):
     max_steps: int = Field(default=24, ge=1, le=100)
     max_retries: int = Field(default=2, ge=0, le=5)
     max_tokens: int = Field(default=100000, ge=1, le=2000000)
+    max_cost_usd: float | None = Field(default=None, gt=0, le=100000)
     read_only: bool = False
     labels: list[Label] = Field(default=["PUBLIC"], max_length=5)
     external_labels: list[Label] = Field(default=["PUBLIC"], max_length=5)
@@ -43,7 +44,23 @@ class Run(Strict):
             raise ValueError("Empty instruction")
         if self.verify_text is not None and not self.verify_text.strip():
             raise ValueError("Empty verification condition")
+        if self.max_cost_usd is not None and any(
+            p
+            and p.kind != "mock"
+            and (p.input_usd_per_million is None or p.output_usd_per_million is None)
+            for p in (self.provider, self.decision)
+        ):
+            raise ValueError("A task cost limit requires both prices for all model providers")
         family = self.target.partition(":")[0]
+        if family == "display" and (
+            self.policy.allowed_targets != [self.target]
+            or self.policy.allowed_origins
+            or self.policy.hidden_ids
+            or any(p and p.remote for p in (self.provider, self.decision))
+        ):
+            raise ValueError(
+                "Display observation requires exact, local-only access and stable masks"
+            )
         if family == "web":
             origin = web_origin(self.url)
             if (

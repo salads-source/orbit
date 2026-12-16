@@ -590,3 +590,87 @@ async def test_invalidation_during_ollama_model_capability_check_cancels_observa
         assert client.metrics["llm_calls"] == 0
     finally:
         await client.close()
+
+
+@pytest.mark.parametrize("usage", [{"prompt_tokens": 4}, {"completion_tokens": 2}, {}])
+async def test_partial_report_after_a_priced_call_removes_cumulative_estimate(usage: Json) -> None:
+    invocation = 0
+
+    def reply(req: httpx.Request) -> httpx.Response:
+        nonlocal invocation
+        result = response("compatible")
+        if invocation:
+            result["usage"] = usage
+        invocation += 1
+        return httpx.Response(200, json=result)
+
+    config = provider("compatible", False, input_usd_per_million=1, output_usd_per_million=1)
+    client = Gateway(config, httpx.MockTransport(reply))
+    try:
+        await client.plan("read", observation(), [])
+        assert client.metrics["incomplete_usage"] == 0
+        assert client.metrics["estimated_cost_usd"] == pytest.approx(20e-6)
+        await client.plan("read", observation(), [])
+        assert client.metrics["incomplete_usage"] == 1
+        assert "estimated_cost_usd" not in client.metrics
+    finally:
+        await client.close()
+
+
+async def test_interrupted_stream_opening_usage_is_provisional() -> None:
+    def reply(req: httpx.Request) -> httpx.Response:
+        opening = {
+            "type": "message_start",
+            "message": {"usage": {"input_tokens": 9, "output_tokens": 1}},
+        }
+        return httpx.Response(200, content=b"data: " + event(opening) + b"\n\n")
+
+    config = provider("anthropic", True, input_usd_per_million=1, output_usd_per_million=1)
+    client = Gateway(config, httpx.MockTransport(reply))
+    try:
+        with pytest.raises(ProviderError):
+            await client.plan("read", observation(), [])
+        assert client.metrics["incomplete_usage"] == 1
+        assert client.metrics["input_tokens"] == 9 and client.metrics["output_tokens"] == 1
+        assert "estimated_cost_usd" not in client.metrics
+    finally:
+        await client.close()
+
+
+def test_terminal_stream_requires_final_anthropic_usage_for_estimation() -> None:
+    decoder = Decoder("anthropic")
+    for record in stream_items("anthropic"):
+        assert isinstance(record, dict)
+        if record["type"] == "message_start":
+            record["message"]["usage"]["output_tokens"] = 1
+        if record["type"] == "message_delta":
+            record.pop("usage")
+        decoder.event(event(record))
+    assert decoder.finish()["action"] == ACTION.action
+    assert not decoder.complete_usage
+
+
+async def test_rejects_non_utf8_wire_json() -> None:
+    def reply(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=json.dumps(response("compatible")).encode("utf-16"))
+
+    client = Gateway(provider("compatible", False), httpx.MockTransport(reply))
+    try:
+        with pytest.raises(ProviderError):
+            await client.plan("inspect", observation(), [])
+    finally:
+        await client.close()
+
+
+def test_gemini_final_model_step_usage_remains_available_after_interaction_completed() -> None:
+    decoder = Decoder("gemini")
+    for item in stream_items("gemini"):
+        assert isinstance(item, dict)
+        if item["event_type"] == "step.stop":
+            item["usage"] = response("gemini")["usage"]
+        if item["event_type"] == "interaction.completed":
+            assert not decoder.complete_usage
+            item["interaction"].pop("usage")
+        decoder.event(event(item))
+    assert decoder.complete_usage and decoder.tokens.input == 12
+    assert decoder.tokens.output == 8 and decoder.finish()["action"] == ACTION.action

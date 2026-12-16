@@ -75,6 +75,14 @@ public struct CommandBar: View {
                         IconButton("Refresh windows", "arrow.clockwise") { studio.refreshWindows() }
                     }
                 }
+                if studio.target.hasPrefix("display:") {
+                    HStack {
+                        Label("Local observation only", systemImage: "lock")
+                        Spacer()
+                        Button("Review displays…") { studio.pickingDisplays = true }
+                        Button("Release") { studio.releaseDisplays() }
+                    }.font(.callout)
+                }
                 if studio.target == "web" {
                     TextField("Starting URL, e.g. https://example.org", text: $studio.address)
                         .textFieldStyle(.roundedBorder).accessibilityLabel("Starting URL")
@@ -144,6 +152,7 @@ public struct CommandBar: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 19, style: .continuous).stroke(Ink.border))
         .tint(Ink.accent)
+        .sheet(isPresented: $studio.pickingDisplays) { DisplayPicker(studio: studio) }
         .onChange(of: studio.commandExpanded) { _, _ in studio.present(.resizeCommand) }
         .alert("Send this task to a remote model?", isPresented: $studio.confirmRemote) {
             Button("Cancel", role: .cancel) { studio.pendingRemote = nil }
@@ -168,6 +177,10 @@ public struct CommandBar: View {
                 Button("Offline demo", systemImage: "play.rectangle") { studio.selectTarget("demo") }
                 Button("Isolated browser", systemImage: "globe") { studio.selectTarget("web") }
                 Button("Choose application…", systemImage: "macwindow") { studio.chooseApplication() }
+                Button("Choose displays…", systemImage: "display") { studio.pickingDisplays = true }
+                if let display = studio.displaySelection {
+                    Button(display.title) { studio.selectTarget(display.target) }
+                }
                 if let bundle = studio.nativeApp {
                     Button(studio.nativeName ?? bundle) { studio.selectTarget("native:" + bundle) }
                 }

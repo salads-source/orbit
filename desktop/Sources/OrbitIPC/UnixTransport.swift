@@ -8,10 +8,11 @@ import os
 final class UnixTransport: @unchecked Sendable {
     private let fd: Int32
     private let readQueue = DispatchQueue(label: "orbit.ipc.in")
-    private let writeQueue = DispatchQueue(label: "orbit.ipc.out")
+    private let writeQueue = DispatchQueue(label: "orbit.ipc.out", qos: .userInitiated)
     private struct State {
         var closed = false
         var pendingBytes = 0
+        var generation = 0
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
 
@@ -80,15 +81,28 @@ final class UnixTransport: @unchecked Sendable {
         }
     }
 
-    func submit(_ frame: Data) throws {
-        guard frame.count <= Brand.maxFrame else { throw IPCError.badFrame }
-        try state.withLock { current in
+    /// Emergency stop reserves one small frame. Ordinary writes that have not
+    /// started are invalidated. A partial JSON line must finish or the socket closes.
+    func submit(_ frame: Data, emergency: Bool = false, discarded: @escaping @Sendable () -> Void = {})
+        throws
+    {
+        guard frame.count <= Brand.maxFrame, !emergency || frame.count < 1024 else {
+            throw IPCError.badFrame
+        }
+        let ticket = try state.withLock { current in
             guard !current.closed else { throw IPCError.offline }
-            guard current.pendingBytes + frame.count <= Brand.maxFrame * 2 else { throw IPCError.busy }
+            let limit = Brand.maxFrame * 2 + (emergency ? 1024 : 0)
+            guard current.pendingBytes + frame.count <= limit else { throw IPCError.busy }
+            if emergency { current.generation += 1 }
             current.pendingBytes += frame.count
+            return current.generation
         }
         writeQueue.async { [self] in
             defer { state.withLock { $0.pendingBytes -= frame.count } }
+            guard state.withLock({ !$0.closed && ticket == $0.generation }) else {
+                discarded()
+                return
+            }
             frame.withUnsafeBytes { bytes in
                 var i = 0
                 while i < bytes.count {

@@ -201,3 +201,13 @@ def test_policy_switch_invalidates_preview_and_preserves_post_substitution_prote
     assert "canary" not in updated.redact("echo: " + VALUE).casefold()
     echo = raw.model_copy(update={"elements": [Element(id="field", role="textbox", text=VALUE)]})
     assert not updated.sanitize(echo, "two")["elements"]
+
+
+def test_expired_token_loses_special_handling_without_releasing_hidden_value() -> None:
+    privacy = PrivacyFilter(Policy(categories=[], patterns=[r"<EMAIL_[A-Z]+>"]))
+    vault = PlaceholderVault("fixture", privacy)
+    token = make_token(vault)
+    assert privacy.redact(token) == token
+    vault.clear()
+    assert privacy.redact(token) == "[redacted]"
+    assert "canary" not in privacy.redact(VALUE).casefold()

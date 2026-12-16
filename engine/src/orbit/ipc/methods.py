@@ -73,7 +73,7 @@ METHODS: dict[str, type[Strict]] = {
         ),
         Strict,
     ),
-    **dict.fromkeys(("pause", "resume", "cancel", "revoke", "intervene"), Ref),
+    **dict.fromkeys(("pause", "resume", "cancel", "revoke", "intervene", "forget_context"), Ref),
     "start": Run,
     "share": Share,
     "bind_value": BindValue,

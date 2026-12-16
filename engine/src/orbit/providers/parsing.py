@@ -33,6 +33,8 @@ def _invalid_number(_: str) -> None:
 
 def load_object(source: str | bytes) -> dict[str, Any]:
     try:
+        if isinstance(source, bytes):
+            source = source.decode("utf-8", errors="strict")
         parsed = json.loads(source, object_pairs_hook=_unique, parse_constant=_invalid_number)
         if not isinstance(parsed, dict):
             raise invalid()

@@ -20,6 +20,9 @@ class ActionVerifier:
     def clear(self) -> None:
         self._expected = ""
 
+    def matches(self, current: Frame) -> bool:
+        return bool(self._expected) and includes_text(current, self._expected)
+
     @staticmethod
     def effect(receipt: Receipt, before: Frame, after: Frame, *, write: bool) -> Verdict:
         if receipt.verified != "VERIFIED":
@@ -34,7 +37,7 @@ class ActionVerifier:
         if not self._expected:
             return "VERIFIED"
         # Do not match across controls, or let a redaction token count as evidence.
-        return "VERIFIED" if includes_text(current, self._expected) else "FAILED"
+        return "VERIFIED" if self.matches(current) else "FAILED"
 
 
 def includes_text(frame: Frame, expected_text: str) -> bool:

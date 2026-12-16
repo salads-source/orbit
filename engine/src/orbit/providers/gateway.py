@@ -90,10 +90,17 @@ class Gateway:
         if request.has_image and "vision" not in supported:
             raise ProviderError("This Ollama model does not advertise vision support")
 
-    def _account(self, tokens: Tokens) -> None:
+    def _account(self, tokens: Tokens, *, complete: bool) -> None:
         metrics, cfg = self.metrics, self._config
         metrics["input_tokens"] += tokens.input
         metrics["output_tokens"] += tokens.output
+        if not complete:
+            metrics["incomplete_usage"] += 1
+        if metrics["incomplete_usage"]:
+            # Partial counts are useful diagnostics, but no longer support a
+            # cumulative estimate for this provider session.
+            metrics.pop("estimated_cost_usd", None)
+            return
         if (
             cfg.input_usd_per_million is not None
             and cfg.output_usd_per_million is not None
@@ -121,6 +128,8 @@ class Gateway:
                     request = await asyncio.to_thread(
                         encode, self._config, output, goal, observation, history
                     )
+                    if self._client.is_closed:
+                        raise ProviderError("The provider session is closed", "closed")
                     if self._config.kind == "ollama":
                         await self._preflight_ollama(request)
                     if self._client.is_closed:
@@ -183,5 +192,5 @@ class Gateway:
             json.dumps(result, ensure_ascii=False, allow_nan=False).encode("utf-8")
             return output.model_validate(result)
         finally:
-            self._account(decoder.tokens)
+            self._account(decoder.tokens, complete=decoder.complete_usage)
             self.metrics["model_ms"] += (perf_counter() - start) * 1000

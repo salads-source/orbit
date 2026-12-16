@@ -41,6 +41,9 @@ public enum ProviderKind: String, CaseIterable, Codable, Sendable, Identifiable 
 }
 
 public struct Provider: Encodable, Sendable {
+    public var options: VendorOptionsPayload? = nil
+    public var inputUsdPerMillion: Double? = nil
+    public var outputUsdPerMillion: Double? = nil
     public let kind: ProviderKind
     public var model: String?
     public var endpoint: String?
@@ -88,6 +91,7 @@ public struct Policy: Codable, Sendable, Equatable {
 }
 
 public struct Start: Encodable, Sendable {
+    public var maxCostUsd: Double? = nil
     public var verifyText: String? = nil
     public var labels: [String] = ["PUBLIC"]
     public var externalLabels: [String] = ["PUBLIC"]
@@ -185,6 +189,7 @@ public struct Agent: Codable, Sendable, Identifiable {
     public let history: [String]
     public let preview: JSONValue?
     public let confirmation: Confirmation?
+    public let rechecking: Bool?
     public let metrics: [String: JSONValue]
     public var active: Bool { !state.isTerminal && state != .paused }
 }

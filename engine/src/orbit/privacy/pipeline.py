@@ -6,12 +6,13 @@ import hashlib
 import json
 import re
 import threading
+from collections.abc import Iterable
 from typing import Any, get_args
 from urllib.parse import unquote, urlsplit
 
 from orbit.contracts import RawView, Verb
 
-from .flow import _TOKEN, Label, infer
+from .flow import _TOKEN, FlowPolicy, Label, infer
 from .image import render, valid_region
 from .masking import correlate, safe_identity, safe_role
 from .policy import Policy, PrivacyBlocked, origin_of
@@ -66,12 +67,16 @@ class SanitizedObservation(dict[str, Any]):
 
 
 class PrivacyFilter:
-    def __init__(self, policy: Policy) -> None:
+    def __init__(self, policy: Policy, *, allowed_labels: Iterable[Label] | None = None) -> None:
         self._policy = policy.model_copy(deep=True)
+        self.allowed_labels = (
+            FlowPolicy(allowed_labels).labels if allowed_labels is not None else None
+        )
         self._text = TextFilter(self._policy)
         self._binding: tuple[str, str, str] | None = None
         self._hidden_roles: dict[str, str] = {}
         self._tokens: set[str] = set()
+        self._token_lock = threading.Lock()
         self.lock = threading.RLock()
         self.revision = 0
         self.metrics: dict[str, int | float] = {
@@ -83,9 +88,21 @@ class PrivacyFilter:
     def reconfigure(self, policy: Policy) -> PrivacyFilter:
         with self.lock:
             self.revision += 1
-            updated = PrivacyFilter(policy)
-            updated._text.retain_values_from(self._text)
+            updated = PrivacyFilter(policy, allowed_labels=self.allowed_labels)
+            previous = self._policy
+            keep = (
+                set(previous.hidden_ids).issubset(policy.hidden_ids)
+                and set(previous.masks).issubset(policy.masks)
+                and set(previous.categories).issubset(policy.categories)
+                and set(previous.patterns).issubset(policy.patterns)
+            )
+            updated._text.retain_values_from(self._text, retain_masks=keep)
             updated._binding = self._binding
+            updated._hidden_roles = {
+                identifier: role
+                for identifier, role in self._hidden_roles.items()
+                if identifier in policy.hidden_ids
+            }
             updated.metrics = self.metrics.copy()
             return updated
 
@@ -93,17 +110,26 @@ class PrivacyFilter:
         with self.lock:
             self.revision += 1
             self._text.protect_value(value)
-            self._tokens.add(token)
+            with self._token_lock:
+                self._tokens.add(token)
+
+    def forget_token(self, token: str) -> None:
+        # Expiry can run on the asyncio loop while a frame is being scanned.
+        # Retire the handle immediately without waiting for the frame lock.
+        with self._token_lock:
+            self._tokens.discard(token)
 
     def redact(self, text: str) -> str:
         with self.lock:
-            if self._tokens and "<" in text:
+            with self._token_lock:
+                tokens = self._tokens.copy()
+            if tokens and "<" in text:
                 # Preserve precisely the authorisations the user issued. A
                 # guessed token is never accepted as a new grant.
                 pieces: list[str] = []
                 start = 0
                 for match in _TOKEN.finditer(text):
-                    if match[0] in self._tokens:
+                    if match[0] in tokens:
                         pieces.extend((self._text.redact(text[start : match.start()]), match[0]))
                         start = match.end()
                 pieces.append(self._text.redact(text[start:]))
@@ -155,6 +181,8 @@ class PrivacyFilter:
         index = {e.id: e for e in raw.elements}
         private = policy.regions(raw)
         for identifier in policy.hidden_ids:
+            if identifier.startswith("volatile_") or raw.source == "display":
+                raise PrivacyBlocked("Use a region mask for transient display text")
             item = index.get(identifier)
             if not item or not item.bounds or not valid_region(item.bounds):
                 raise PrivacyBlocked("A hidden element could not be located")
@@ -162,7 +190,7 @@ class PrivacyFilter:
                 raise PrivacyBlocked("A hidden element changed identity")
             private.append(item.bounds)
 
-        masked = correlate(raw, private, self._text)
+        masked = correlate(raw, private, self._text, allowed_labels=self.allowed_labels)
         self.metrics["privacy_redactions"] += len(masked.hidden)
         visible: list[dict[str, Any]] = []
         used = 0
@@ -207,9 +235,14 @@ class PrivacyFilter:
         }
         rendered = render(raw, masked.regions) if policy.share_image and masked.image_safe else None
         labels: set[Label] = {"PUBLIC"}
+        # A display can expose the same row as both a semantic element and a Vision
+        # line. Classify only material present in this preview, even in text-only mode.
+        seen = {element["text"] for element in visible}
+        for value in seen:
+            labels.update(infer(value))
         if rendered:
             for i, line in enumerate(raw.ocr, start=len(raw.elements)):
-                if i not in masked.hidden:
+                if i not in masked.hidden and line.text not in seen:
                     labels.update(infer(line.text))
             data["image"], data["scale"] = rendered
             categories.append("screen_image")

@@ -146,6 +146,7 @@ def empty_metrics() -> dict[str, int | float]:
         "llm_calls": 0,
         "input_tokens": 0,
         "output_tokens": 0,
+        "incomplete_usage": 0,
         "screenshots_transmitted": 0,
         "model_ttft_ms": 0.0,
         "model_ms": 0.0,

@@ -148,7 +148,10 @@ async def test_full_prompt_matches_preview_without_raw_values_in_history_or_data
     assert not any(d.encode() in contents for d in DENIED)
 
 
-async def test_policy_denies_ocr_only_financial_data_before_network_io(tmp_path: Path) -> None:
+@pytest.mark.parametrize("grant_financial_locally", [False, True])
+async def test_policy_denies_ocr_only_financial_data_before_network_io(
+    tmp_path: Path, grant_financial_locally: bool
+) -> None:
     png = io.BytesIO()
     Image.new("RGB", (24, 18), "yellow").save(png, "PNG")
     frame = RawView(
@@ -159,7 +162,20 @@ async def test_policy_denies_ocr_only_financial_data_before_network_io(tmp_path:
         generation=1,
         fingerprint="state",
         image=base64.b64encode(png.getvalue()).decode(),
-        elements=[],
+        elements=[
+            Element(
+                id="public",
+                role="button",
+                text="Continue",
+                bounds=Rect(x=19, y=1, width=4, height=4),
+            ),
+            Element(
+                id="alias",
+                role="label",
+                text="Hidden balance",
+                bounds=Rect(x=1, y=1, width=8, height=4),
+            ),
+        ],
         ocr_complete=True,
         ocr=[
             Element(
@@ -182,10 +198,36 @@ async def test_policy_denies_ocr_only_financial_data_before_network_io(tmp_path:
 
     sent = 0
 
-    def forbidden(_: httpx.Request) -> httpx.Response:
+    def inspect(req: httpx.Request) -> httpx.Response:
         nonlocal sent
         sent += 1
-        raise AssertionError
+        assert not grant_financial_locally
+        parts = json.loads(req.content)["input"][0]["content"]
+        view = json.loads(parts[0]["text"])["observation"]
+        assert view["labels"] == ["PUBLIC"]
+        assert [item["id"] for item in view["elements"]] == ["public"]
+        assert b"$450.50" not in req.content and b"Hidden balance" not in req.content
+        pixels = parts[1]["image_url"].partition(",")[2]
+        with Image.open(io.BytesIO(base64.b64decode(pixels))) as image:
+            assert image.getpixel((1, 1)) == (0, 0, 0)
+            assert image.getpixel((21, 1)) == (255, 255, 0)
+        result = Action(
+            action="read" if sent == 1 else "finish",
+            observation_id=view["observation_id"],
+            expected_result="Inspect the permitted elements",
+        )
+        return httpx.Response(
+            200,
+            json={
+                "status": "completed",
+                "output": [
+                    {
+                        "type": "message",
+                        "content": [{"type": "output_text", "text": result.model_dump_json()}],
+                    }
+                ],
+            },
+        )
 
     cfg = synthetic_config()
     db = Store(tmp_path / "private.sqlite")
@@ -199,16 +241,22 @@ async def test_policy_denies_ocr_only_financial_data_before_network_io(tmp_path:
                 mode="guide",
                 target=frame.target,
                 provider=cfg,
+                labels=["FINANCIAL"] if grant_financial_locally else ["PUBLIC"],
                 policy=Policy(share_image=True, categories=[]),
             ),
             pool.changed,
-            create_provider(cfg, transport=httpx.MockTransport(forbidden)),
+            create_provider(cfg, transport=httpx.MockTransport(inspect)),
         )
         task.backend = Observer()
         pool.submit(task)
         await _wait_for_status(task, changed)
-        assert task.state == State.PAUSED and "Privacy" in task.summary
-        assert sent == 0 and not task.buffer.recent
+        if grant_financial_locally:
+            # A locally unmasked financial observation still requires an external grant.
+            assert task.state == State.PAUSED and "Privacy" in task.summary
+            assert sent == 0 and not task.buffer.recent
+        else:
+            assert task.state == State.COMPLETED, task.summary
+            assert sent == 2
     finally:
         await pool.close()
         await db.close()

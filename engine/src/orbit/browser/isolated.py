@@ -32,7 +32,12 @@ from .wire import CAPABILITIES, DEMO, web_origin
 
 _PAGE_FUNCTION = Path(__file__).with_name("page.js").read_text("utf-8")
 _FIXTURES = Path(__file__).resolve().parents[4] / "fixtures" / "browser"
-_FILES = {"index.html": "text/html", "detail.html": "text/html", "sample.txt": "text/plain"}
+_FILES = {
+    "index.html": "text/html",
+    "detail.html": "text/html",
+    "accessibility.html": "text/html",
+    "sample.txt": "text/plain",
+}
 _JSON = dict[str, Any]
 
 
@@ -53,6 +58,7 @@ class PlaywrightBackend:
         self._context: BrowserContext | None = None
         self._page: Page | None = None
         self._cdp: CDPSession | None = None
+        self._execution_context = 0
         self._generation = 0
         self._document: tuple[str, str] | None = None
         self._world = "orbit-" + uuid4().hex
@@ -199,6 +205,9 @@ class PlaywrightBackend:
         action: Action | None = None,
         generation: int | None = None,
         fingerprint: str | None = None,
+        *,
+        inspect_ax: bool = False,
+        ax_roles: dict[str, str] | None = None,
     ) -> _JSON:
         frame_id = await self._frame()
         if generation is not None and self._generation != generation:
@@ -206,6 +215,7 @@ class PlaywrightBackend:
         context = await self._call(
             "Page.createIsolatedWorld", {"frameId": frame_id, "worldName": self._world}
         )
+        self._execution_context = context["executionContextId"]
         value = {
             "origin": self._origin,
             "fixture": self._demo,
@@ -213,6 +223,8 @@ class PlaywrightBackend:
             "action": action.model_dump() if action else None,
             "fingerprint": fingerprint,
             "deadline": int(time.time() * 1000) + 1000,
+            "inspectAX": inspect_ax,
+            "axRoles": ax_roles,
         }
         try:
             reply = await self._call(
@@ -243,10 +255,66 @@ class PlaywrightBackend:
             raise Stale("Page changed before dispatch.")
         return raw
 
-    async def _observe(self, images: bool) -> RawView:
-        raw = await self._page_command()
+    async def _computed_roles(self, candidates: list[str], fingerprint: str) -> dict[str, str]:
+        """Extract only the computed role of a visible, pre-authorised DOM node."""
+        roles: dict[str, str] = {}
+        allowed = {"slider", "meter", "progressbar", "listbox", "DisclosureTriangle", "button"}
+        group = self._world + "-ax"
+        until = time.monotonic() + 0.15
+        try:
+            for identity in candidates[:4]:
+                if time.monotonic() >= until:
+                    break
+                node = await self._call(
+                    "Runtime.callFunctionOn",
+                    {
+                        "executionContextId": self._execution_context,
+                        "functionDeclaration": _PAGE_FUNCTION,
+                        "arguments": [
+                            {
+                                "value": {
+                                    "origin": self._origin,
+                                    "axNode": identity,
+                                    "fingerprint": fingerprint,
+                                }
+                            }
+                        ],
+                        "objectGroup": group,
+                        "returnByValue": False,
+                    },
+                )
+                result = node.get("result", {})
+                if result.get("subtype") != "node" or not result.get("objectId"):
+                    continue
+                # Names, field values and cross-node relations never enter RawView.
+                nodes = (
+                    await self._call(
+                        "Accessibility.getPartialAXTree",
+                        {
+                            "objectId": result["objectId"],
+                            "fetchRelatives": False,
+                        },
+                    )
+                ).get("nodes", [])
+                if len(nodes) == 1 and not nodes[0].get("ignored", True):
+                    role = nodes[0].get("role", {}).get("value")
+                    if isinstance(role, str) and role in allowed:
+                        roles[identity] = role
+                del nodes
+        except Stale:
+            # Unsupported AX domains retain the original visible DOM roles.
+            pass
+        finally:
+            with suppress(Stale):
+                await self._call("Runtime.releaseObjectGroup", {"objectGroup": group})
+        return roles
+
+    async def _observe(self, images: bool, *, inspect_ax: bool = True) -> RawView:
+        raw = await self._page_command(inspect_ax=inspect_ax)
         framed = raw.pop("framed")
         generation = self._generation
+        candidates = raw.pop("ax", None)
+        roles = await self._computed_roles(candidates, raw["fingerprint"]) if candidates else None
         image = None
         if images and not framed:
             shot = await self._call(
@@ -255,10 +323,14 @@ class PlaywrightBackend:
             )
             if len(shot["data"]) <= 1_000_000:
                 image = shot["data"]
-            # Never associate an image with newer or foreign semantics.
-            after = await self._page_command(generation=generation, fingerprint=raw["fingerprint"])
-            if after["framed"]:
+        if image or candidates:
+            # Never associate a screenshot or role with a newer document.
+            after = await self._page_command(
+                generation=generation, fingerprint=raw["fingerprint"], ax_roles=roles
+            )
+            if image and after["framed"]:
                 raise Stale("The frame tree changed during capture.")
+            raw["elements"] = after["elements"]
         return RawView(
             target=self.target,
             source="playwright",
@@ -319,7 +391,7 @@ class PlaywrightBackend:
                 for _ in range(10):
                     await asyncio.sleep(0.08)
                     try:
-                        after = await self._observe(False)
+                        after = await self._observe(False, inspect_ax=False)
                     except Stale:
                         continue
                     if action.action == "navigate":

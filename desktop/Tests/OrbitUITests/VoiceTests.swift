@@ -55,6 +55,19 @@ import XCTest
         XCTAssertFalse(app.launching)
     }
 
+    func testLocalOnlyRevokesAppleNetworkConsentAndDiscardsPartialSpeech() {
+        let app = studio()
+        app.preferences.localOnly = false
+        app.appleSpeechNetwork = true
+        app.voiceTranscript = "Pending speech"
+        app.preferences.localOnly = true
+        XCTAssertFalse(app.appleSpeechNetwork)
+        XCTAssertFalse(app.microphoneActive)
+        XCTAssertTrue(app.voiceTranscript.isEmpty)
+        app.preferences.localOnly = false
+        XCTAssertFalse(app.appleSpeechNetwork)
+    }
+
     func testVoiceCancellationIsLocal() {
         let app = studio()
         app.voiceTranscript = "Pending"

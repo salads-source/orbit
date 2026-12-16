@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import io
 import json
 import platform
 import statistics
@@ -13,6 +15,8 @@ from importlib.metadata import version
 from pathlib import Path
 from time import perf_counter
 from typing import Any
+
+from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "engine/src"))
@@ -28,11 +32,13 @@ def ms(start: float) -> float:
     return round((perf_counter() - start) * 1000, 3)
 
 
-def privacy() -> list[float]:
+def privacy(*, image: bool = False) -> list[float]:
     rows = [
         Element(
             id=f"row_{i}",
-            text=f"Line {i} · guest{i}@example.invalid"
+            text="Private specimen"
+            if i == 42
+            else f"Line {i} · guest{i}@example.invalid"
             if i % 10 == 0
             else f"Visible row {i}",
             role="text",
@@ -50,17 +56,69 @@ def privacy() -> list[float]:
         generation=1,
         fingerprint="fixture",
     )
-    guard = PrivacyFilter(Policy(hidden_ids=["row_42"]))
+    if image:
+        # Synthetic 2× fixture. OCR has already returned these known lines.
+        bitmap = Image.new("RGB", (1600, 2400), "white")
+        graphics = ImageDraw.Draw(bitmap)
+        for i, row in enumerate(rows):
+            graphics.text((4, i * 30 + 3), row.text, fill="navy", font_size=18)
+        png = io.BytesIO()
+        bitmap.save(png, "PNG")
+        raw = raw.model_copy(
+            update={
+                "image": base64.b64encode(png.getvalue()).decode("ascii"),
+                "scale": 2,
+                "ocr_complete": True,
+                "ocr": rows,
+            }
+        )
+    guard = PrivacyFilter(
+        Policy(hidden_ids=["row_42"], share_image=image), allowed_labels={"PUBLIC"}
+    )
     samples = []
-    for i in range(51):
+    for i in range(11 if image else 51):
         start = perf_counter()
         safe = guard.sanitize(raw, str(i))
         duration = ms(start)
-        if "example.invalid" in str(safe) or "row_42" in str(safe):
+        sent = str(safe["elements"])
+        if "example.invalid" in sent or "row_42" in sent or len(safe["elements"]) != 71:
             raise RuntimeError("Redaction failed")
+        if image:
+            with Image.open(io.BytesIO(base64.b64decode(safe["image"]))) as result:
+                if result.getpixel((50, 637)) != (0, 0, 0):
+                    raise RuntimeError("Protected pixel escaped the mask")
         if i:
             samples.append(duration)
     return samples
+
+
+async def stop(app: Service) -> dict[str, float]:
+    """Time the in-process latch separately from browser teardown."""
+    listener = asyncio.Event()
+    agents = []
+    for _ in range(3):
+        result = await app.dispatch("start", {"mode": "autonomous", "goal": "Clarify my goal"})
+        task = app.pool.get(result["id"])
+        task.changed = listener.set
+        agents.append(task)
+    async with asyncio.timeout(40):
+        while not all(t.state == State.WAITING_FOR_USER for t in agents):
+            if any(t.state in TERMINAL or t.state == State.PAUSED for t in agents):
+                raise RuntimeError("Unexpected initial state for stop test")
+            listener.clear()
+            await listener.wait()
+        await app.pool.drain()
+        start = perf_counter()
+        await app.dispatch("stop", {})
+        latch_ms = ms(start)
+        if not app.pool.stopped or any(t.state != State.CANCELLED for t in agents):
+            raise RuntimeError("Emergency latch failed")
+        await app.pool.drain()
+        cleanup_ms = ms(start)
+        if not all(t.closed and not t.history for t in agents):
+            raise RuntimeError("Cancelled work remained open")
+        await app.dispatch("reset_stop", {})
+    return {"latch_ms": latch_ms, "with_cleanup_ms": cleanup_ms}
 
 
 async def batch(app: Service, size: int) -> dict[str, Any]:
@@ -68,9 +126,7 @@ async def batch(app: Service, size: int) -> dict[str, Any]:
     start = perf_counter()
     agents = []
     for name in ("Cedar", "Pine", "Olive")[:size]:
-        result = await app.dispatch(
-            "start", {"mode": "autonomous", "goal": f"Search for {name}"}
-        )
+        result = await app.dispatch("start", {"mode": "autonomous", "goal": f"Search for {name}"})
         t = app.pool.get(result["id"])
         t.changed = listener.set
         agents.append(t)
@@ -107,6 +163,7 @@ async def measure() -> dict[str, Any]:
         "model": "offline mock",
     }
     data["privacy_ms"] = privacy()
+    data["image_privacy_ms"] = privacy(image=True)
     with tempfile.TemporaryDirectory(dir="/tmp") as temp:
         root = Path(temp)
         app = Service(root / "control", "", Store(root / "data.sqlite"))
@@ -115,6 +172,7 @@ async def measure() -> dict[str, Any]:
             data["warmup"] = await batch(app, 1)
             for label, count, size in [("single", 7, 1), ("parallel", 4, 3)]:
                 data[label] = [await batch(app, size) for _ in range(count)]
+            data["stop"] = [await stop(app) for _ in range(5)]
         finally:
             await app.close()
     return data
@@ -125,11 +183,11 @@ def main() -> None:
     output = ROOT / "build/benchmarks.json"
     output.parent.mkdir(exist_ok=True)
     output.write_text(json.dumps(data, indent=2) + "\n")
-    for label in ("single", "parallel", "privacy_ms"):
+    for label in ("single", "parallel", "privacy_ms", "image_privacy_ms", "stop"):
         values = (
             data[label]
-            if label == "privacy_ms"
-            else [x["elapsed_ms"] for x in data[label]]
+            if label.endswith("_ms")
+            else [x["latch_ms" if label == "stop" else "elapsed_ms"] for x in data[label]]
         )
         print(
             f"{label}  n={len(values)}  median {statistics.median(values):.3f} ms  range {min(values):.3f}–{max(values):.3f} ms"

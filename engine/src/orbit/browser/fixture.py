@@ -12,7 +12,7 @@ from .isolated import _FILES, _FIXTURES
 
 @asynccontextmanager
 async def site() -> AsyncIterator[str]:
-    """Serve only the three packaged synthetic fixtures on an ephemeral loopback port."""
+    """Serve only packaged synthetic fixtures on an ephemeral loopback port."""
     prefix = "/" + secrets.token_hex(16) + "/"
     bodies = {name: await asyncio.to_thread((_FIXTURES / name).read_bytes) for name in _FILES}
 

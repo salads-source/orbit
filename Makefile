@@ -2,7 +2,7 @@ SHELL := /bin/bash
 PY := engine/.venv/bin/python
 RUFF := engine/.venv/bin/ruff
 SWIFT := desktop/scripts/swift.sh
-PYDIRS := engine/src engine/tests engine/launch.py scripts benchmarks bridge
+PYDIRS := engine/src engine/tests engine/launch.py scripts benchmarks bridge desktop/scripts/assemble.py
 .PHONY: bootstrap dev build test test-integration test-engine lint format demo benchmark package clean schemas
 
 bootstrap:
@@ -78,5 +78,7 @@ fixture-desktop:
 test-package:
 	$(PY) -I -B scripts/check_package.py
 
-archive: package test-package
+archive: package
+	$(MAKE) test-package
 	/usr/bin/ditto -c -k --keepParent build/Orbit.app build/Orbit-macOS-arm64.zip
+	/usr/bin/unzip -tq build/Orbit-macOS-arm64.zip

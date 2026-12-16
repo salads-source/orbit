@@ -88,6 +88,12 @@ class FlowPolicy:
     def derive(self, text: str, *sources: Classified) -> Classified:
         return Classified(text, self.labels.union(*(source.labels for source in sources)))
 
+    def check_local(self, *sources: Classified) -> None:
+        """A disabled automatic filter never grants access to the unmasked category."""
+        categories = self.labels.union(*(source.labels for source in sources))
+        if "CREDENTIAL" in categories or not categories.issubset(self.labels):
+            raise PrivacyBlocked("Local access to these categories is restricted")
+
     def check_external(self, *sources: Classified) -> None:
         categories = self.labels.union(*(source.labels for source in sources))
         if "CREDENTIAL" in categories or not categories.issubset(self.external_labels):

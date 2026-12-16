@@ -35,7 +35,11 @@ extension EngineClient {
         try await call("start", start, as: Identifier.self).id
     }
     public func control(_ command: GlobalControl) async throws {
-        _ = try await call(command.rawValue, Empty(), as: Empty.self)
+        switch command {
+        case .stop: try await stopNow()
+        case .resetStop: try await rearm()
+        default: _ = try await call(command.rawValue, Empty(), as: Empty.self)
+        }
     }
     public func control(_ command: TaskControl, id: String) async throws {
         _ = try await call(command.rawValue, Identifier(id: id), as: Empty.self)

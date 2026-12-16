@@ -335,3 +335,14 @@ def test_excessive_manual_and_persistent_mask_budget_fails_closed() -> None:
     privacy = PrivacyFilter(Policy(masks=[explicit], hidden_ids=[e.id for e in hidden]))
     with pytest.raises(PrivacyBlocked):
         privacy.sanitize(view(hidden), "obs")
+
+
+def test_strengthening_policy_keeps_hidden_role_and_alias_history() -> None:
+    original = PrivacyFilter(Policy(hidden_ids=["masked"]))
+    original.sanitize(view([item("masked")]), "old")
+    updated = original.reconfigure(Policy(hidden_ids=["masked"], patterns=["AnotherMarker"]))
+    changed = item("masked", "Unrelated")
+    echo = item("copy", "Alias of " + TOKEN, Rect(x=55, y=5, width=30, height=25))
+    assert not updated.sanitize(view([changed, echo]), "new")["elements"]
+    with pytest.raises(PrivacyBlocked):
+        updated.sanitize(view([changed.model_copy(update={"role": "heading"})]), "newer")

@@ -12,12 +12,13 @@ public struct MaskEditor: View {
     private let baseline: MaskSet
     @State private var reviewRemoval = false
 
-    public init(studio: Studio, scope: String, preview: RenderedPreview) {
+    public init(studio: Studio, scope: String, preview: RenderedPreview, displayLayout: String? = nil) {
         self.studio = studio
         self.scope = scope
         self.preview = preview
         let geometry = MaskGeometry(size: .init(width: preview.width, height: preview.height), scale: 1)
-        let initial = geometry.suggested(studio.preferences.masks[scope] ?? MaskSet())
+        var initial = geometry.suggested(studio.preferences.masks[scope] ?? MaskSet())
+        if let displayLayout { initial.displayLayout = displayLayout }
         self.baseline = initial
         self._set = State(initialValue: initial)
     }
