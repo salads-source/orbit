@@ -144,6 +144,13 @@ class Decision(Strict):
     risk: Literal["low", "review", "unknown"]
 
 
+class ViewAnswer(Strict):
+    """Text only. No target, observation identifier or executable verb from the model."""
+
+    outcome: Literal["answer", "ask_user"]
+    text: str = Field(min_length=1, max_length=1500, repr=False)
+
+
 class ModelProvider(Protocol):
     @property
     def capabilities(self) -> Capabilities: ...

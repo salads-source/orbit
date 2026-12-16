@@ -15,9 +15,8 @@ from uuid import uuid4
 from orbit.agent.state import State
 from orbit.agent.task import Task
 from orbit.concurrency.resources import Coordinator
-from orbit.contracts import Action, RawView, Receipt, ReviewedBackend, Stale, TargetLost
+from orbit.contracts import READ, Action, RawView, Receipt, ReviewedBackend, Stale, TargetLost
 from orbit.execution.permission import (
-    READ,
     Denied,
     Proposal,
     capabilities,
@@ -30,6 +29,8 @@ from orbit.planner.local import command, needs_written_answer
 from orbit.privacy import Classified, PlaceholderVault, PrivacyBlocked, SanitizedObservation
 from orbit.storage.db import Store
 from orbit.workflows.recipe import Invalidation
+
+NO_TEXT = "No readable text in the permitted view. Check What Orbit sees before trying again."
 
 
 @contextmanager
@@ -143,6 +144,16 @@ class Runner:
         if trigger and trigger.when_visible and not includes_text(frame, trigger.when_visible):
             t.next_check = t.buffer.next_delay
             t.move(State.WAITING_FOR_EVENT, "Waiting for text in the permitted view")
+            return
+        if (
+            t.answer_requested
+            and not t.replay
+            and needs_written_answer(t.goal)
+            and not frame.view.get("image")
+            and not readable(frame)
+        ):
+            # No evidence for either model. Avoid a billable request for a blank view.
+            t.move(State.WAITING_FOR_USER, NO_TEXT)
             return
         if pending:
             if (
@@ -395,10 +406,7 @@ class Runner:
                 and a.action in {"read", "extract"}
                 and not readable(current, a.target.id if a.target else None)
             ):
-                t.move(
-                    State.WAITING_FOR_USER,
-                    "No readable text in the permitted view. Check What Orbit sees before trying again.",
-                )
+                t.move(State.WAITING_FOR_USER, NO_TEXT)
                 return
             if review and review.expired:
                 raise Stale("Approval expired during revalidation")

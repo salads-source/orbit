@@ -15,20 +15,28 @@ MAX_ACTION_CHARS = 32_768
 
 
 def invalid() -> ProviderError:
-    return ProviderError("The model returned incomplete or incompatible data", "invalid_response")
+    return ProviderError(
+        "The provider returned an unexpected response format. No step ran.", "invalid_response"
+    )
+
+
+def _invalid_json() -> ProviderError:
+    return ProviderError(
+        "The model did not return a single valid JSON object. No step ran.", "invalid_response"
+    )
 
 
 def _unique(items: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in items:
         if key in result:
-            raise invalid()
+            raise _invalid_json()
         result[key] = value
     return result
 
 
 def _invalid_number(_: str) -> None:
-    raise invalid()
+    raise _invalid_json()
 
 
 def load_object(source: str | bytes) -> dict[str, Any]:
@@ -37,10 +45,10 @@ def load_object(source: str | bytes) -> dict[str, Any]:
             source = source.decode("utf-8", errors="strict")
         parsed = json.loads(source, object_pairs_hook=_unique, parse_constant=_invalid_number)
         if not isinstance(parsed, dict):
-            raise invalid()
+            raise _invalid_json()
         return parsed
     except (ValueError, UnicodeError, RecursionError):
-        raise invalid() from None
+        raise _invalid_json() from None
 
 
 class ObjectReader:
@@ -55,14 +63,14 @@ class ObjectReader:
 
     def append(self, chunk: str) -> None:
         if not isinstance(chunk, str) or len(self._text) + len(chunk) > MAX_ACTION_CHARS:
-            raise invalid()
+            raise _invalid_json()
         for char in chunk:
             self._text.append(char)
             if self._depth == 0:
                 if char in " \n\r\t":
                     continue
                 if self._result is not None or char != "{":
-                    raise invalid()
+                    raise _invalid_json()
             if self._escape:
                 self._escape = False
             elif self._string and char == "\\":
@@ -73,7 +81,7 @@ class ObjectReader:
                 if char in "{[":
                     self._depth += 1
                     if self._depth > 16:
-                        raise invalid()
+                        raise _invalid_json()
                 elif char in "]}":
                     self._depth -= 1
                     if self._depth == 0:
@@ -85,18 +93,22 @@ class ObjectReader:
 
     def finish(self) -> dict[str, Any]:
         if self._result is None:
-            raise invalid()
+            raise _invalid_json()
         return self._result
 
 
 async def _chunks(response: httpx.Response) -> AsyncIterator[bytes]:
     if response.headers.get("content-encoding", "identity").lower() != "identity":
-        raise invalid()
+        raise ProviderError(
+            "The server used an unsupported response encoding. No step ran.", "invalid_response"
+        )
     size = 0
     async for chunk in response.aiter_bytes():
         size += len(chunk)
         if size > MAX_BYTES:
-            raise invalid()
+            raise ProviderError(
+                "The response exceeded Orbit’s size limit. No step ran.", "invalid_response"
+            )
         yield chunk
 
 

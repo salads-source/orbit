@@ -14,10 +14,12 @@ Orbit starts in dry-run with the offline **Mock** provider, local-only model acc
 | Microphone | Opt-in local Apple Speech or Whisper, visible listening status and interruptible speech | Final text can become an instruction. With local-only off, an additional session consent allows Apple Speech to send **raw, unredacted audio** to Apple. A local speech model download contacts the download host. Spoken responses can be overheard. |
 | Private field | Short-lived, task-bound placeholder resolved on the Mac after approval | The destination application or website receives the value. Orbit excludes it from workflow values, diagnostic rows and provider inputs. |
 | Managed files | User-selected folder, exact operation review, private recovery versions | Edits may retain original file data, relative names and metadata until history cleanup. File content is never passed to the planner by the file tools. |
-| Credentials | Per-provider entries in macOS Keychain, passed to an authenticated child for the task | Sent to the configured endpoint for authentication. Never enter a secret in a goal or workflow name. |
+| Credentials | macOS Keychain per provider and endpoint, passed to an authenticated child for the task. Optional ten-minute reuse in native app memory. | Sent to the configured endpoint for authentication. Never enter a secret in a goal or workflow name. |
 | Diagnostics | Timings, counters, opaque resource and task IDs, verdicts and action categories | Local SQLite and explicit exports. No remote diagnostics collector. |
 
 Orbit has no general clipboard reader, arbitrary file extraction tool, global keystroke recorder or shared agent memory. Reading a document through an authorised window uses the same UI filtering as other observations.
+
+**Temporary credential reuse** is off at launch. Opting in keeps up to two provider keys in the native process for up to ten minutes from the first successful lookup. **Forget now** discards those references and turns the setting off. Already authorised tasks retain their own credentials until closed. Swift and Python do not guarantee immediate memory zeroisation. No reusable secret is written to app preferences, SQLite or diagnostics. [Keychain controls](docs/GATEWAY.md#macos-keychain-prompts) describe the separate macOS permissions.
 
 ## Observation pipeline
 

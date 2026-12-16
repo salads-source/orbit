@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .base import Kind
+from .base import Kind, ProviderError
 from .parsing import ObjectReader, invalid, load_object
 from .requests import Json
 
@@ -60,6 +60,122 @@ class Tokens:
             self.saw_output = True
 
 
+def _conflict() -> ProviderError:
+    return ProviderError("The OpenAI stream contained conflicting output.", "invalid_response")
+
+
+def _interrupted() -> ProviderError:
+    return ProviderError("The OpenAI stream ended before completion.", "invalid_response")
+
+
+def _refused() -> ProviderError:
+    return ProviderError("OpenAI declined this request.", "invalid_response")
+
+
+def _incomplete(response: Json) -> ProviderError:
+    details = response.get("incomplete_details")
+    if isinstance(details, dict) and details.get("reason") == "max_output_tokens":
+        return ProviderError(
+            "OpenAI reached the output token limit, including reasoning. "
+            "Try a shorter request or lower reasoning effort.",
+            "invalid_response",
+        )
+    return ProviderError("OpenAI returned an incomplete response.", "invalid_response")
+
+
+@dataclass(slots=True, repr=False)
+class _Responses:
+    """One Responses request. Part-level done events are evidence, never permission to act."""
+
+    response_id: str | None = None
+    message_id: str | None = None
+    index: int | None = None
+    sequence: int = -1
+    saw_delta: bool = False
+    part_text: str | None = None
+    framed: bool = False
+    terminal_usage: bool = False
+    incomplete_item: bool = False
+    rejected: bool = False
+
+    @staticmethod
+    def _identity(previous: str | None, identifier: object) -> str:
+        if not isinstance(identifier, str) or not identifier:
+            raise invalid()
+        if previous is not None and previous != identifier:
+            raise _conflict()
+        return identifier
+
+    def identify_response(self, response: Json) -> None:
+        if "id" in response:
+            self.response_id = self._identity(self.response_id, response["id"])
+
+    def identify(self, event: Json) -> None:
+        if "item_id" in event:
+            self.message_id = self._identity(self.message_id, event["item_id"])
+        if "output_index" in event:
+            position = _count(event["output_index"])
+            if self.index is not None and self.index != position:
+                raise _conflict()
+            self.index = position
+        if "content_index" in event and _count(event["content_index"]) != 0:
+            raise _conflict()
+
+    def message(self, item: Json, *, final: bool) -> str:
+        if item.get("type") != "message" or item.get("role", "assistant") != "assistant":
+            raise _conflict()
+        if "id" in item:
+            self.message_id = self._identity(self.message_id, item["id"])
+        if item.get("status") == "incomplete":
+            raise _incomplete(item)
+        if item.get("status", "completed") not in (
+            {"completed"} if final else {"in_progress", "completed"}
+        ):
+            raise _conflict()
+        if item.get("refusal") or any(p.get("type") == "refusal" for p in item["content"]):
+            raise _refused()
+        if item.get("tool_calls") or item.get("function_call"):
+            raise _conflict()
+        return _message(item["content"], "output_text") if final or item["content"] else ""
+
+    def check_text(self, text: str, reader: ObjectReader) -> None:
+        if not isinstance(text, str):
+            raise invalid()
+        if self.part_text is not None and self.part_text != text:
+            raise _conflict()
+        if self.saw_delta and reader.text != text:
+            raise _conflict()
+        self.part_text = text
+
+    def terminal(self, response: Json, event: str, tokens: Tokens) -> str:
+        self.identify_response(response)
+        status = response.get("status")
+        if status in {"completed", "incomplete", "failed"}:
+            # A terminal refusal or token limit can still carry billable usage.
+            # Never merge provisional counts from response.created/in_progress.
+            tokens.update(response.get("usage"), "openai")
+            self.terminal_usage = True
+        if event == "response.incomplete" or status == "incomplete" or self.incomplete_item:
+            raise _incomplete(response)
+        if (
+            event != "response.completed"
+            or status != "completed"
+            or response.get("error") is not None
+            or response.get("incomplete_details") is not None
+        ):
+            raise ProviderError("OpenAI could not complete this response.", "invalid_response")
+        outputs = response["output"]
+        messages = [p for p in outputs if p.get("type") != "reasoning"]
+        if len(messages) > 1:
+            raise _conflict()
+        item = _single(messages)
+        if self.index is not None and (
+            self.index >= len(outputs) or outputs[self.index] is not item
+        ):
+            raise _conflict()
+        return self.message(item, final=True)
+
+
 class Decoder:
     """Per-request state. Auxiliary thought events are never retained or replayed."""
 
@@ -71,13 +187,14 @@ class Decoder:
         self._done = False
         self._stop = False
         self._block: int | None = None
+        self._responses = _Responses() if kind == "openai" else None
 
     @property
     def complete_usage(self) -> bool:
         # An opening event can carry provisional token counts even when a stream
         # fails before the final usage record. Such a call is unsafe to price.
         return bool(
-            self._done
+            (self._responses.terminal_usage if self._responses else self._done)
             and self.tokens.saw_input
             and self.tokens.saw_output
             and self.tokens.input + self.tokens.output > 0
@@ -91,16 +208,13 @@ class Decoder:
         self._json.append(text)
 
     def body(self, payload: Json) -> None:
+        if self._responses:
+            self._openai({"type": "response.completed", "response": payload})
+            return
         if payload.get("error") or self._done:
             raise invalid()
         self.tokens.update(payload.get("usage"), self.kind)
-        if self.kind == "openai":
-            _check_stop(payload["status"], "completed")
-            message = _single([p for p in payload["output"] if p["type"] != "reasoning"])
-            if message["type"] != "message":
-                raise invalid()
-            self._accept(_message(message["content"], "output_text"))
-        elif self.kind == "anthropic":
+        if self.kind == "anthropic":
             _check_stop(payload["stop_reason"], "end_turn")
             parts = [
                 p for p in payload["content"] if p["type"] not in {"thinking", "redacted_thinking"}
@@ -126,6 +240,9 @@ class Decoder:
         self._done = True
 
     def event(self, data: bytes) -> None:
+        if self._responses:
+            self._openai(data)
+            return
         if self._done:
             raise invalid()
         if data == b"[DONE]":
@@ -136,9 +253,7 @@ class Decoder:
         payload = load_object(data)
         if payload.get("error"):
             raise invalid()
-        if self.kind == "openai":
-            self._openai(payload)
-        elif self.kind == "anthropic":
+        if self.kind == "anthropic":
             self._anthropic(payload)
         elif self.kind == "gemini":
             self._gemini(payload)
@@ -147,20 +262,88 @@ class Decoder:
         else:
             self._chat(payload)
 
-    def _openai(self, event: Json) -> None:
+    def _openai(self, data: bytes | Json) -> None:
+        state = self._responses
+        assert state is not None
+        if state.rejected:
+            raise _conflict()
+        # Make rejection sticky even if a caller catches an event error and calls finish().
+        state.rejected = True
+        if data == b"[DONE]":
+            if not self._done:
+                raise _interrupted()
+            if state.framed:
+                raise _conflict()
+            state.framed = True
+        elif self._done:
+            raise _conflict()
+        else:
+            try:
+                self._response_event(state, load_object(data) if isinstance(data, bytes) else data)
+            except (KeyError, IndexError, TypeError, AttributeError):
+                raise invalid() from None
+        state.rejected = False
+
+    def _response_event(self, state: _Responses, event: Json) -> None:
         kind = event["type"]
-        if kind == "response.output_text.delta":
-            self._accept(event["delta"])
-        elif kind == "response.completed":
-            # Require the completed response, including its final message,
-            # to agree byte-for-byte with the provisional text stream.
-            final = Decoder("openai")
-            final.body(event["response"])
-            if self._json.text != final._json.text:
+        if event.get("error") is not None or kind == "error":
+            raise ProviderError("OpenAI reported a stream error.", "invalid_response")
+        if "sequence_number" in event:
+            number = _count(event["sequence_number"])
+            if number <= state.sequence:
+                raise _conflict()
+            state.sequence = number
+        if kind in {"response.created", "response.queued", "response.in_progress"}:
+            response = event["response"]
+            state.identify_response(response)
+            if response.get("error") is not None:
                 raise invalid()
-            self.tokens = final.tokens
+        elif kind in {"response.completed", "response.failed", "response.incomplete"}:
+            text = state.terminal(event.get("response", {}), kind, self.tokens)
+            state.check_text(text, self._json)
+            if not state.saw_delta:
+                # A complete final message can be the only source of text. Never fill in
+                # a truncated or divergent delta stream with a replacement message.
+                self._accept(text)
             self._done = True
-        elif kind in {"error", "response.failed", "response.incomplete", "response.refusal.delta"}:
+        elif kind in {"response.refusal.delta", "response.refusal.done"}:
+            raise _refused()
+        elif kind in {"response.output_item.added", "response.output_item.done"}:
+            item = event["item"]
+            if item.get("status") == "incomplete":
+                # Keep listening for the terminal reason and usage, but never
+                # promote this output even if a later envelope says completed.
+                state.incomplete_item = True
+                return
+            if item["type"] == "reasoning":
+                return
+            state.identify(event)
+            final = kind == "response.output_item.done"
+            text = state.message(item, final=final)
+            if final or text:
+                state.check_text(text, self._json)
+        elif kind in {"response.content_part.added", "response.content_part.done"}:
+            if event["part"]["type"] == "reasoning_text":
+                return
+            state.identify(event)
+            if event["part"]["type"] == "refusal":
+                raise _refused()
+            text = _message([event["part"]], "output_text")
+            if kind == "response.content_part.done" or text:
+                state.check_text(text, self._json)
+        elif kind == "response.output_text.delta":
+            state.identify(event)
+            if state.part_text is not None:
+                raise _conflict()
+            state.saw_delta = True
+            self._accept(event["delta"])
+        elif kind == "response.output_text.done":
+            state.identify(event)
+            state.check_text(event["text"], self._json)
+        elif kind == "response.output_text.annotation.added":
+            state.identify(event)
+        elif not kind.startswith(("response.reasoning_", "response.reasoning.")):
+            # Tools and other output channels have no authority in this transport.
             raise invalid()
 
     def _anthropic(self, event: Json) -> None:
@@ -253,6 +436,8 @@ class Decoder:
             self._stop = True
 
     def finish(self) -> Json:
+        if self._responses and (self._responses.rejected or not self._done):
+            raise _interrupted()
         if not self._done:
             raise invalid()
         return self._json.finish()

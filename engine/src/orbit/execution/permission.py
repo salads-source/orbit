@@ -8,9 +8,8 @@ from typing import Any
 
 from orbit.browser.wire import web_origin
 from orbit.configuration.run import Run
-from orbit.contracts import Action, Stale, WriteRestriction
+from orbit.contracts import READ, Action, Stale, WriteRestriction
 
-READ = frozenset({"wait", "read", "extract", "highlight", "finish", "ask_user"})
 _RESTRICTIONS: dict[WriteRestriction, str] = {
     "external_link": "This link leaves the assigned website or has an unsupported address.",
     "new_context": "This link targets another tab or window.",

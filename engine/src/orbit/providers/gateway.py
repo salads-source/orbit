@@ -11,9 +11,10 @@ import httpx
 from pydantic import ValidationError
 
 from orbit.contracts import Action
+from orbit.execution.verification import has_answer
 from orbit.privacy import PrivacyBlocked, SanitizedObservation
 
-from .base import Capabilities, Decision, Provider, ProviderError, empty_metrics
+from .base import Capabilities, Decision, Provider, ProviderError, ViewAnswer, empty_metrics
 from .parsing import events, invalid, read_object
 from .requests import WireRequest, encode
 from .responses import Decoder, Tokens
@@ -58,7 +59,10 @@ class Gateway:
     async def plan(self, goal: str, observation: dict[str, Any], history: list[str]) -> Action:
         result = await self._generate(Action, goal, observation, history)
         if not isinstance(result, Action) or result.observation_id != observation["observation_id"]:
-            raise invalid()
+            raise ProviderError(
+                "The proposed step referenced a different view. Check the target before resuming.",
+                "invalid_response",
+            )
         return result
 
     async def decide(self, goal: str, observation: dict[str, Any], history: list[str]) -> Decision:
@@ -137,7 +141,9 @@ class Gateway:
                     if not isinstance(observation, SanitizedObservation):
                         raise PrivacyBlocked("An unfiltered observation cannot be used")
                     observation.assert_current()
-                    return await self._send(request, output)
+                    result = await self._send(request, output)
+                    observation.assert_current()
+                    return result
             except PrivacyBlocked:
                 raise ProviderError(
                     "This preview cannot be shared with a model", "privacy"
@@ -189,8 +195,32 @@ class Gateway:
             result = decoder.finish()
             # Ensure escaped lone surrogates and non-finite numbers cannot
             # survive JSON parsing and later break the desktop control channel.
-            json.dumps(result, ensure_ascii=False, allow_nan=False).encode("utf-8")
-            return output.model_validate(result)
+            try:
+                json.dumps(result, ensure_ascii=False, allow_nan=False).encode("utf-8")
+                if request.answer_for is not None:
+                    reply = ViewAnswer.model_validate(result)
+                    if not has_answer(reply.text):
+                        raise ProviderError(
+                            "OpenAI returned no usable answer. Ask a more specific question.",
+                            "invalid_response",
+                        )
+                    return Action(
+                        action="finish" if reply.outcome == "answer" else "ask_user",
+                        value=reply.text.strip(),
+                        observation_id=request.answer_for,
+                        expected_result="Check the permitted source before showing the answer.",
+                    )
+                return output.model_validate(result)
+            except (ValueError, ValidationError):
+                if request.answer_for is not None:
+                    message = (
+                        "OpenAI returned an invalid answer format. Check the view and try again."
+                    )
+                elif output is Decision:
+                    message = "The decision model returned an invalid assessment. No step ran."
+                else:
+                    message = "The planner proposed an invalid step. No step ran."
+                raise ProviderError(message, "invalid_response") from None
         finally:
             self._account(decoder.tokens, complete=decoder.complete_usage)
             self.metrics["model_ms"] += (perf_counter() - start) * 1000

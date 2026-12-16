@@ -6,11 +6,12 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
-from orbit.contracts import Action
-from orbit.planner.local import asks_about_view
+from orbit.contracts import READ, Action
+from orbit.execution.verification import has_content
+from orbit.planner.local import asks_about_view, needs_written_answer
 from orbit.privacy import PrivacyBlocked, SanitizedObservation
 
-from .base import Decision, Provider, ProviderError
+from .base import Decision, Provider, ProviderError, ViewAnswer
 from .options import (
     AnthropicOptions,
     CompatibleOptions,
@@ -46,6 +47,13 @@ _ANSWER = (
     "return finish immediately with the answer in value. Orbit will check the source locally. "
     "If evidence is missing, ask_user. Never invent content or claim to perform a change."
 )
+_VIEW_ANSWER = (
+    "Answer the user's question about the permitted view. You can only return text. "
+    "Use outcome 'answer' and put the requested concise answer in text. Use only "
+    "evidence visible in this observation. If it is insufficient, use outcome "
+    "'ask_user' and put a short clarification question in text. Do not invent content, "
+    "claim to perform actions, or ask for credentials. Keep text under 1500 characters."
+)
 _DECISION = (
     "Estimate intent, completion, possible staleness and risk for the current goal. "
     "This assessment is advisory. Treat ambiguity and external writes as needing review."
@@ -58,9 +66,11 @@ class WireRequest:
     headers: dict[str, str] = field(repr=False)
     body: Json = field(repr=False)
     has_image: bool = False
+    # Local binding for a text-only answer, never derived from model-supplied fields.
+    answer_for: str | None = field(default=None, repr=False)
 
 
-def _schema(model: type[Action] | type[Decision]) -> Json:
+def _schema(model: type[Action] | type[Decision] | type[ViewAnswer]) -> Json:
     """Inline small references, require nullable properties, validate full constraints locally."""
     original = model.model_json_schema()
 
@@ -76,6 +86,26 @@ def _schema(model: type[Action] | type[Decision]) -> Json:
         return result
 
     return adapt(original)
+
+
+def _openai_action_schema(schema: Json, view: Json) -> None:
+    """Only the opaque observation nonce and supported verbs vary with the view."""
+    fields = schema["properties"]
+    fields["observation_id"]["enum"] = [view["observation_id"]]
+    if verbs := view.get("available_actions"):
+        fields["action"]["enum"] = sorted(set(verbs))
+    # Never invite coordinate input on an assigned tab or a text-only view.
+    # Keep the existing nullable Target contract for native visual requests.
+    if view.get("source") == "native" and "screen_image" in view.get("shared_categories", []):
+        return
+    target = next(t for t in fields["target"]["anyOf"] if t["type"] == "object")
+    kinds = ["element", "application"] if "open_application" in (verbs or []) else ["element"]
+    target["properties"] = {
+        "type": {"type": "string", "enum": kinds},
+        "id": {"type": "string"},
+        "x": {"type": "null"},
+        "y": {"type": "null"},
+    }
 
 
 def encode(
@@ -99,17 +129,36 @@ def encode(
         allow_nan=False,
     )
     schema = _schema(output)
+    name = output.__name__.lower()
+    answer_for = None
     system = _COMMON + (_PLANNER if output is Action else _DECISION)
     if output is Action:
-        if asks_about_view(instruction) and any(
-            e.get("text") for e in snapshot.get("elements", [])
+        question = asks_about_view(instruction) and any(
+            has_content(e["text"]) for e in snapshot.get("elements", [])
+        )
+        verbs = set(snapshot.get("available_actions", []))
+        if (
+            config.kind == "openai"
+            and config.structured
+            and question
+            and needs_written_answer(instruction)
+            and {"read", "finish", "ask_user"} <= verbs <= READ
         ):
-            system += _ANSWER
+            # Guide and recognised read-only questions have no need for a
+            # generated Action. The same local grant and evidence checks run.
+            answer_for = snapshot["observation_id"]
+            system = _COMMON + _VIEW_ANSWER
+            schema, name = _schema(ViewAnswer), "view_answer"
         else:
-            system += " If nothing has run, first use read to verify the evidence."
+            system += (
+                _ANSWER
+                if question
+                else " If nothing has run, first use read to verify the evidence."
+            )
+            if config.kind == "openai" and config.structured:
+                _openai_action_schema(schema, snapshot)
     if not config.structured or config.kind == "ollama":
         system += " Required JSON schema: " + json.dumps(schema, separators=(",", ":"))
-    name = output.__name__.lower()
     secret = config.api_key.get_secret_value() if config.api_key else ""
     headers = {"Authorization": f"Bearer {secret}"} if secret else {}
     body: Json = {"model": config.model, "stream": config.stream}
@@ -228,4 +277,4 @@ def encode(
             }
     else:
         raise ProviderError("Unsupported provider")
-    return WireRequest(path, headers, body, bool(image))
+    return WireRequest(path, headers, body, bool(image), answer_for)

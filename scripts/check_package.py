@@ -82,8 +82,9 @@ async def browser_check(root: Path, runtime: Path, python: Path) -> None:
             ):
                 raise RuntimeError("Release could not verify the assigned window")
     print("Relocated engine, exported MV3, native bridge and background window check passed")
-    await check_first_turn_answer(root, "background", runtime, python, second_window=True)
-    print("Packaged read-only answer passed with one loopback Responses stream and no input")
+    for mode in ("background", "guide"):
+        await check_first_turn_answer(root, mode, runtime, python, second_window=True)
+        print(f"Packaged {mode} answer passed with one loopback Responses stream and no input")
 
 
 def verify(bundle: Path) -> None:

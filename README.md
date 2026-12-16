@@ -56,11 +56,13 @@ The app spawns and supervises its own engine. Do not start a second engine on th
 
 For a read-only trial with a configured model, try `Read this page and summarise it in one sentence. Do not click anything.` In **Agents → Activity**, look for **Model response** and **Read the result**. The read checks that the permitted source stayed the same. Review the answer against **What Orbit sees**. A remote model may charge for the request.
 
-Orbit 0.1.2 uses the unchanged 0.1.1 extension. After restarting Orbit, assign the intended tab again. If you moved the app or an update changed the extension files, choose **Chrome → Update registration** and reload the existing **Orbit · Assigned tabs** entry in `chrome://extensions`. [Browser permissions and troubleshooting](docs/BROWSER.md).
+Orbit 0.1.3 uses the unchanged 0.1.1 extension. After restarting Orbit, assign the intended tab again. If you moved the app or an update changed the extension files, choose **Chrome → Update registration** and reload the existing **Orbit · Assigned tabs** entry in `chrome://extensions`. [Browser permissions and troubleshooting](docs/BROWSER.md).
 
 [Browser setup, troubleshooting and demonstration recording](docs/BROWSER.md) cover host registration, temporary profiles, popup restrictions and real browser tests.
 
 ### Models and voice
+
+**If macOS asks for your password on each task**, check the prompt names Orbit and the expected `org.orbit.local.providers` item. **Allow Once** covers one Keychain read. For a short session, turn on **Settings → Models → Reuse credentials for 10 minutes** before starting the first task. **Forget now** clears Orbit’s temporary copies. The option is off at launch. [Credential access and updates](docs/GATEWAY.md#macos-keychain-prompts) explains the system choices.
 
 **Apple · On device** is an optional text planner on eligible Macs running macOS 26.4 or later with Apple Intelligence ready. The build needs a Swift 6.3+ compiler and the corresponding Foundation Models SDK. Choose it in **Settings → Models**, leave local-only mode on, and turn off images. No account, API key or separate model server is needed. Try these tasks on **Offline demo** from the command bar.
 
@@ -102,7 +104,7 @@ Choose **Settings → Voice** to configure on-device speech. The default voice s
 | `make test-apple` | Opt-in, real Apple on-device planning and advisory tests on synthetic pages and assigned Chrome. Requires macOS 26.4+ and the available model. |
 | `make test-voice-files` | Opt-in, downloads temporary tiny.en weights. Exercises synthetic dictation, an approved scratch-file move and undo without a planner. |
 | `make test-voice` | Opt-in, downloads a temporary verified 78 MB Whisper model. Synthesised speech, local transcription, Apple planner and assigned Chrome. No microphone. |
-| `make test-profiles` | Render the six HTTP provider option panes at minimum width in light and dark mode. No network calls. |
+| `make test-profiles` | Render provider options, temporary credential controls and restart guidance at minimum width in light and dark mode. No network calls. |
 | `make test-ui` | Rebuild debug app, open its synthetic UI harness and render its own windows in `build/ui-check/` |
 | `make fixture-desktop` | Build and run the self-contained native test fixture |
 | `make lint` / `make format` | Check or format Python, TypeScript and Swift |

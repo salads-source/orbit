@@ -87,7 +87,13 @@ async def test_openai_stream_verified_with_one_response_and_no_input(pool):
         assert request.url.path == "/v1/responses"
         body = json.loads(request.content)
         assert body["stream"] and not body["store"]
-        assert "answer in value" in body["instructions"]
+        assert "only return text" in body["instructions"]
+        spec = body["text"]["format"]
+        assert spec["name"] == "view_answer" and spec["strict"]
+        assert spec["schema"]["additionalProperties"] is False
+        assert set(spec["schema"]["required"]) == {"outcome", "text"}
+        assert set(spec["schema"]["properties"]) == {"outcome", "text"}
+        assert spec["schema"]["properties"]["outcome"]["enum"] == ["answer", "ask_user"]
         payload = json.loads(body["input"][0]["content"][0]["text"])
         assert payload["goal"] == GOAL and not payload["history"]
         view = payload["observation"]
@@ -95,7 +101,7 @@ async def test_openai_stream_verified_with_one_response_and_no_input(pool):
         assert not {"click", "scroll", "type"}.intersection(view["available_actions"])
         assert "CANARY" not in str(payload)
         requests.append(view)
-        encoded = finish(view, ANSWER + " test@fixture.invalid").model_dump_json()
+        encoded = json.dumps({"outcome": "answer", "text": ANSWER + " test@fixture.invalid"})
         response = {
             "status": "completed",
             "output": [
@@ -107,7 +113,7 @@ async def test_openai_stream_verified_with_one_response_and_no_input(pool):
             ],
             "usage": {"input_tokens": 28, "output_tokens": 19},
         }
-        events = [
+        events: list[dict[str, object]] = [
             {"type": "response.output_text.delta", "delta": encoded[:11]},
             {"type": "response.output_text.delta", "delta": encoded[11:]},
             {"type": "response.completed", "response": response},
@@ -191,6 +197,7 @@ async def test_no_read_receipt_or_answer_for_fully_filtered_view(pool, planner):
     await until(t, State.WAITING_FOR_USER)
     assert "No readable text" in t.summary and not t.history
     assert not t.backend.writes and ANSWER not in str(t.snapshot())
+    assert t.steps == 0
     assert not await pool.runner.db.rows("SELECT * FROM journal")
 
 

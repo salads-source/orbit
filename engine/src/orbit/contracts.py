@@ -105,6 +105,7 @@ Verb = Literal[
 ]
 Mode = Literal["dry_run", "guide", "background", "companion", "autonomous"]
 Verdict = Literal["VERIFIED", "FAILED", "INCONCLUSIVE"]
+READ = frozenset({"wait", "read", "extract", "highlight", "finish", "ask_user"})
 
 
 class Action(Strict):
