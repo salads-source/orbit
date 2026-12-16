@@ -1,0 +1,431 @@
+{
+  "$defs": {
+    "Assigned": {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "$ref": "#/$defs/Binding"
+        },
+        "type": {
+          "const": "assigned",
+          "title": "Type",
+          "type": "string"
+        },
+        "version": {
+          "const": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "type",
+        "binding"
+      ],
+      "title": "Assigned",
+      "type": "object"
+    },
+    "Binding": {
+      "additionalProperties": false,
+      "properties": {
+        "browser_id": {
+          "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+          "title": "Browser Id",
+          "type": "string"
+        },
+        "cdp_target_id": {
+          "maxLength": 512,
+          "minLength": 1,
+          "title": "Cdp Target Id",
+          "type": "string"
+        },
+        "generation": {
+          "minimum": 1,
+          "title": "Generation",
+          "type": "integer"
+        },
+        "id": {
+          "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "origin": {
+          "maxLength": 2048,
+          "title": "Origin",
+          "type": "string"
+        },
+        "session_id": {
+          "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+          "title": "Session Id",
+          "type": "string"
+        },
+        "tab_id": {
+          "minimum": 0,
+          "title": "Tab Id",
+          "type": "integer"
+        },
+        "window_id": {
+          "minimum": 0,
+          "title": "Window Id",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "browser_id",
+        "tab_id",
+        "window_id",
+        "session_id",
+        "cdp_target_id",
+        "generation",
+        "origin"
+      ],
+      "title": "Binding",
+      "type": "object"
+    },
+    "Element": {
+      "additionalProperties": false,
+      "properties": {
+        "bounds": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rect"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "id": {
+          "maxLength": 512,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "role": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Role",
+          "type": "string"
+        },
+        "sensitive": {
+          "default": false,
+          "title": "Sensitive",
+          "type": "boolean"
+        },
+        "text": {
+          "maxLength": 16384,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "role",
+        "text"
+      ],
+      "title": "Element",
+      "type": "object"
+    },
+    "Fault": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "enum": [
+            "stale",
+            "lost",
+            "uncertain",
+            "denied"
+          ],
+          "title": "Code",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "title": "Fault",
+      "type": "object"
+    },
+    "Hello": {
+      "additionalProperties": false,
+      "properties": {
+        "browser_id": {
+          "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+          "title": "Browser Id",
+          "type": "string"
+        },
+        "type": {
+          "const": "hello",
+          "title": "Type",
+          "type": "string"
+        },
+        "version": {
+          "const": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "type",
+        "browser_id"
+      ],
+      "title": "Hello",
+      "type": "object"
+    },
+    "RawView": {
+      "additionalProperties": false,
+      "properties": {
+        "elements": {
+          "items": {
+            "$ref": "#/$defs/Element"
+          },
+          "maxItems": 2000,
+          "title": "Elements",
+          "type": "array"
+        },
+        "fingerprint": {
+          "maxLength": 512,
+          "minLength": 1,
+          "title": "Fingerprint",
+          "type": "string"
+        },
+        "generation": {
+          "minimum": 0,
+          "title": "Generation",
+          "type": "integer"
+        },
+        "height": {
+          "exclusiveMinimum": 0,
+          "maximum": 65536,
+          "title": "Height",
+          "type": "integer"
+        },
+        "image": {
+          "anyOf": [
+            {
+              "maxLength": 3000000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Image"
+        },
+        "ocr": {
+          "items": {
+            "$ref": "#/$defs/Element"
+          },
+          "maxItems": 2000,
+          "title": "Ocr",
+          "type": "array"
+        },
+        "ocr_complete": {
+          "default": false,
+          "title": "Ocr Complete",
+          "type": "boolean"
+        },
+        "origin": {
+          "default": "",
+          "maxLength": 4096,
+          "title": "Origin",
+          "type": "string"
+        },
+        "scale": {
+          "default": 1,
+          "exclusiveMinimum": 0,
+          "maximum": 16,
+          "title": "Scale",
+          "type": "number"
+        },
+        "source": {
+          "maxLength": 512,
+          "minLength": 1,
+          "title": "Source",
+          "type": "string"
+        },
+        "target": {
+          "maxLength": 512,
+          "minLength": 1,
+          "title": "Target",
+          "type": "string"
+        },
+        "width": {
+          "exclusiveMinimum": 0,
+          "maximum": 65536,
+          "title": "Width",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "target",
+        "generation",
+        "fingerprint",
+        "width",
+        "height",
+        "elements",
+        "source"
+      ],
+      "title": "RawView",
+      "type": "object"
+    },
+    "Receipt": {
+      "additionalProperties": false,
+      "properties": {
+        "detail": {
+          "maxLength": 2048,
+          "title": "Detail",
+          "type": "string"
+        },
+        "verified": {
+          "enum": [
+            "VERIFIED",
+            "FAILED",
+            "INCONCLUSIVE"
+          ],
+          "title": "Verified",
+          "type": "string"
+        }
+      },
+      "required": [
+        "verified",
+        "detail"
+      ],
+      "title": "Receipt",
+      "type": "object"
+    },
+    "Rect": {
+      "additionalProperties": false,
+      "properties": {
+        "height": {
+          "minimum": 0,
+          "title": "Height",
+          "type": "number"
+        },
+        "width": {
+          "minimum": 0,
+          "title": "Width",
+          "type": "number"
+        },
+        "x": {
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "title": "Y",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "width",
+        "height"
+      ],
+      "title": "Rect",
+      "type": "object"
+    },
+    "Released": {
+      "additionalProperties": false,
+      "properties": {
+        "binding_id": {
+          "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+          "title": "Binding Id",
+          "type": "string"
+        },
+        "type": {
+          "const": "released",
+          "title": "Type",
+          "type": "string"
+        },
+        "version": {
+          "const": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "type",
+        "binding_id"
+      ],
+      "title": "Released",
+      "type": "object"
+    },
+    "Result": {
+      "additionalProperties": false,
+      "properties": {
+        "answer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RawView"
+            },
+            {
+              "$ref": "#/$defs/Receipt"
+            },
+            {
+              "$ref": "#/$defs/Fault"
+            }
+          ],
+          "title": "Answer"
+        },
+        "binding_id": {
+          "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+          "title": "Binding Id",
+          "type": "string"
+        },
+        "request_id": {
+          "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+          "title": "Request Id",
+          "type": "string"
+        },
+        "type": {
+          "const": "result",
+          "title": "Type",
+          "type": "string"
+        },
+        "version": {
+          "const": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "type",
+        "binding_id",
+        "request_id",
+        "answer"
+      ],
+      "title": "Result",
+      "type": "object"
+    }
+  },
+  "discriminator": {
+    "mapping": {
+      "assigned": "#/$defs/Assigned",
+      "hello": "#/$defs/Hello",
+      "released": "#/$defs/Released",
+      "result": "#/$defs/Result"
+    },
+    "propertyName": "type"
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/Hello"
+    },
+    {
+      "$ref": "#/$defs/Assigned"
+    },
+    {
+      "$ref": "#/$defs/Released"
+    },
+    {
+      "$ref": "#/$defs/Result"
+    }
+  ]
+}

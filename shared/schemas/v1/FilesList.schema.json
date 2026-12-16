@@ -1,0 +1,16 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "folder": {
+      "maxLength": 2048,
+      "minLength": 2,
+      "title": "Folder",
+      "type": "string"
+    }
+  },
+  "required": [
+    "folder"
+  ],
+  "title": "FilesList",
+  "type": "object"
+}

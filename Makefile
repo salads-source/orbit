@@ -32,6 +32,7 @@ lint:
 	$(RUFF) format --check $(PYDIRS)
 	cd engine && .venv/bin/mypy src
 	$(PY) -I scripts/schemas.py --check
+	$(PY) -I bridge/native_messaging/schemas.py --check
 	npm --prefix extension run lint
 	cd desktop && xcrun swift-format lint --strict -r Sources Tests Package.swift
 
@@ -43,6 +44,7 @@ format:
 
 schemas:
 	$(PY) -I scripts/schemas.py
+	$(PY) -I bridge/native_messaging/schemas.py
 
 demo:
 	$(PY) -I -u scripts/demo.py
@@ -57,3 +59,24 @@ package:
 clean:
 	$(SWIFT) package clean
 	$(PY) -I -c 'import shutil, pathlib; [shutil.rmtree(p) for p in map(pathlib.Path, ["build/Orbit.app", "extension/dist"]) if p.is_dir() and not p.is_symlink()]'
+
+.PHONY: fixture-browser test-ui
+fixture-browser:
+	PYTHONPATH=engine/src $(PY) -m orbit.browser.fixture
+
+test-ui:
+	desktop/scripts/test-ui.sh
+
+.PHONY: whisper fixture-desktop
+whisper:
+	./scripts/build-whisper.sh
+
+fixture-desktop:
+	fixtures/desktop/build.sh --self-test
+
+.PHONY: test-package archive
+test-package:
+	$(PY) -I -B scripts/check_package.py
+
+archive: package test-package
+	/usr/bin/ditto -c -k --keepParent build/Orbit.app build/Orbit-macOS-arm64.zip

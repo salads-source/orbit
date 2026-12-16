@@ -11,9 +11,11 @@ from orbit.agent.state import TERMINAL, Lifecycle, State
 from orbit.configuration.run import Run
 from orbit.contracts import Backend
 from orbit.execution.permission import PermissionEvaluator, Proposal
+from orbit.execution.verification import ActionVerifier
 from orbit.observation.buffer import Buffer
-from orbit.privacy import PrivacyFilter
-from orbit.providers import ModelProvider, create_provider
+from orbit.privacy import FlowPolicy, PlaceholderVault, PrivacyFilter
+from orbit.providers import ModelProvider, Provider, create_provider
+from orbit.workflows.recipe import Draft, Replay
 
 
 class Task(Lifecycle):
@@ -23,16 +25,33 @@ class Task(Lifecycle):
         self, spec: Run, changed: Callable[[], None], planner: ModelProvider | None = None
     ):
         super().__init__()
-        self.spec = spec
+        # Credentials live only in the short-lived provider adapters.
+        self.spec = spec.model_copy(
+            update={
+                "goal": "",
+                "verify_text": None,
+                "provider": spec.provider.model_copy(update={"api_key": None}),
+                "decision": spec.decision.model_copy(update={"api_key": None})
+                if spec.decision
+                else None,
+            }
+        )
         self.changed = changed
         self.started = monotonic()
-        self.grant = PermissionEvaluator(spec)
+        self.grant = PermissionEvaluator(self.spec)
+        self.verifier = ActionVerifier(spec.verify_text)
         self.filter = PrivacyFilter(spec.policy)
+        self.flow = FlowPolicy(spec.labels, spec.external_labels)
+        self.vault = PlaceholderVault(self.id, self.filter)
         self.goal = self.filter.redact(spec.goal)
+        self.spec = self.spec.model_copy(update={"goal": self.goal})
+        self.grant.spec = self.spec
         self.priority = spec.priority
         self.planner = planner or create_provider(spec.provider)
         self.decider = create_provider(spec.decision) if spec.decision else None
         self.buffer = Buffer()
+        self.draft = Draft()
+        self.replay: Replay | None = None
         self.backend: Backend
         self.proposal: Proposal | None = None
         self.approved = False
@@ -49,7 +68,10 @@ class Task(Lifecycle):
         self.resource = spec.target if ":" in spec.target else f"context:{self.id}"
         self.resource_id = sha256(self.resource.encode()).hexdigest()[:24]
         self.expiry: asyncio.TimerHandle | None = None
+        self.event_timer: asyncio.TimerHandle | None = None
+        self.next_check: float = 0
         self.closed = False
+        self.final_metrics: dict[str, int | float] | None = None
 
     def snapshot(self) -> dict[str, Any]:
         proposal = None
@@ -63,6 +85,8 @@ class Task(Lifecycle):
         }
         if self.decider:
             metrics.update({f"decision_{key}": val for key, val in self.decider.metrics.items()})
+        if self.final_metrics is not None:
+            metrics = self.final_metrics
         return {
             "id": self.id,
             "goal": self.goal,
@@ -70,6 +94,8 @@ class Task(Lifecycle):
             "target": self.spec.target,
             "state": self.state,
             "provider": self.spec.provider.kind,
+            "labels": sorted(self.flow.labels),
+            "reusable": self.state == State.COMPLETED and self.draft.recipe() is not None,
             "summary": self.summary,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
@@ -95,6 +121,9 @@ class Task(Lifecycle):
     def interrupt(self, state: State, reason: str) -> None:
         if self.state in TERMINAL:
             return
+        if self.event_timer:
+            self.event_timer.cancel()
+            self.event_timer = None
         if self.in_flight:
             self.uncertain = True
             reason += " An action was in flight. Check the target before starting again."
@@ -106,9 +135,20 @@ class Task(Lifecycle):
         if self.closed:
             return
         self.closed = True
+        self.vault.clear()
+        self.verifier.clear()
+        self.replay = None
         close = [self.backend.close(), self.planner.close()]
         if self.decider:
             close.append(self.decider.close())
-        await asyncio.gather(*close, return_exceptions=True)
+        self.final_metrics = self.snapshot()["metrics"]
+        try:
+            await asyncio.gather(*close, return_exceptions=True)
+        finally:
+            # Release HTTP clients, task credentials and recent proposal data.
+            self.planner = create_provider(Provider())
+            self.decider = None
+            self.context.clear()
+            self.attempts.clear()
         while len(self.buffer.recent) > 1:
             self.buffer.recent.popleft()

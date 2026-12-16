@@ -6,12 +6,13 @@ from pydantic import Field, model_validator
 
 from orbit.browser.wire import web_origin
 from orbit.contracts import Mode, Strict
-from orbit.privacy.policy import Policy
+from orbit.privacy import Label, Policy
 from orbit.providers import Provider
 
 
 class Run(Strict):
     goal: str = Field(min_length=1, max_length=4096, repr=False)
+    verify_text: str | None = Field(default=None, min_length=1, max_length=256, repr=False)
     target: str = Field(
         default="demo",
         pattern=r"^(demo|web|chrome:[a-z0-9-]+|native:[A-Za-z0-9._-]+)$",
@@ -29,15 +30,28 @@ class Run(Strict):
     max_retries: int = Field(default=2, ge=0, le=5)
     max_tokens: int = Field(default=100000, ge=1, le=2000000)
     read_only: bool = False
+    labels: list[Label] = Field(default=["PUBLIC"], max_length=5)
+    external_labels: list[Label] = Field(default=["PUBLIC"], max_length=5)
 
     @model_validator(mode="after")
     def scope(self) -> Self:
+        self.check_scope()
+        return self
+
+    def check_scope(self) -> None:
         if not self.goal.strip():
             raise ValueError("Empty instruction")
+        if self.verify_text is not None and not self.verify_text.strip():
+            raise ValueError("Empty verification condition")
         family = self.target.partition(":")[0]
         if family == "web":
-            if not web_origin(self.url):
-                raise ValueError("No URL")
+            origin = web_origin(self.url)
+            if (
+                any(c in self.url for c in ("?", "#"))
+                or self.policy.allowed_origins
+                and origin not in self.policy.allowed_origins
+            ):
+                raise ValueError("Initial URL is outside the allowed site or contains parameters")
         elif self.url:
             raise ValueError("Extra URL")
         if self.mode not in {"dry_run", "guide"} and family not in {
@@ -54,4 +68,3 @@ class Run(Strict):
             p and p.kind != "mock" and not p.vision for p in (self.provider, self.decision)
         ):
             raise ValueError("Enable model vision to share images")
-        return self

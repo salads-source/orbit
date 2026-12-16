@@ -9,6 +9,8 @@ from pydantic import ConfigDict, Field, SecretStr, model_validator
 
 from orbit.contracts import Action, Strict
 
+from .options import Options
+
 Kind = Literal["mock", "openai", "anthropic", "gemini", "openrouter", "ollama", "compatible"]
 
 BASE_URLS = {
@@ -58,6 +60,7 @@ class Provider(Strict):
     vision: bool = False
     stream: bool = True
     structured: bool = True
+    options: Options | None = None
     input_usd_per_million: float | None = Field(default=None, ge=0, le=1e6)
     output_usd_per_million: float | None = Field(default=None, ge=0, le=1e6)
 
@@ -71,13 +74,15 @@ class Provider(Strict):
 
     @model_validator(mode="after")
     def validate_destination(self) -> Self:
+        if self.options and self.options.kind != self.kind:
+            raise ValueError("Options must match the selected provider")
         if self.kind == "mock":
             if self.endpoint or self.api_key:
                 raise ValueError("The offline mock has no endpoint or key")
             return self
         if not self.model.strip() or any(ord(c) < 33 for c in self.model):
             raise ValueError("A model identifier is required")
-        if any(ord(c) < 33 or ord(c) > 126 for c in self.endpoint) or "\\" in self.endpoint:
+        if any(ord(c) < 33 or ord(c) > 126 or c in "\\?#" for c in self.endpoint):
             raise ValueError("Invalid provider base URL")
         parts = urlsplit(self.base_url)
         if (

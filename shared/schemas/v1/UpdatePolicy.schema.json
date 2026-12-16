@@ -70,6 +70,34 @@
           "title": "Hidden Ids",
           "type": "array"
         },
+        "mask_height": {
+          "anyOf": [
+            {
+              "maximum": 65536,
+              "minimum": 1,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mask Height"
+        },
+        "mask_width": {
+          "anyOf": [
+            {
+              "maximum": 65536,
+              "minimum": 1,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mask Width"
+        },
         "masks": {
           "items": {
             "$ref": "#/$defs/Rect"

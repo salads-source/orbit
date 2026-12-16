@@ -1,0 +1,110 @@
+"""Assemble a local ad-hoc bundle outside synced folders, then verify the installed copy."""
+
+from __future__ import annotations
+
+import os
+import plistlib
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+from metadata_macos import preserve_quarantine  # noqa: E402
+
+DESKTOP = ROOT / "desktop"
+BUILD = ROOT / "build"
+FIXTURE = ROOT / "fixtures" / "desktop"
+
+
+def run(*args: str | Path) -> None:
+    subprocess.run(args, check=True)
+
+
+def copy(source: Path, destination: Path) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    # ditto carries security metadata through the staging boundary.
+    run("/usr/bin/ditto", source, destination)
+
+
+def sign(path: Path) -> None:
+    run("/usr/bin/codesign", "--force", "--sign", "-", "--timestamp=none", path)
+
+
+def install(signed: Path, identifier: str) -> None:
+    if BUILD.is_symlink():
+        raise RuntimeError("A linked build directory is not supported.")
+    BUILD.mkdir(exist_ok=True)
+    target = BUILD / signed.name
+    if target.is_symlink():
+        raise RuntimeError("Refusing to replace a linked bundle.")
+    with tempfile.TemporaryDirectory(prefix="orbit-install-", dir=BUILD) as work:
+        pending = Path(work) / signed.name
+        backup = Path(work) / "previous"
+        copy(signed, pending)
+        if target.exists():
+            existing = plistlib.loads((target / "Contents/Info.plist").read_bytes())
+            if existing.get("CFBundleIdentifier") != identifier:
+                raise RuntimeError("Refusing to replace an unrelated app.")
+            for file in (target, *target.rglob("*")):
+                if file.is_symlink():
+                    raise RuntimeError(
+                        "Refusing to replace an unexpected symbolic link."
+                    )
+                replacement = pending / file.relative_to(target)
+                if replacement.exists():
+                    preserve_quarantine(file, replacement)
+            target.rename(backup)
+        try:
+            pending.rename(target)
+            # File Provider can add FinderInfo after install. Verify signatures without
+            # requiring a pristine distribution volume. The staged copy passed strict checks.
+            run("/usr/bin/codesign", "--verify", "--deep", target)
+        except BaseException:
+            if target.exists():
+                target.rename(pending)
+            if backup.exists():
+                backup.rename(target)
+            raise
+    print(target)
+
+
+def assemble(product: str, binary: Path, bundled: bool) -> None:
+    if product not in {"Orbit", "OrbitFixture"}:
+        raise ValueError("Unknown local bundle")
+    info = (DESKTOP / "Resources" if product == "Orbit" else FIXTURE) / "Info.plist"
+    metadata = plistlib.loads(info.read_bytes())
+    with tempfile.TemporaryDirectory(prefix="orbit-sign-", dir="/private/tmp") as work:
+        bundle = Path(work) / (product + ".app")
+        contents = bundle / "Contents"
+        copy(binary, contents / "MacOS" / product)
+        if product == "Orbit":
+            if bundled:
+                metadata["OrbitBundledRuntime"] = True
+                run(
+                    ROOT / "engine/.venv/bin/python",
+                    "-I",
+                    "-B",
+                    ROOT / "scripts/pack_runtime.py",
+                    contents / "Resources/OrbitRuntime",
+                )
+            else:
+                metadata["OrbitProjectRoot"] = str(ROOT)
+            copy(DESKTOP / ".build/Orbit.icns", contents / "Resources/Orbit.icns")
+            helper = BUILD / "whisper/whisper-cli"
+            if helper.is_file() and os.access(helper, os.X_OK):
+                copy(
+                    BUILD / "whisper/THIRD_PARTY_NOTICES.txt",
+                    contents / "Resources/Whisper-Notices.txt",
+                )
+                copy(helper, contents / "Helpers/whisper-cli")
+                sign(contents / "Helpers/whisper-cli")
+        (contents / "Info.plist").write_bytes(plistlib.dumps(metadata))
+        sign(bundle)
+        run("/usr/bin/codesign", "--verify", "--deep", "--strict", bundle)
+        install(bundle, metadata["CFBundleIdentifier"])
+
+
+if __name__ == "__main__":
+    assemble(sys.argv[1], Path(sys.argv[2]).resolve(), sys.argv[3:] == ["release"])

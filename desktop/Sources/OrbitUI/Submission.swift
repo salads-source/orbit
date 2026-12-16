@@ -1,0 +1,349 @@
+import AppKit
+import OrbitAccessibility
+import OrbitCore
+import OrbitIPC
+import UniformTypeIdentifiers
+
+extension Studio {
+    public var supportedModes: [Mode] {
+        if target.hasPrefix("native:") { return [.dryRun, .guide, .background, .companion] }
+        if target.hasPrefix("chrome:") { return [.dryRun, .guide, .background] }
+        return [.dryRun, .guide, .autonomous]
+    }
+
+    func adjustMode() {
+        if !supportedModes.contains(mode) { mode = .dryRun }
+    }
+
+    func selectTarget(_ value: String) {
+        target = value
+        adjustMode()
+        present(.resizeCommand)
+    }
+
+    public func chooseApplication(exclude: Bool = false) {
+        guard !isTesting else { return }
+        let picker = NSOpenPanel()
+        picker.title = exclude ? "Exclude application" : "Choose an application"
+        picker.prompt = exclude ? "Exclude" : "Choose"
+        picker.directoryURL = URL(fileURLWithPath: "/Applications")
+        picker.canChooseDirectories = false
+        picker.allowsMultipleSelection = false
+        picker.allowedContentTypes = [.applicationBundle]
+        picker.begin { [weak self] result in
+            guard let self, result == .OK, let url = picker.url,
+                let bundle = Bundle(url: url)?.bundleIdentifier
+            else { return }
+            if exclude {
+                self.preferences.excludedApps.insert(bundle)
+                for task in self.snapshot.tasks
+                where !task.state.isTerminal && task.target == "native:" + bundle {
+                    self.control(.revoke, task.id)
+                }
+            } else if bundle != Brand.bundleIdentifier && !self.preferences.excludedApps.contains(bundle)
+            {
+                self.applicationURL = url
+                self.nativeWindowId = nil
+                self.windows = []
+                self.nativeApp = bundle
+                self.refreshWindows()
+                self.nativeName = url.deletingPathExtension().lastPathComponent
+                self.selectTarget("native:" + bundle)
+                self.present(.command)
+            } else {
+                self.problem = "This application is excluded from observation."
+            }
+        }
+    }
+
+    func targetName(_ id: String, task: Agent? = nil) -> String {
+        if id == "demo" { return "Offline demo" }
+        if id == "web" { return task?.preview?["origin"]?.string ?? "Isolated browser" }
+        if id.hasPrefix("chrome:") {
+            if let binding = snapshot.bindings.first(where: { $0.target == id }) {
+                return "\(binding.origin) · Tab \(binding.tabId)"
+            }
+            return "Detached Chrome tab"
+        }
+        if id == nativeApp.map({ "native:" + $0 }), let nativeName { return nativeName }
+        return String(id.dropFirst(id.hasPrefix("native:") ? 7 : 0))
+    }
+
+    static func webOrigin(_ url: String) -> String? {
+        guard let parts = URLComponents(string: url),
+            parts.scheme == "https" || parts.scheme == "http",
+            let host = parts.host, !host.isEmpty, parts.user == nil, parts.password == nil,
+            parts.fragment == nil, parts.query == nil, !url.contains("\\"),
+            url.utf8.allSatisfy({ (33...126).contains($0) })
+        else { return nil }
+        var result = URLComponents()
+        result.scheme = parts.scheme
+        result.host = host.lowercased()
+        let defaultPort = parts.scheme == "https" ? 443 : 80
+        if parts.port != defaultPort { result.port = parts.port }
+        return result.string
+    }
+
+    func scope(_ target: String) throws -> String {
+        guard !damagedPreferences else {
+            throw UserIssue("Restore privacy settings in Storage before granting new access.")
+        }
+        if target == "demo" { return target }
+        let origin: String
+        if target.hasPrefix("chrome:") {
+            guard let binding = snapshot.bindings.first(where: { $0.target == target }) else {
+                throw UserIssue("This Chrome tab is no longer assigned. Assign it again in Chrome.")
+            }
+            origin = binding.origin
+        } else if target.hasPrefix("native:") {
+            guard let bundle = nativeApp, "native:" + bundle == target,
+                !preferences.excludedApps.contains(bundle), bundle != Brand.bundleIdentifier
+            else { throw UserIssue("Choose a permitted application.") }
+            return target
+        } else if target == "web", let site = Self.webOrigin(address) {
+            origin = site
+        } else {
+            throw UserIssue("Enter an HTTP or HTTPS URL without credentials, a query or a fragment.")
+        }
+        guard preferences.sites.isEmpty || preferences.sites.contains(origin)
+        else { throw UserIssue("The website is outside your allowlist.") }
+        return origin
+    }
+
+    func policy(target: String, scope: String) -> Policy {
+        let saved = preferences.masks[scope] ?? MaskSet()
+        let patterns = customPatterns.split(separator: "\n").map(String.init)
+        var policy = Policy(
+            masks: saved.enabled ? saved.rectangles : [],
+            hiddenIds: saved.enabled ? saved.hidden : [], patterns: patterns,
+            categories: preferences.categories.sorted(), shareImage: preferences.shareImage)
+        if !policy.masks.isEmpty {
+            policy.maskWidth = saved.referenceWidth
+            policy.maskHeight = saved.referenceHeight
+        }
+        policy.allowedTargets = [target]
+        if scope.hasPrefix("http") { policy.allowedOrigins = [scope] }
+        policy.excludedTargets = preferences.excludedApps.sorted().map { "native:" + $0 }
+        return policy
+    }
+
+    var remoteTarget: String {
+        if let followup, let assigned = snapshot.tasks.first(where: { $0.id == followup }) {
+            return targetName(assigned.target, task: assigned)
+        }
+        return targetName(target)
+    }
+
+    var remoteImages: Bool {
+        if let followup { return runPolicy[followup]?.shareImage == true }
+        return preferences.shareImage
+    }
+
+    var remoteRecipients: [String] {
+        if let followup { return remoteEndpoints[followup] ?? [] }
+        let selected = [preferences.provider, preferences.decision].compactMap { $0 }
+        return selected.compactMap { kind -> String? in
+            let profile = preferences.profiles[kind] ?? Profile()
+            if profile.isLocal(kind) { return nil }
+            return profile.destination(kind)
+        }
+    }
+
+    func savePrivacy(_ scope: String, maskSet: MaskSet) {
+        preferences.masks[scope] = maskSet.count > 0 ? maskSet : nil
+        notify(
+            "Protection updated. Existing previews show the original filtered input. Run a new local preview to check your changes."
+        )
+        updateLivePolicies(scope: scope)
+    }
+
+    func updateLivePolicies(scope: String? = nil) {
+        policyRevision += 1
+        if connection == .online {
+            run { [self] in _ = try await client.call("end_learning", Empty(), as: Empty.self) }
+        }
+        struct RefreshPolicy: Encodable, Sendable { let id: String; let policy: Policy }
+        for task in snapshot.tasks where !task.state.isTerminal {
+            guard let saved = activeScopes[task.id], scope == nil || saved == scope else { continue }
+            native.halt(task.id)
+            var updated = policy(target: task.target, scope: saved)
+            // A new image permission requires a fresh start and destination review.
+            updated.shareImage = updated.shareImage && runPolicy[task.id]?.shareImage == true
+            runPolicy[task.id] = updated
+            let change = RefreshPolicy(id: task.id, policy: updated)
+            run { [self] in
+                do {
+                    _ = try await client.call("update_policy", change, as: Empty.self)
+                } catch {
+                    try await client.control(.revoke, id: task.id)
+                    throw UserIssue("Revoked this task because its privacy policy could not be updated.")
+                }
+            }
+        }
+    }
+
+    private func provider(_ kind: ProviderKind, settings: Preferences) async throws -> Provider {
+        if kind == .mock { return .init() }
+        if isTesting { throw UserIssue("Only the offline mock is available to the test harness.") }
+        let profile = settings.profiles[kind] ?? Profile()
+        if let issue = profile.problem(kind: kind, localOnly: settings.localOnly) {
+            throw UserIssue(issue)
+        }
+        let key = try await vault.get(profile.account(kind))
+        return try profile.configuration(kind, key: key, localOnly: settings.localOnly)
+    }
+
+    func controlPhrase(_ phrase: String) -> Bool {
+        let command = phrase.lowercased().trimmingCharacters(
+            in: .punctuationCharacters.union(.whitespacesAndNewlines))
+        switch command {
+        case "stop", "stop all", "emergency stop": emergencyStop()
+        case "pause all": pauseAll()
+        case "pause", "continue", "resume", "cancel":
+            let task = commandAgent ?? inspected
+            guard let task, !task.state.isTerminal else { return false }
+            control(command == "pause" ? .pause : command == "cancel" ? .cancel : .resume, task.id)
+        default: return false
+        }
+        return true
+    }
+
+    public func submit(
+        allowRemote: Bool = false, demo: Bool = false, executeDemo: Bool = false,
+        localPreview: Bool = false
+    ) {
+        let local = demo || localPreview
+        let goal =
+            localPreview
+            ? "Read" : demo ? "Search for Orbit" : draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !local && controlPhrase(goal) { draft = ""; return }
+        guard canDispatch, !goal.isEmpty else { return }
+        let context = CommandScope(self)
+        if allowRemote {
+            let approved = pendingRemote
+            pendingRemote = nil
+            confirmRemote = false
+            guard !local, approved == context else {
+                problem = "The task changed. Review the instruction and destination again."
+                return
+            }
+        } else if !local && !remoteRecipients.isEmpty {
+            guard !preferences.localOnly else {
+                problem = "Local-only mode is on. Choose a local provider in Models."
+                return
+            }
+            pendingRemote = context
+            confirmRemote = true
+            return
+        }
+        if let id = followup, !local {
+            launching = true
+            run { [self] in
+                defer { launching = false }
+                guard context == CommandScope(self), !emergency else { throw CancellationError() }
+                let token = prepareReissue(id)
+                defer { finishReissue(id, token: token) }
+                try await client.followup(id: id, goal: goal)
+                activeCommand = id
+                if followup == id { self.followup = nil }
+                if draft == context.draft { draft = "" }
+            }
+            return
+        }
+        let settings = preferences
+        let target = demo ? "demo" : target
+        let mode = local ? (executeDemo ? Mode.autonomous : .dryRun) : mode
+        let url = target == "web" ? address : nil
+        let expected = verifyText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !local && expected.unicodeScalars.count > 256 {
+            problem = "Use up to 256 characters for the final text check."
+            return
+        }
+        let chosen = nativeSelection
+        let previous = cancellationGeneration
+        let revision = policyRevision
+        launching = true
+        run { [self] in
+            defer { launching = false }
+            if target.hasPrefix("native:") {
+                guard let chosen, target == "native:" + chosen.bundle, AXIsProcessTrusted() else {
+                    throw UserIssue("Choose an application and allow Accessibility in Permissions.")
+                }
+            }
+            let scope = try scope(target)
+            let policy = policy(target: target, scope: scope)
+            let selected = try await provider(local ? .mock : settings.provider, settings: settings)
+            var request = Start(
+                goal: goal, mode: mode, target: target, url: url, headless: settings.headless,
+                provider: selected, policy: policy, readOnly: !demo && settings.readOnly,
+                ttlSeconds: settings.ttlMinutes * 60)
+            if !local {
+                if !expected.isEmpty { request.verifyText = expected }
+                request.labels = labels
+                request.externalLabels = externalLabels
+            }
+            request.maxSteps = settings.maxSteps
+            request.maxTokens = settings.maxTokens
+            request.maxRetries = settings.maxRetries
+            if !local, let decision = settings.decision {
+                request.decision = try await provider(decision, settings: settings)
+            }
+            guard !emergency, previous == cancellationGeneration, revision == policyRevision,
+                connection == .online, local || context == CommandScope(self),
+                !preferences.localOnly
+                    || (!selected.allowRemote && request.decision?.allowRemote != true)
+            else {
+                throw CancellationError()
+            }
+            let id = try await client.create(request)
+            if previous != cancellationGeneration || revision != policyRevision
+                || preferences.localOnly
+                    && (selected.allowRemote || request.decision?.allowRemote == true)
+            {
+                try? await client.control(.cancel, id: id)
+                return
+            }
+            if target.hasPrefix("native:"), let chosen {
+                native.install(
+                    id, assignment: chosen, request: request, preferences: settings, client: client)
+            }
+            selectedTask(id, scope: scope, request: request)
+            if localPreview {
+                open(.privacy)
+            } else if demo {
+                demoID = id
+            } else {
+                if draft == context.draft { draft = "" }
+                if verifyText == context.check {
+                    verifyText = ""
+                    showVerification = false
+                }
+            }
+        }
+    }
+
+    private func selectedTask(_ id: String, scope: String, request: Start) {
+        selected = id
+        activeCommand = id
+        activeScopes[id] = scope
+        runProviders[id] = Set([request.provider.kind, request.decision?.kind].compactMap { $0 })
+        remoteEndpoints[id] = [request.provider, request.decision].compactMap { config in
+            guard let config, config.allowRemote else { return nil }
+            return config.endpoint ?? Profile().destination(config.kind)
+        }
+        recipients[id] = [request.provider, request.decision].compactMap { config in
+            guard let config else { return nil }
+            if config.kind == .mock { return config.kind.title }
+            let destination = config.endpoint ?? Profile().destination(config.kind)
+            return "\(config.model ?? config.kind.title) · \(destination)"
+        }
+        runPolicy[id] = request.policy
+    }
+
+    func beginFollowup(_ task: Agent) {
+        followup = task.id
+        activeCommand = task.id
+        draft = ""
+        present(.command)
+    }
+}

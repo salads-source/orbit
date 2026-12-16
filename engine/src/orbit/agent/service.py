@@ -1,12 +1,17 @@
 from __future__ import annotations
 
 import asyncio
+import json
+from functools import partial
 from pathlib import Path
+from time import monotonic
 
 from orbit.agent.loop import Runner
+from orbit.agent.sharing import BindValue, Share, bind_value, transfer
 from orbit.agent.state import TERMINAL
 from orbit.agent.task import Task
 from orbit.browser import BrowserHub, ChromeBackend, PlaywrightBackend
+from orbit.browser.wire import DEMO, web_origin
 from orbit.concurrency.resources import Coordinator
 from orbit.configuration.run import Run
 from orbit.contracts import RawView, TargetLost
@@ -17,6 +22,7 @@ from orbit.ipc.methods import (
     Approval,
     Configuration,
     Followup,
+    Learn,
     NativeResult,
     Priority,
     Ref,
@@ -24,10 +30,14 @@ from orbit.ipc.methods import (
     UpdatePolicy,
 )
 from orbit.planner.local import CONTROLS, normalise
-from orbit.privacy import PrivacyBlocked, PrivacyFilter
+from orbit.privacy import PlaceholderVault, PrivacyBlocked
 from orbit.providers import ProviderError
+from orbit.recovery import METHODS as FILE_METHODS
+from orbit.recovery import FileManager
 from orbit.scheduler.pool import Pool
 from orbit.storage.db import Store
+from orbit.workflows.library import Library, PlayRecipe, SaveRecipe
+from orbit.workflows.recipe import Replay
 
 
 class Service:
@@ -39,15 +49,21 @@ class Service:
         self.pool = Pool(
             Runner(db, Coordinator(), self._ocr), self.control.changed, self._interrupt
         )
+        self.library = Library(self.pool)
+        self.files = FileManager(db, self.pool.runner.resources)
+        self.maintaining = False
+        self.recovery_notice = ""
         self.shutdown = asyncio.Event()
         self.retention = 30
 
     def disconnected(self) -> None:
         self.pool.stop()
+        self.files.interrupt()
+        self.hub.end_learning()
 
-    def _interrupt(self, tid: str) -> None:
+    def _interrupt(self, tid: str, *, will_resume: bool = False) -> None:
         if session := self.control.current:
-            session.interrupt(tid)
+            session.interrupt(tid, will_resume=will_resume)
 
     def session(self) -> Session:
         if self.control.current and self.control.current.alive:
@@ -62,42 +78,82 @@ class Service:
         settings = await self.db.settings()
         self.retention = settings.get("retention_days", 30)
         self.pool.limit = settings.get("max_concurrency", 3)
+        try:
+            await self.files.purge(self.retention)
+        except (Fault, OSError, ValueError, TimeoutError):
+            # Keep the journal and all unresolved snapshots available for recovery.
+            self.recovery_notice = "Automatic file cleanup needs attention. Check recovery storage."
         await self.db.purge(self.retention)
         await self.hub.start(self.control.path.with_name("browser.sock"))
 
     async def close(self) -> None:
+        self.files.interrupt()
         await self.pool.close()
         await self.hub.close()
         await self.db.close()
 
     def snapshot(self) -> Packet:
-        tasks = []
-        budget = 2_500_000
-        import json
-
-        for t in reversed(self.pool.tasks.values()):
-            item = t.snapshot()
-            if item["preview"]:
-                cost = len(json.dumps(item["preview"], ensure_ascii=False).encode())
-                if cost <= budget:
-                    budget -= cost
-                else:
-                    item["preview"] = None
-            tasks.append(item)
-        return {
+        tasks = [t.snapshot() for t in reversed(self.pool.tasks.values())]
+        snap = {
             "tasks": tasks,
             "bindings": self.hub.bindings,
             "browser_connected": self.hub.connected,
             "stopped": self.pool.stopped,
             "max_concurrency": self.pool.limit,
+            "recovery_notice": self.recovery_notice,
         }
+        # Keep room for the RPC envelope, control responses and every
+        # confirmation. Prefer current workspaces when many images are active.
+        previews = [task.pop("preview") for task in tasks]
+        for item in tasks:
+            item["history"] = item["history"][-32:]
+        budget = 4_000_000 - len(json.dumps(snap, ensure_ascii=False).encode())
+        if budget < 0:
+            for item in tasks:
+                item["history"] = item["history"][-4:]
+                item["summary"] = item["summary"][:800]
+                item["goal"] = item["goal"][:512]
+            budget = 4_000_000 - len(json.dumps(snap, ensure_ascii=False).encode())
+        for index in sorted(range(len(tasks)), key=lambda i: tasks[i]["state"] in TERMINAL):
+            item = tasks[index]
+            preview = previews[index]
+            size = len(json.dumps(preview, ensure_ascii=False).encode()) + 18
+            if size <= budget:
+                item["preview"] = preview
+                budget -= size
+            else:
+                item["preview"] = None
+        return snap
 
-    async def start(self, spec: Run) -> Packet:
+    def _scope(self, spec: Run, replay: Replay | None) -> None:
+        if spec.target.startswith("native:"):
+            return
+        if spec.target.startswith("chrome:"):
+            origin = next(
+                (
+                    str(b["origin"])
+                    for b in self.hub.bindings
+                    if "chrome:" + str(b["id"]) == spec.target
+                ),
+                None,
+            )
+        else:
+            origin = DEMO if spec.target == "demo" else web_origin(spec.url)
+        if (
+            not origin
+            or (spec.policy.allowed_origins and origin not in spec.policy.allowed_origins)
+            or (replay and replay.recipe.origin != origin)
+        ):
+            raise Fault("Choose a permitted browser target on the correct website.")
+
+    async def start(self, spec: Run, replay: Replay | None = None) -> Packet:
         self.pool.check_capacity()
+        self._scope(spec, replay)
         if normalise(spec.goal) in CONTROLS:
             raise Fault("Choose an existing agent for a control command.")
         try:
             task = Task(spec, self.control.changed)
+            task.replay = replay
         except (ProviderError, PrivacyBlocked):
             raise Fault("Check your model and privacy settings.") from None
         try:
@@ -138,20 +194,32 @@ class Service:
                 raise Fault("Check the current action before changing instructions.")
             if not p.goal.strip():
                 raise Fault("Empty instruction.")
-            pool.halt(t)
+            if self.pool.stopped or t.grant.revoked or monotonic() >= t.grant.expires:
+                raise Fault("This task no longer has permission to run.")
+            pool.halt(t, interrupt=partial(self._interrupt, will_resume=True))
             t.goal = t.filter.redact(p.goal)
             t.context.clear()
+            t.replay = None
+            t.draft.discard()
             t.last_verified = ""
             t.attempts.clear()
             pool.resume(t)
         elif isinstance(p, UpdatePolicy):
-            updated = Run.model_validate({**dict(t.spec), "policy": p.policy})
+            if p.policy.share_image and not t.spec.policy.share_image:
+                raise Fault("Start a new task to enable images.")
+            updated = t.spec.model_copy(update={"policy": p.policy})
+            updated.check_scope()
+            self._scope(updated, None)
             pool.halt(t, "Privacy settings changed. Review and resume.")
             t.spec = updated
             t.grant.spec = updated
-            t.filter = PrivacyFilter(p.policy)
+            t.vault.clear()
+            t.filter = t.filter.reconfigure(p.policy)
+            t.vault = PlaceholderVault(t.id, t.filter)
             t.history.clear()
             t.context.clear()
+            t.replay = None
+            t.draft.discard()
             t.attempts.clear()
             t.last_verified = ""
             t.goal = t.filter.redact(t.goal)
@@ -182,12 +250,54 @@ class Service:
         if schema is None:
             raise Fault("Unknown method.", -32601)
         p = schema.model_validate(params)
+        if self.maintaining and method not in {
+            "stop",
+            "shutdown",
+            "pause_all",
+            "cancel",
+            "intervene",
+            "revoke",
+            "native.result",
+            "health",
+            "snapshot",
+        }:
+            raise Fault("Wait for local data cleanup to finish.")
+        if method in FILE_METHODS:
+            if self.pool.stopped:
+                raise Fault("Emergency stop is active.")
+            return await self.files.dispatch(method, p)
+        if method in {"reset_data", "clear_history"}:
+            self.maintaining = True
+            try:
+                await self._clear(reset=method == "reset_data")
+            finally:
+                self.maintaining = False
+            return {}
+        if method == "workflows":
+            return await self.library.list()
+        if isinstance(p, SaveRecipe):
+            return await self.library.save(p)
+        if isinstance(p, PlayRecipe):
+            return await self.start(p.request, await self.library.load(p))
+        if isinstance(p, Share):
+            return await transfer(self.pool, p)
+        if isinstance(p, BindValue):
+            return bind_value(self.pool, p)
         if isinstance(p, Run):
             return await self.start(p)
         if isinstance(p, Ref):
             self.task_control(method, p)
         elif isinstance(p, NativeResult):
             self.session().result(p.request_id, None if p.error is not None else p.result)
+        elif isinstance(p, Learn):
+            if self.pool.stopped:
+                raise Fault("Emergency stop is active.")
+            try:
+                await self.hub.allow_recording(p.binding_id, p.policy)
+            except (PrivacyBlocked, TargetLost):
+                raise Fault(
+                    "Use an idle assigned tab with verified masks and no custom patterns."
+                ) from None
         elif isinstance(p, Unassign):
             await self.hub.unassign(p.binding_id)
         elif isinstance(p, Configuration):
@@ -198,25 +308,53 @@ class Service:
         elif method == "snapshot":
             return self.snapshot()
         elif method == "stop":
-            self.pool.stop()
+            self.disconnected()
+        elif method == "end_learning":
+            self.hub.end_learning()
+        elif method == "clear_workflows":
+            await self.db.clear_workflows()
         elif method == "pause_all":
+            self.files.interrupt()
             self.pool.stop(pause=True)
         elif method == "reset_stop":
             self.pool.stopped = False
             self.pool.wake()
         elif method == "shutdown":
-            self.pool.stop()
+            self.disconnected()
             self.shutdown.set()
+        elif method == "transfers":
+            return {
+                "entries": await self.db.rows(
+                    "SELECT * FROM audit_events ORDER BY seq DESC LIMIT 100"
+                )
+            }
         elif method == "journal":
             return {
                 "entries": await self.db.rows("SELECT * FROM journal ORDER BY seq DESC LIMIT 500")
             }
-        elif method == "clear_history":
+        elif method != "health":
+            raise Fault("Unknown method.", -32601)
+        return {}
+
+    async def _clear(self, *, reset: bool) -> None:
+        if reset and any(t.state not in TERMINAL for t in self.pool.tasks.values()):
+            raise Fault("Finish active tasks before resetting.")
+        self.files.interrupt()
+        if reset:
+            self.hub.end_learning()
+            for entry in self.hub.bindings:
+                await self.hub.unassign(str(entry["id"]))
+            await self.pool.drain()
+            await self.files.reset()
+            await self.db.reset()
+            self.pool.tasks.clear()
+            self.pool.limit = 3
+            self.retention = 30
+        else:
+            await self.files.purge()
             for task_id, t in list(self.pool.tasks.items()):
                 if t.state in TERMINAL:
                     self.pool.tasks.pop(task_id)
             await self.db.purge()
-            self.control.changed()
-        elif method != "health":
-            raise Fault("Unknown method.", -32601)
-        return {}
+        self.recovery_notice = ""
+        self.control.changed()

@@ -1,0 +1,345 @@
+{
+  "$defs": {
+    "Action": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "click",
+            "double_click",
+            "type",
+            "press",
+            "scroll",
+            "drag",
+            "select",
+            "navigate",
+            "open_application",
+            "focus_window",
+            "wait",
+            "read",
+            "extract",
+            "highlight",
+            "ask_user",
+            "finish"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "expected_result": {
+          "maxLength": 1024,
+          "minLength": 1,
+          "title": "Expected Result",
+          "type": "string"
+        },
+        "observation_id": {
+          "maxLength": 512,
+          "minLength": 1,
+          "title": "Observation Id",
+          "type": "string"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Target"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "value": {
+          "anyOf": [
+            {
+              "maxLength": 4096,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Value"
+        }
+      },
+      "required": [
+        "action",
+        "observation_id",
+        "expected_result"
+      ],
+      "title": "Action",
+      "type": "object"
+    },
+    "Command": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Action"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "binding_id": {
+          "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+          "title": "Binding Id",
+          "type": "string"
+        },
+        "capture_image": {
+          "default": false,
+          "title": "Capture Image",
+          "type": "boolean"
+        },
+        "deadline_ms": {
+          "exclusiveMinimum": 0,
+          "title": "Deadline Ms",
+          "type": "integer"
+        },
+        "fingerprint": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fingerprint"
+        },
+        "generation": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Generation"
+        },
+        "learning": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Learning"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "op": {
+          "enum": [
+            "observe",
+            "execute",
+            "release",
+            "revoke",
+            "learn",
+            "forget"
+          ],
+          "title": "Op",
+          "type": "string"
+        },
+        "request_id": {
+          "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+          "title": "Request Id",
+          "type": "string"
+        },
+        "task_id": {
+          "maxLength": 512,
+          "minLength": 1,
+          "title": "Task Id",
+          "type": "string"
+        },
+        "type": {
+          "const": "command",
+          "title": "Type",
+          "type": "string"
+        },
+        "version": {
+          "const": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "type",
+        "op",
+        "request_id",
+        "binding_id",
+        "task_id",
+        "deadline_ms"
+      ],
+      "title": "Command",
+      "type": "object"
+    },
+    "Learning": {
+      "additionalProperties": false,
+      "properties": {
+        "expires_ms": {
+          "exclusiveMinimum": 0,
+          "title": "Expires Ms",
+          "type": "integer"
+        },
+        "hidden_ids": {
+          "items": {
+            "pattern": "^e_[0-9a-f]{32}$",
+            "type": "string"
+          },
+          "maxItems": 256,
+          "title": "Hidden Ids",
+          "type": "array"
+        },
+        "masks": {
+          "items": {
+            "$ref": "#/$defs/Rect"
+          },
+          "maxItems": 128,
+          "title": "Masks",
+          "type": "array"
+        }
+      },
+      "required": [
+        "expires_ms",
+        "masks",
+        "hidden_ids"
+      ],
+      "title": "Learning",
+      "type": "object"
+    },
+    "Ready": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "ready",
+          "title": "Type",
+          "type": "string"
+        },
+        "version": {
+          "const": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "type"
+      ],
+      "title": "Ready",
+      "type": "object"
+    },
+    "Rect": {
+      "additionalProperties": false,
+      "properties": {
+        "height": {
+          "minimum": 0,
+          "title": "Height",
+          "type": "number"
+        },
+        "width": {
+          "minimum": 0,
+          "title": "Width",
+          "type": "number"
+        },
+        "x": {
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "title": "Y",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "width",
+        "height"
+      ],
+      "title": "Rect",
+      "type": "object"
+    },
+    "Target": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "type": {
+          "enum": [
+            "element",
+            "point",
+            "application"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "x": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "X"
+        },
+        "y": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Y"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "Target",
+      "type": "object"
+    }
+  },
+  "discriminator": {
+    "mapping": {
+      "command": "#/$defs/Command",
+      "ready": "#/$defs/Ready"
+    },
+    "propertyName": "type"
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/Ready"
+    },
+    {
+      "$ref": "#/$defs/Command"
+    }
+  ]
+}

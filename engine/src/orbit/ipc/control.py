@@ -125,13 +125,16 @@ class Session:
             else:
                 entry[1].set_result(value)
 
-    def interrupt(self, task_id: str) -> None:
+    def interrupt(self, task_id: str, *, will_resume: bool = False) -> None:
         for rid, (tid, _) in list(self.pending.items()):
             if tid == task_id:
                 self.result(rid, None)
         if self.alive:
             with contextlib.suppress(ConnectionError):
-                self.send({"method": "native.cancel", "params": {"task_id": task_id}})
+                params: Packet = {"task_id": task_id}
+                if will_resume:
+                    params["will_resume"] = True
+                self.send({"method": "native.cancel", "params": params})
 
     def close(self) -> None:
         self.alive = False
@@ -190,12 +193,33 @@ class Controller:
         except (TimeoutError, ConnectionError):
             session.close()
 
+    async def respond(self, session: Session, req: Request) -> None:
+        try:
+            result = await self.handler(req.method, req.params)
+            answer: Packet = {"id": req.id, "result": result}
+        except (ValidationError, ValueError):
+            answer = {
+                "id": req.id,
+                "error": {"code": -32602, "message": "Invalid request parameters"},
+            }
+        except Fault as e:
+            answer = {"id": req.id, "error": {"code": e.code, "message": e.message}}
+        except Exception:
+            answer = {"id": req.id, "error": {"code": -32603, "message": "Local operation failed"}}
+        try:
+            session.send(answer)
+            async with asyncio.timeout(5):
+                await session.writer.drain()
+        except (TimeoutError, OSError):
+            session.close()
+
     async def accept(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         task = asyncio.current_task()
         assert task
         self._clients.add(task)
         session = Session(writer)
         pump = None
+        pending: set[asyncio.Task[None]] = set()
         try:
             if (
                 self.current
@@ -213,30 +237,47 @@ class Controller:
             self.current = session
             session.send({"id": first.id, "result": {"version": 1}})
             pump = asyncio.create_task(self.events(session))
+            last = first.id
             while session.alive and (line := await reader.readline()):
-                rid = None
                 try:
                     req = Request.model_validate_json(line)
-                    rid = req.id
-                    result = await self.handler(req.method, req.params)
-                    session.send({"id": rid, "result": result})
-                except (ValidationError, ValueError):
+                except ValidationError:
                     session.send(
-                        {
-                            "id": rid,
-                            "error": {"code": -32602, "message": "Invalid request parameters"},
-                        }
+                        {"id": None, "error": {"code": -32600, "message": "Invalid request"}}
                     )
-                except Fault as e:
-                    session.send({"id": rid, "error": {"code": e.code, "message": e.message}})
-                except (ConnectionError, asyncio.CancelledError):
-                    raise
-                except Exception:
+                    continue
+                if req.id <= last:
                     session.send(
-                        {"id": rid, "error": {"code": -32603, "message": "Local operation failed"}}
+                        {"id": req.id, "error": {"code": -32600, "message": "Repeated request ID"}}
                     )
-                async with asyncio.timeout(5):
-                    await writer.drain()
+                    continue
+                last = req.id
+                # A host reply can take seconds. Keep reading emergency control
+                # messages and reverse native replies while waiting on those calls.
+                if req.method in {
+                    "learn",
+                    "file_prepare",
+                    "file_checkpoint",
+                    "file_commit",
+                    "undo_prepare",
+                    "undo_commit",
+                    "files_list",
+                    "clear_history",
+                    "reset_data",
+                }:
+                    if len(pending) >= 4:
+                        session.send(
+                            {
+                                "id": req.id,
+                                "error": {"code": -32000, "message": "Too many pending requests"},
+                            }
+                        )
+                        continue
+                    job = asyncio.create_task(self.respond(session, req))
+                    pending.add(job)
+                    job.add_done_callback(pending.discard)
+                else:
+                    await self.respond(session, req)
         except (ValueError, ConnectionError, TimeoutError):
             pass
         finally:
@@ -245,6 +286,10 @@ class Controller:
                 self.disconnected()
             if pump:
                 pump.cancel()
+            for job in pending:
+                job.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
             session.close()
             with contextlib.suppress(OSError):
                 await writer.wait_closed()

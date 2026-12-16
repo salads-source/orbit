@@ -24,7 +24,7 @@ async def serve(path: Path, data: Path, token: str) -> None:
         service = Service(path, token, Store(data / "orbit.sqlite3"))
 
         def stop() -> None:
-            service.pool.stop()
+            service.disconnected()
             service.shutdown.set()
 
         for sig in (signal.SIGTERM, signal.SIGINT):

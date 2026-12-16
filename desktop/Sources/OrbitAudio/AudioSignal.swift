@@ -1,0 +1,144 @@
+import AVFoundation
+import Foundation
+import OrbitCore
+import Speech
+
+/// Local RMS endpoint detection. Time comes from sample counts, independent of callback cadence.
+struct Detector {
+    var speech = 0.0
+    var silence = 0.0
+    var noise = 0.002
+    var heardVoice: Bool { speech >= 0.12 }
+    var shouldFinish: Bool { heardVoice && silence >= 0.82 }
+
+    mutating func advance(rms: Float, duration: Double) {
+        guard duration > 0, duration.isFinite, rms.isFinite else { return }
+        if Double(rms) > max(0.008, noise * 3.2) {
+            speech += duration
+            silence = 0
+        } else {
+            silence += duration
+            noise = min(0.011, max(0.0002, noise * 0.96 + Double(rms) * 0.04))
+            if !heardVoice && silence > 0.25 { speech = 0 }
+        }
+    }
+}
+
+/// Uniform, low-pass box integration preserves duration across 44.1 and 48 kHz callbacks.
+/// Inference receives 16 kHz mono PCM. Stop collecting at the session limit.
+struct PCM16 {
+    private(set) var output: [Int16] = []
+    private var sum = 0.0
+    private var phase = 0.0
+    static let rate = 16000.0
+    static let maxSamples = 16_000 * 60
+
+    mutating func append(_ sample: Float, at rate: Double) {
+        guard rate > 0 && rate.isFinite && output.count < Self.maxSamples else { return }
+        let period = rate / Self.rate
+        var end = 1.0
+        while end > 1e-10, output.count < Self.maxSamples {
+            let fraction = min(end, period - phase)
+            let clamped: Float = sample.isFinite ? min(max(sample, -1), 1) : 0
+            sum += Double(clamped) * fraction
+            phase += fraction
+            end -= fraction
+            if phase >= period - 1e-10 {
+                output.append(Int16(clamping: Int((sum / period * 32767).rounded())))
+                sum = 0
+                phase = 0
+            }
+        }
+    }
+}
+
+struct Level: Sendable {
+    let amplitude: Double
+    let heardSpeech: Bool
+    let endpoint: Bool
+}
+
+/// Only this object crosses the audio thread boundary. It copies bounded numeric samples
+/// and levels, never retains a borrowed AVAudioPCMBuffer or writes a microphone file.
+final class AudioPipe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var closed = false
+    private var detector = Detector()
+    private var pcm = PCM16()
+    private let request: SFSpeechAudioBufferRecognitionRequest?
+    private let levels: AsyncStream<Level>.Continuation
+
+    init(apple: SFSpeechAudioBufferRecognitionRequest?, levels: AsyncStream<Level>.Continuation) {
+        request = apple
+        self.levels = levels
+    }
+
+    func consume(_ audio: AVAudioPCMBuffer) {
+        guard let channel = audio.floatChannelData?.pointee, audio.frameLength > 0 else { return }
+        let rate = audio.format.sampleRate
+        let count = Int(audio.frameLength)
+        let stride = audio.stride
+        guard (8000...384000).contains(rate), stride > 0 else { return }
+        lock.withLock {
+            guard !closed else { return }
+            var sum: Float = 0
+            for index in 0..<count {
+                let sample = channel[index * stride]
+                sum += sample * sample
+                if request == nil { pcm.append(sample, at: rate) }
+            }
+            request?.append(audio)
+            let rms = sqrt(sum / Float(count))
+            detector.advance(rms: rms, duration: Double(count) / rate)
+            levels.yield(
+                .init(
+                    amplitude: rms.isFinite ? min(1, Double(rms) * 9) : 0,
+                    heardSpeech: detector.heardVoice, endpoint: detector.shouldFinish))
+        }
+    }
+
+    func finish() -> [Int16] {
+        lock.withLock {
+            guard !closed else { return [] }
+            closed = true
+            levels.finish()
+            request?.endAudio()
+            defer { pcm = PCM16() }
+            return pcm.output
+        }
+    }
+}
+
+actor Microphone {
+    private var engine: AVAudioEngine?
+    private var closed = false
+    func start(_ pipe: AudioPipe) throws {
+        guard !closed else { throw CancellationError() }
+        try Task.checkCancellation()
+        let instance = AVAudioEngine()
+        let input = instance.inputNode
+        let format = input.outputFormat(forBus: 0)
+        guard format.channelCount > 0, format.sampleRate > 0, format.commonFormat == .pcmFormatFloat32
+        else {
+            throw UserIssue("Connect a microphone with an available audio input.")
+        }
+        input.installTap(onBus: 0, bufferSize: 2048, format: format) { @Sendable buffer, _ in
+            pipe.consume(buffer)
+        }
+        instance.prepare()
+        do {
+            try instance.start()
+            engine = instance
+        } catch {
+            input.removeTap(onBus: 0)
+            throw UserIssue("The microphone could not start. Check the input device and permissions.")
+        }
+    }
+
+    func stop() {
+        closed = true
+        engine?.inputNode.removeTap(onBus: 0)
+        engine?.stop()
+        engine = nil
+    }
+}

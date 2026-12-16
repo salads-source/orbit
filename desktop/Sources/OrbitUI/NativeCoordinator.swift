@@ -1,0 +1,163 @@
+import AppKit
+import OrbitAccessibility
+import OrbitCore
+import OrbitIPC
+import OrbitOverlay
+import OrbitPrivacy
+
+@MainActor final class NativeCoordinator {
+    private struct Job {
+        let id: String
+        let work: Task<Void, Never>
+    }
+    private let annotation = Annotation()
+    private let ocr = LocalOCR()
+    private var sessions: [String: NativeSession] = [:]
+    private var jobs: [String: Job] = [:]
+
+    func install(
+        _ id: String, assignment: NativeTarget, request: Start, preferences: Preferences,
+        client: EngineClient
+    ) {
+        let gate = NativeGate(
+            mode: request.mode, readOnly: request.readOnly,
+            allowVisual: preferences.allowVisualInput, ttl: request.ttlSeconds,
+            connected: { client.available })
+        sessions[id] = NativeSession(assignment, gate: gate) { [weak self] box, text in
+            if preferences.companionOverlay && gate.active {
+                self?.annotation.mark(box, label: text, owner: id)
+            }
+        }
+    }
+
+    func permit(_ id: String) { sessions[id]?.gate.permitOneAction() }
+    func resume(_ id: String) { sessions[id]?.gate.resume() }
+
+    func halt(_ id: String, revoke: Bool = false, finishAnnotation: Bool = false) {
+        sessions[id]?.gate.cancel(revoke: revoke)
+        if revoke { sessions[id] = nil }
+        if !finishAnnotation { annotation.hide(owner: id) }
+        for job in jobs.values where job.id == id { job.work.cancel() }
+    }
+
+    func haltAll(revoke: Bool = false) {
+        annotation.hide()
+        for session in sessions.values { session.gate.cancel(revoke: revoke) }
+        for job in jobs.values { job.work.cancel() }
+        if revoke { sessions.removeAll() }
+    }
+
+    func humanInput(motion: Bool) -> [String] {
+        guard !sessions.isEmpty else { return [] }
+        let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        return sessions.compactMap { id, session in
+            guard session.gate.active else { return nil }
+            if session.gate.mode == .companion || (!motion && session.target.bundle == app) {
+                return id
+            }
+            return nil
+        }
+    }
+
+    func accept(_ request: NativeRequest, studio: Studio) {
+        let id = request.taskId
+        let client = studio.client
+        if request.operation == .close {
+            halt(id, revoke: true, finishAnnotation: true)
+            Task { try? await client.nativeResult(request, Empty()) }
+            return
+        }
+        guard jobs.count < 20, jobs[request.requestId] == nil else {
+            Task { try? await client.nativeFailure(request, "Native queue is busy.") }
+            return
+        }
+        let work = Task { [weak self, weak studio] in
+            guard let self, let studio else { return }
+            defer { self.jobs[request.requestId] = nil }
+            do {
+                // An engine can issue observe immediately after sending the start reply.
+                // Give the corresponding UI grant a bounded window to arrive.
+                for _ in 0..<15 where studio.runPolicy[id] == nil && studio.launching {
+                    try await Task.sleep(for: .milliseconds(10))
+                }
+                try Task.checkCancellation()
+                guard !studio.emergency, client.available,
+                    let policy = studio.runPolicy[id], policy.allowedTargets == [request.target],
+                    !policy.excludedTargets.contains(request.target)
+                else {
+                    throw UserIssue("No active matching desktop grant.")
+                }
+                if request.operation == .ocr {
+                    guard policy.shareImage, let image = request.image, let width = request.width,
+                        let height = request.height
+                    else { throw UserIssue("Image sharing is off.") }
+                    let result = await self.ocr.recognize(encoded: image, width: width, height: height)
+                    try Task.checkCancellation()
+                    try await client.nativeResult(request, result)
+                    return
+                }
+                guard let native = self.sessions[id], request.target == "native:" + native.target.bundle,
+                    request.mode == native.gate.mode, native.gate.active,
+                    !studio.preferences.excludedApps.contains(native.target.bundle)
+                else {
+                    throw UserIssue("The application grant was paused or revoked.")
+                }
+                switch request.operation {
+                case .observe:
+                    let observation = try await native.observe(
+                        shareImage: policy.shareImage && request.shareImage == true)
+                    try Task.checkCancellation()
+                    try await client.nativeResult(request, observation)
+                case .execute:
+                    guard let action = request.action, let generation = request.generation,
+                        let fingerprint = request.fingerprint
+                    else { throw IPCError.badFrame }
+                    let response = try await native.perform(
+                        action, generation: generation, fingerprint: fingerprint,
+                        explicitMasks: !policy.masks.isEmpty || !policy.hiddenIds.isEmpty)
+                    try Task.checkCancellation()
+                    try await client.nativeResult(request, response)
+                default: throw IPCError.badFrame
+                }
+            } catch {
+                if !Task.isCancelled, let issue = error as? UserIssue { studio.problem = issue.message }
+                // A cancelled Swift task must still settle a pending engine await when the link is alive.
+                Task { try? await client.nativeFailure(request, "Desktop operation unavailable.") }
+            }
+        }
+        jobs[request.requestId] = Job(id: id, work: work)
+    }
+}
+
+extension Studio {
+    var nativeSelection: NativeTarget? {
+        guard let nativeApp, let applicationURL else { return nil }
+        let window = windows.first { $0.id == nativeWindowId }
+        if nativeWindowId != nil && window == nil { return nil }
+        return NativeTarget(bundle: nativeApp, application: applicationURL, window: window)
+    }
+
+    func refreshWindows() {
+        guard let nativeApp, let applicationURL else { return }
+        let chosen = NativeTarget(bundle: nativeApp, application: applicationURL)
+        run { [self] in
+            let options = try await chosen.choices()
+            guard self.applicationURL == applicationURL else { return }
+            self.windows = options
+            nativeWindowId = nil
+        }
+    }
+
+    public func isOwnEvent(_ event: NSEvent) -> Bool {
+        event.cgEvent?.getIntegerValueField(.eventSourceUserData) == NativeGate.eventTag
+    }
+
+    public func userIntervention(motion: Bool) {
+        for id in native.humanInput(motion: motion) {
+            if motion && snapshot.tasks.contains(where: { $0.id == id && $0.state == .waitingForUser }) {
+                continue
+            }
+            control(.intervene, id)
+        }
+    }
+}

@@ -217,3 +217,121 @@ def test_unfiltered_mutations_are_never_sent() -> None:
     other["available_actions"] = ["shell"]
     with pytest.raises(PrivacyBlocked):
         other.outbound("continue", [])
+
+
+def test_ocr_detection_suppresses_an_unrelated_semantic_alias_and_masks_pixels() -> None:
+    # A DOM label is not guaranteed to match what Vision saw in that location.
+    # Either channel must be able to veto disclosure of the other.
+    raw = view(
+        [item(text="Equivalent plain label")],
+        image=image(),
+        ocr_complete=True,
+        ocr=[item("ocr", "S1234567R")],
+    )
+    filtered = PrivacyFilter(Policy(share_image=True)).sanitize(raw, "one")
+    assert not filtered["elements"]
+    assert "Equivalent" not in json.dumps(filtered)
+    assert pixels(filtered).getpixel((21, 11)) == (0, 0, 0)
+
+
+def test_ocr_labels_follow_user_enabled_categories() -> None:
+    raw = view([], image=image(), ocr_complete=True, ocr=[item("ocr", "SGD 100")])
+    visible = PrivacyFilter(Policy(share_image=True, categories=[])).sanitize(raw, "one")
+    assert "FINANCIAL" in visible["labels"]
+    masked = PrivacyFilter(Policy(share_image=True)).sanitize(raw, "two")
+    assert "FINANCIAL" not in masked["labels"]
+    assert pixels(masked).getpixel((21, 11)) == (0, 0, 0)
+
+
+def test_data_cannot_be_smuggled_in_a_semantic_role_or_expand_redactions_on_revalidation() -> None:
+    raw = view(
+        [
+            item("first", "button"),
+            item("second", "Continue", Rect(x=35, y=5, width=20, height=10)).model_copy(
+                update={"role": "button"}
+            ),
+            item("third", "Safe", Rect(x=65, y=5, width=20, height=10)).model_copy(
+                update={"role": TOKEN}
+            ),
+            item("fourth", "Alias of button", Rect(x=65, y=15, width=20, height=10)),
+            item("fifth", "Alias of Heading", Rect(x=65, y=25, width=20, height=10)),
+        ]
+    )
+    privacy = PrivacyFilter(Policy(hidden_ids=["first"]))
+    first = privacy.sanitize(raw, "same")
+    for _ in range(3):
+        assert first == privacy.sanitize(raw, "same")
+    assert TOKEN not in json.dumps(first)
+    assert [e["id"] for e in first["elements"]] == ["second", "third", "fifth"]
+    assert first["elements"][0]["role"] == "button"
+    assert first["elements"][1]["role"] == "control"
+
+
+def test_large_non_sensitive_fields_and_constrained_custom_patterns() -> None:
+    text = "a" * 16384
+    privacy = PrivacyFilter(Policy())
+    assert privacy.redact(text) == text
+    assert len(privacy.sanitize(view([item(text=text)]), "obs")["elements"][0]["text"]) == 2048
+    malicious = PrivacyFilter(Policy(patterns=[r"(a+)+$"]))
+    with pytest.raises(PrivacyBlocked):
+        malicious.redact(text + "!")
+
+
+def test_relative_mask_covers_original_and_resized_positions() -> None:
+    policy = Policy(masks=[RECT], mask_width=100, mask_height=60, share_image=True)
+    privacy = PrivacyFilter(policy)
+    raw = view(
+        [item("fixed"), item("scaled", bounds=Rect(x=20, y=10, width=40, height=20))],
+        width=200,
+        height=120,
+        image=image((400, 240)),
+        ocr_complete=True,
+    )
+    result = privacy.sanitize(raw, "larger")
+    assert result["masked_regions"] == [{"x": 10, "y": 5, "width": 50, "height": 25}]
+    assert not result["elements"]
+    bitmap = pixels(result)
+    assert bitmap.getpixel((20, 10)) == bitmap.getpixel((119, 59)) == (0, 0, 0)
+    smaller = view([], width=50, height=30, image=image((100, 60)), ocr_complete=True)
+    reduced = privacy.sanitize(smaller, "smaller")
+    assert reduced["masked_regions"] == [{"x": 5, "y": 2.5, "width": 25, "height": 12.5}]
+    with pytest.raises(ValidationError):
+        Policy(masks=[RECT], mask_width=20)
+
+
+def test_manual_mask_also_hides_identifiers_embedded_in_other_channels() -> None:
+    privacy = PrivacyFilter(Policy(hidden_ids=["masked"]))
+    preview = privacy.sanitize(
+        view(
+            [
+                item("masked", TOKEN),
+                item("alias", f"summary{TOKEN}today", Rect(x=60, y=40, width=20, height=10)),
+            ],
+            source=TOKEN,
+            origin=f"https://prefix{TOKEN.lower()}.invalid/",
+        ),
+        "one",
+    )
+    assert not preview["elements"] and not preview["origin"]
+    assert TOKEN.lower() not in json.dumps(preview).lower()
+    assert TOKEN not in privacy.redact(f"alias-{TOKEN}-suffix")
+
+
+def test_long_secrets_have_no_unfiltered_tail_and_invalid_origins_are_not_normalized() -> None:
+    privacy = PrivacyFilter(Policy())
+    value = "Z" * 4_000 + TOKEN
+    for prefix in ["password: ", "Api_Key=", "Authorization: Bearer ", "IBAN: "]:
+        assert privacy.redact(prefix + value) == "[redacted]"
+    assert not privacy.permits_value("navigate", "https://@example.invalid")
+    assert not privacy.permits_value("navigate", "https://example.invalid:0/path")
+
+
+def test_excessive_manual_and_persistent_mask_budget_fails_closed() -> None:
+    explicit = Rect(x=0, y=11, width=1, height=1)
+    hidden = [
+        item(f"hidden-{i}", str(i), Rect(x=i % 95, y=i // 95, width=1, height=1))
+        for i in range(256)
+    ]
+    privacy = PrivacyFilter(Policy(masks=[explicit], hidden_ids=[e.id for e in hidden]))
+    with pytest.raises(PrivacyBlocked):
+        privacy.sanitize(view(hidden), "obs")

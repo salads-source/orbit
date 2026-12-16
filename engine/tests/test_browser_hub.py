@@ -189,8 +189,23 @@ async def test_invalid_chrome_caller_and_manifest_cleanup(tmp_path: Path) -> Non
     async with configured(tmp_path) as (launcher, hub):
         process = await asyncio.create_subprocess_exec(str(launcher), "chrome-extension://other/")
         assert await process.wait() == 64
+        assert " -I -B " in launcher.read_text()
         assert not hub.connected
         assert json.loads(launcher.with_suffix(".tabs.json").read_text())["allowed_origins"] == [
             EXTENSION_ORIGIN
         ]
     assert not launcher.exists() and not launcher.with_suffix(".tabs.json").exists()
+
+
+async def test_closing_inflight_lease_prevents_reuse(pair: tuple[BrowserHub, Host]) -> None:
+    hub, host = pair
+    target = "chrome:" + host.bid
+    lease = hub.bind(target, "active")
+    pending = asyncio.create_task(lease.observe())
+    await host.read()
+    await lease.close()
+    assert Command.model_validate_json(await host.read()).op == "revoke"
+    with pytest.raises(TargetLost):
+        await pending
+    with pytest.raises(TargetLost):
+        hub.bind(target, "other")

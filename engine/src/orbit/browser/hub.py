@@ -16,6 +16,7 @@ from uuid import uuid4
 
 from orbit.contracts import Action, RawView, Receipt, Stale, TargetLost
 from orbit.ipc.control import check_dir, same_user
+from orbit.privacy import Policy, PrivacyBlocked
 
 from .wire import (
     CAPABILITIES,
@@ -27,6 +28,7 @@ from .wire import (
     Command,
     Fault,
     Hello,
+    Learning,
     Ready,
     Released,
     Result,
@@ -35,7 +37,7 @@ from .wire import (
 )
 
 type Answer = RawView | Receipt | Fault
-type Operation = Literal["observe", "execute", "release", "revoke"]
+type Operation = Literal["observe", "execute", "release", "revoke", "learn", "forget"]
 
 
 @dataclass
@@ -56,6 +58,7 @@ class _Tab:
     peer: _Peer
     binding: Binding
     lease: ChromeBackend | None = None
+    learning: bool = False
 
 
 class BrowserHub:
@@ -64,7 +67,7 @@ class BrowserHub:
     def __init__(self) -> None:
         self._server: asyncio.AbstractServer | None = None
         self._path: Path | None = None
-        self._token = secrets.token_hex(32)
+        self._token = ""
         self._peers: dict[str, _Peer] = {}
         self._tabs: dict[str, _Tab] = {}
         self._connections: set[asyncio.StreamWriter] = set()
@@ -90,6 +93,7 @@ class BrowserHub:
             raise RuntimeError("Browser hub is already listening.")
         check_dir(path.parent)
         self._path = path
+        self._token = secrets.token_hex(32)
         self._server = await asyncio.start_unix_server(
             self._accept, path=path, limit=MAX_TO_HOST + 1
         )
@@ -103,7 +107,12 @@ class BrowserHub:
     async def _accept(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         peer = None
         try:
-            if len(self._connections) >= 8 or not same_user(writer.get_extra_info("socket")):
+            if (
+                not self._server
+                or not self._server.is_serving()
+                or len(self._connections) >= 8
+                or not same_user(writer.get_extra_info("socket"))
+            ):
                 return
             self._connections.add(writer)
             async with asyncio.timeout(4):
@@ -111,13 +120,17 @@ class BrowserHub:
                 if not hmac.compare_digest(self._token, auth.token):
                     return
                 hello = Hello.model_validate_json(await reader.readline())
-                if hello.browser_id in self._peers:
+                if (
+                    hello.browser_id in self._peers
+                    or not self._server
+                    or not self._server.is_serving()
+                ):
                     return
             peer = _Peer(writer, hello.browser_id)
             self._peers[hello.browser_id] = peer
             peer.send(Ready(version=1, type="ready"))
             self._changed()
-            while line := await reader.readline():
+            while (line := await reader.readline()) and not writer.is_closing():
                 if len(line) > MAX_TO_HOST or not line.endswith(b"\n"):
                     return
                 packet = INBOUND.validate_json(line)
@@ -154,7 +167,7 @@ class BrowserHub:
         except (OSError, TimeoutError, ValueError, TargetLost):
             pass
         finally:
-            if peer:
+            if peer and self._peers.get(peer.browser_id) is peer:
                 self._peers.pop(peer.browser_id, None)
                 for current in list(self._tabs.values()):
                     if current.peer is peer:
@@ -188,10 +201,67 @@ class BrowserHub:
         if tab := self._tabs.get(binding_id):
             self._revoke(tab)
 
+    def end_learning(self) -> None:
+        """Revoke live grants and terminate recording on emergency stop."""
+        for tab in list(self._tabs.values()):
+            if tab.learning:
+                self._revoke(tab)
+
+    async def allow_recording(self, binding_id: str, policy: Policy) -> None:
+        """Grant an idle tab one local recording attempt, still requiring a popup gesture."""
+        tab = self._tabs.get(binding_id)
+        if not tab or tab.lease or len(tab.peer.pending) >= 32:
+            raise TargetLost("Use an idle assigned tab for demonstrations.")
+        scoped = policy.allowed_targets
+        target = "chrome:" + binding_id
+        if (
+            policy.patterns
+            or target in policy.excluded_targets
+            or (scoped and target not in scoped)
+            or (policy.allowed_sources and "chrome" not in policy.allowed_sources)
+            or (policy.allowed_origins and tab.binding.origin not in policy.allowed_origins)
+        ):
+            if tab.learning:
+                tab.peer.send(_packet(tab, "forget"))
+                tab.learning = False
+            raise PrivacyBlocked("Recording is unavailable for this privacy policy.")
+        try:
+            learn = Learning(
+                expires_ms=int(time.time() * 1000) + 300_000,
+                masks=policy.masks,
+                hidden_ids=policy.hidden_ids,
+            )
+        except ValueError:
+            if tab.learning:
+                tab.peer.send(_packet(tab, "forget"))
+                tab.learning = False
+            raise PrivacyBlocked("Recording needs stable element masks.") from None
+        packet = _packet(tab, "learn", learning=learn)
+        future: asyncio.Future[Answer] = asyncio.get_running_loop().create_future()
+        tab.peer.pending[packet.request_id] = (binding_id, future)
+        tab.learning = True
+        try:
+            tab.peer.send(packet)
+            async with asyncio.timeout(6):
+                answer = await future
+            if not isinstance(answer, Receipt) or answer.verified != "VERIFIED" or not tab.learning:
+                raise TargetLost("Could not authorise recording on this tab.")
+        except (TimeoutError, OSError, TargetLost):
+            self._revoke(tab)
+            raise TargetLost("The recording grant was interrupted.") from None
+        except asyncio.CancelledError:
+            self._revoke(tab)
+            raise
+        finally:
+            tab.peer.pending.pop(packet.request_id, None)
+
     def bind(self, target: str, task_id: str, capture_image: bool = False) -> ChromeBackend:
         tab = self._tabs.get(target.removeprefix("chrome:"))
         if not target.startswith("chrome:") or not tab or tab.lease:
             raise TargetLost("Assign an available tab in the Orbit extension.")
+        if tab.learning:
+            tab.peer.send(_packet(tab, "forget"))
+            tab.learning = False
         lease = ChromeBackend(self, tab, task_id, capture_image)
         tab.lease = lease
         return lease
@@ -199,8 +269,6 @@ class BrowserHub:
     async def close(self) -> None:
         if self._server:
             self._server.close()
-            await self._server.wait_closed()
-            self._server = None
         for tab in list(self._tabs.values()):
             self._revoke(tab)
         connections = list(self._connections)
@@ -209,6 +277,12 @@ class BrowserHub:
         await asyncio.gather(
             *(writer.wait_closed() for writer in connections), return_exceptions=True
         )
+        # Python 3.12 waits for active clients as well as the listening socket.
+        # Closing clients first lets a running Chrome window survive a restart.
+        if self._server:
+            await self._server.wait_closed()
+            self._server = None
+        self._peers.clear()
         if self._path:
             self._path.unlink(missing_ok=True)
             host_token(self._path).unlink(missing_ok=True)
@@ -221,6 +295,7 @@ def _packet(
     action: Action | None = None,
     generation: int | None = None,
     fingerprint: str | None = None,
+    learning: Learning | None = None,
 ) -> Command:
     return Command(
         version=1,
@@ -232,6 +307,7 @@ def _packet(
         deadline_ms=int(time.time() * 1000) + 5500,
         capture_image=bool(op == "observe" and tab.lease and tab.lease.capture_image),
         action=action,
+        learning=learning,
         generation=generation,
         fingerprint=fingerprint,
     )
@@ -279,7 +355,9 @@ class ChromeBackend:
             ) from None
         finally:
             peer.pending.pop(packet.request_id, None)
-        if tab.lease is not self or isinstance(answer, Fault) and answer.code == "lost":
+        if tab.lease is not self:
+            raise TargetLost("The browser assignment ended.")
+        if isinstance(answer, Fault) and answer.code == "lost":
             self._hub._revoke(tab)
             raise TargetLost("The original tab is unavailable. Reassign it explicitly to continue.")
         if isinstance(answer, Fault) and answer.code == "stale":
@@ -314,6 +392,7 @@ class ChromeBackend:
                 raise Stale("Browser observation is no longer current.")
             if (
                 action.action not in self.capabilities
+                or (action.action == "press" and not action.target)
                 or action.target
                 and action.target.type != "element"
             ):
@@ -350,6 +429,10 @@ class ChromeBackend:
 
     async def close(self) -> None:
         if self._tab.lease is self:
+            if self._lock.locked():
+                # Do not transfer a tab to another agent with an operation in flight.
+                self._hub._revoke(self._tab)
+                return
             with suppress(TargetLost, OSError):
                 self._tab.peer.send(_packet(self._tab, "release"))
             self._tab.lease = None

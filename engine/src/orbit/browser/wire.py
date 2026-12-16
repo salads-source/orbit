@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 from pydantic import Field, TypeAdapter, model_validator
 
-from orbit.contracts import Action, Identity, RawView, Receipt, Strict
+from orbit.contracts import Action, Identity, RawView, Receipt, Rect, Strict
 
 NATIVE_HOST = "org.orbit.tabs"
 EXTENSION_ORIGIN = "chrome-extension://gjndhnmmmfogpdkpleoclhfimfakojdj/"
@@ -121,20 +121,31 @@ class Result(Message):
     answer: RawView | Receipt | Fault
 
 
+class Learning(Strict):
+    expires_ms: int = Field(gt=0)
+    masks: list[Rect] = Field(max_length=128)
+    hidden_ids: list[Annotated[str, Field(pattern=r"^e_[0-9a-f]{32}$")]] = Field(max_length=256)
+
+
 class Command(Message):
     type: Literal["command"]
-    op: Literal["observe", "execute", "release", "revoke"]
+    op: Literal["observe", "execute", "release", "revoke", "learn", "forget"]
     request_id: UUID
     binding_id: UUID
     task_id: Identity
     deadline_ms: int = Field(gt=0)
     capture_image: bool = False
+    learning: Learning | None = None
     action: Action | None = None
     generation: int | None = Field(default=None, ge=1)
     fingerprint: Identity | None = None
 
     @model_validator(mode="after")
     def check_arguments(self) -> Self:
+        if (self.op == "learn") != (self.learning is not None):
+            raise ValueError("Unexpected recording scope")
+        if self.capture_image and self.op != "observe":
+            raise ValueError("Images require observation")
         if self.op == "execute":
             if (
                 not self.action

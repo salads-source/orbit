@@ -1,0 +1,159 @@
+{
+  "$defs": {
+    "Recipe": {
+      "additionalProperties": false,
+      "properties": {
+        "origin": {
+          "maxLength": 2048,
+          "title": "Origin",
+          "type": "string"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/Step"
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "title": "Steps",
+          "type": "array"
+        },
+        "version": {
+          "const": 1,
+          "default": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "origin",
+        "steps"
+      ],
+      "title": "Recipe",
+      "type": "object"
+    },
+    "Rect": {
+      "additionalProperties": false,
+      "properties": {
+        "height": {
+          "minimum": 0,
+          "title": "Height",
+          "type": "number"
+        },
+        "width": {
+          "minimum": 0,
+          "title": "Width",
+          "type": "number"
+        },
+        "x": {
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "title": "Y",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "width",
+        "height"
+      ],
+      "title": "Rect",
+      "type": "object"
+    },
+    "SavedVerb": {
+      "enum": [
+        "click",
+        "double_click",
+        "type",
+        "select",
+        "highlight",
+        "read",
+        "extract"
+      ],
+      "type": "string"
+    },
+    "Step": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/SavedVerb"
+        },
+        "bounds": {
+          "$ref": "#/$defs/Rect"
+        },
+        "id": {
+          "pattern": "^(e_[a-f0-9]{32}|[a-z]{1,16})$",
+          "title": "Id",
+          "type": "string"
+        },
+        "parameter": {
+          "anyOf": [
+            {
+              "pattern": "^input_([1-9]|[12][0-9]|3[0-2])$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parameter"
+        },
+        "role": {
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,48}$",
+          "title": "Role",
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "id",
+        "role",
+        "bounds"
+      ],
+      "title": "Step",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "recording": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Recipe"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "task_id": {
+      "anyOf": [
+        {
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Task Id"
+    }
+  },
+  "required": [
+    "name"
+  ],
+  "title": "SaveRecipe",
+  "type": "object"
+}

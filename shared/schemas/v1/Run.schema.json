@@ -1,5 +1,222 @@
 {
   "$defs": {
+    "AnthropicOptions": {
+      "additionalProperties": false,
+      "properties": {
+        "effort": {
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "title": "Effort",
+          "type": "string"
+        },
+        "kind": {
+          "const": "anthropic",
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "effort"
+      ],
+      "title": "AnthropicOptions",
+      "type": "object"
+    },
+    "CompatibleOptions": {
+      "additionalProperties": false,
+      "properties": {
+        "include_usage": {
+          "default": false,
+          "title": "Include Usage",
+          "type": "boolean"
+        },
+        "kind": {
+          "const": "compatible",
+          "title": "Kind",
+          "type": "string"
+        },
+        "max_completion_tokens": {
+          "anyOf": [
+            {
+              "maximum": 32768,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Completion Tokens"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "CompatibleOptions",
+      "type": "object"
+    },
+    "GeminiOptions": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "gemini",
+          "title": "Kind",
+          "type": "string"
+        },
+        "thinking_level": {
+          "enum": [
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ],
+          "title": "Thinking Level",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "thinking_level"
+      ],
+      "title": "GeminiOptions",
+      "type": "object"
+    },
+    "OllamaOptions": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "ollama",
+          "title": "Kind",
+          "type": "string"
+        },
+        "num_ctx": {
+          "anyOf": [
+            {
+              "maximum": 262144,
+              "minimum": 512,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Num Ctx"
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "maximum": 2147483647,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seed"
+        },
+        "think": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "pattern": "^[a-zA-Z0-9_-]{1,32}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Think"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "OllamaOptions",
+      "type": "object"
+    },
+    "OpenAIOptions": {
+      "additionalProperties": false,
+      "properties": {
+        "effort": {
+          "enum": [
+            "none",
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "title": "Effort",
+          "type": "string"
+        },
+        "kind": {
+          "const": "openai",
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "effort"
+      ],
+      "title": "OpenAIOptions",
+      "type": "object"
+    },
+    "OpenRouterOptions": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "openrouter",
+          "title": "Kind",
+          "type": "string"
+        },
+        "only": {
+          "items": {
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_./-]{0,79}$",
+            "type": "string"
+          },
+          "maxItems": 8,
+          "title": "Only",
+          "type": "array"
+        },
+        "sort": {
+          "anyOf": [
+            {
+              "enum": [
+                "price",
+                "latency",
+                "throughput"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sort"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "OpenRouterOptions",
+      "type": "object"
+    },
     "Policy": {
       "additionalProperties": false,
       "properties": {
@@ -69,6 +286,34 @@
           "maxItems": 256,
           "title": "Hidden Ids",
           "type": "array"
+        },
+        "mask_height": {
+          "anyOf": [
+            {
+              "maximum": 65536,
+              "minimum": 1,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mask Height"
+        },
+        "mask_width": {
+          "anyOf": [
+            {
+              "maximum": 65536,
+              "minimum": 1,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mask Width"
         },
         "masks": {
           "items": {
@@ -160,6 +405,48 @@
           "title": "Model",
           "type": "string"
         },
+        "options": {
+          "anyOf": [
+            {
+              "discriminator": {
+                "mapping": {
+                  "anthropic": "#/$defs/AnthropicOptions",
+                  "compatible": "#/$defs/CompatibleOptions",
+                  "gemini": "#/$defs/GeminiOptions",
+                  "ollama": "#/$defs/OllamaOptions",
+                  "openai": "#/$defs/OpenAIOptions",
+                  "openrouter": "#/$defs/OpenRouterOptions"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/OpenAIOptions"
+                },
+                {
+                  "$ref": "#/$defs/AnthropicOptions"
+                },
+                {
+                  "$ref": "#/$defs/GeminiOptions"
+                },
+                {
+                  "$ref": "#/$defs/OpenRouterOptions"
+                },
+                {
+                  "$ref": "#/$defs/OllamaOptions"
+                },
+                {
+                  "$ref": "#/$defs/CompatibleOptions"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Options"
+        },
         "output_usd_per_million": {
           "anyOf": [
             {
@@ -238,6 +525,24 @@
       ],
       "default": null
     },
+    "external_labels": {
+      "default": [
+        "PUBLIC"
+      ],
+      "items": {
+        "enum": [
+          "PUBLIC",
+          "PERSONAL",
+          "FINANCIAL",
+          "CONFIDENTIAL",
+          "CREDENTIAL"
+        ],
+        "type": "string"
+      },
+      "maxItems": 5,
+      "title": "External Labels",
+      "type": "array"
+    },
     "goal": {
       "maxLength": 4096,
       "minLength": 1,
@@ -248,6 +553,24 @@
       "default": true,
       "title": "Headless",
       "type": "boolean"
+    },
+    "labels": {
+      "default": [
+        "PUBLIC"
+      ],
+      "items": {
+        "enum": [
+          "PUBLIC",
+          "PERSONAL",
+          "FINANCIAL",
+          "CONFIDENTIAL",
+          "CREDENTIAL"
+        ],
+        "type": "string"
+      },
+      "maxItems": 5,
+      "title": "Labels",
+      "type": "array"
     },
     "max_retries": {
       "default": 2,
@@ -319,6 +642,20 @@
       "maxLength": 2048,
       "title": "Url",
       "type": "string"
+    },
+    "verify_text": {
+      "anyOf": [
+        {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Verify Text"
     }
   },
   "required": [

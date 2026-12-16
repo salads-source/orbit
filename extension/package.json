@@ -3,12 +3,18 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "engines": {"node": ">=22.18.0"},
+  "engines": {
+    "node": ">=22.18.0"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json && node scripts/assets.mjs",
     "lint": "tsc -p tsconfig.json --noEmit && prettier --check src scripts tests manifest.json package.json tsconfig.json ../engine/src/orbit/browser/page.js",
     "format": "prettier --write src scripts tests manifest.json package.json tsconfig.json ../engine/src/orbit/browser/page.js",
-    "test": "npm run build && node --test tests/*.test.mjs"
+    "test": "npm run build && node --experimental-strip-types --test tests/*.test.ts"
   },
-  "devDependencies": {"@types/chrome":"0.3.10","prettier":"3.10.3","typescript":"7.0.2"}
+  "devDependencies": {
+    "@types/chrome": "0.3.10",
+    "prettier": "3.10.3",
+    "typescript": "7.0.2"
+  }
 }

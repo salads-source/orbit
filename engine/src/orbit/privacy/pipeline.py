@@ -9,9 +9,11 @@ import threading
 from typing import Any, get_args
 from urllib.parse import unquote, urlsplit
 
-from orbit.contracts import Element, RawView, Verb
+from orbit.contracts import RawView, Verb
 
-from .image import intersects, render, valid_region
+from .flow import _TOKEN, Label, infer
+from .image import render, valid_region
+from .masking import correlate, safe_identity, safe_role
 from .policy import Policy, PrivacyBlocked, origin_of
 from .text import TextFilter, normalise
 
@@ -36,10 +38,14 @@ class SanitizedObservation(dict[str, Any]):
     def __deepcopy__(self, memo: dict[int, Any]) -> dict[str, Any]:
         return dict(json.loads(_packed(self)))
 
+    def assert_current(self) -> None:
+        """Fast recheck immediately before transport, including after an async preflight."""
+        if self._owner.revision != self._revision:
+            raise PrivacyBlocked("Stale privacy preview")
+
     def outbound(self, goal: str, history: list[str]) -> tuple[str, dict[str, Any], list[str]]:
         with self._owner.lock:
-            if self._owner.revision != self._revision:
-                raise PrivacyBlocked("Stale privacy preview")
+            self.assert_current()
             snapshot = json.loads(_packed(self))
             verbs = snapshot.pop("available_actions", None)
             if hashlib.sha256(_packed(snapshot)).digest() != self._digest:
@@ -65,6 +71,7 @@ class PrivacyFilter:
         self._text = TextFilter(self._policy)
         self._binding: tuple[str, str, str] | None = None
         self._hidden_roles: dict[str, str] = {}
+        self._tokens: set[str] = set()
         self.lock = threading.RLock()
         self.revision = 0
         self.metrics: dict[str, int | float] = {
@@ -73,9 +80,36 @@ class PrivacyFilter:
             "images_withheld": 0,
         }
 
+    def reconfigure(self, policy: Policy) -> PrivacyFilter:
+        with self.lock:
+            self.revision += 1
+            updated = PrivacyFilter(policy)
+            updated._text.retain_values_from(self._text)
+            updated._binding = self._binding
+            updated.metrics = self.metrics.copy()
+            return updated
+
+    def protect_value(self, value: str, token: str) -> None:
+        with self.lock:
+            self.revision += 1
+            self._text.protect_value(value)
+            self._tokens.add(token)
+
     def redact(self, text: str) -> str:
         with self.lock:
-            result = self._text.redact(text)
+            if self._tokens and "<" in text:
+                # Preserve precisely the authorisations the user issued. A
+                # guessed token is never accepted as a new grant.
+                pieces: list[str] = []
+                start = 0
+                for match in _TOKEN.finditer(text):
+                    if match[0] in self._tokens:
+                        pieces.extend((self._text.redact(text[start : match.start()]), match[0]))
+                        start = match.end()
+                pieces.append(self._text.redact(text[start:]))
+                result = "".join(pieces)
+            else:
+                result = self._text.redact(text)
             if text != result:
                 self.metrics["privacy_redactions"] += 1
             return result
@@ -119,7 +153,7 @@ class PrivacyFilter:
             raise PrivacyBlocked("Invalid observation source")
 
         index = {e.id: e for e in raw.elements}
-        private = list(policy.masks)
+        private = policy.regions(raw)
         for identifier in policy.hidden_ids:
             item = index.get(identifier)
             if not item or not item.bounds or not valid_region(item.bounds):
@@ -128,91 +162,58 @@ class PrivacyFilter:
                 raise PrivacyBlocked("A hidden element changed identity")
             private.append(item.bounds)
 
-        combined = [*raw.elements, *raw.ocr]
-        if sum(len(e.text) for e in combined) > 2_000_000:
-            raise PrivacyBlocked("Too much text for one observation")
-        # Unknown geometry must never bypass a manual mask. If an automatic
-        # sensitive field has no geometry then sharing pixels is unsafe too.
-        allow_image = policy.share_image and raw.ocr_complete and bool(raw.image)
-        protected = [
-            item
-            for item in combined
-            if item.sensitive or "password" in item.role.lower() or "secure" in item.role.lower()
-        ]
-        for item in protected:
-            if item.bounds and valid_region(item.bounds):
-                private.append(item.bounds)
-            else:
-                allow_image = False
-        regions = list(private)
-
-        def restricted(item: Element) -> bool:
-            if item.sensitive or "password" in item.role.lower() or "secure" in item.role.lower():
-                return True
-            if not private:
-                return False
-            if not item.bounds or not valid_region(item.bounds):
-                return True
-            return any(intersects(item.bounds, mask) for mask in private)
-
-        self._text.protect(e.text for e in combined if restricted(e))
+        masked = correlate(raw, private, self._text)
+        self.metrics["privacy_redactions"] += len(masked.hidden)
         visible: list[dict[str, Any]] = []
         used = 0
-        for i, item in enumerate(combined):
-            is_ocr = i >= len(raw.elements)
-            if restricted(item):
-                self.metrics["privacy_redactions"] += 1
-                if is_ocr and item.bounds and valid_region(item.bounds):
-                    regions.append(item.bounds)
+        for i, item in enumerate(raw.elements):
+            if i in masked.hidden or not safe_identity(item.id, self._text):
                 continue
-            text = self.redact(item.text)
-            if text != normalise(item.text):
-                if item.bounds and valid_region(item.bounds):
-                    regions.append(item.bounds)
-                else:
-                    allow_image = False
-            # OCR assists image redaction. Never forward a raw OCR dump or use
-            # OCR text to expand what was available through the selected UI.
-            if is_ocr or used > 48000:
-                continue
-            if (
-                self.redact(item.role) != item.role
-                or self.redact(item.id) != item.id
-                or not re.fullmatch(r"[\w.:-]{1,512}", item.id)
-            ):
-                continue
-            element: dict[str, Any] = {"id": item.id, "role": item.role, "text": text[:2048]}
+            element: dict[str, Any] = {
+                "id": item.id,
+                "role": safe_role(item.role),
+                "text": normalise(item.text)[:2048],
+            }
             if item.bounds:
                 element["bounds"] = item.bounds.model_dump()
             used += len(_packed(element))
-            if used <= 48000:
-                visible.append(element)
-        if len(regions) > 256:
-            raise PrivacyBlocked("Too many regions to verify safely")
-        if (
-            origin
-            and urlsplit(origin).hostname not in {"127.0.0.1", "::1"}
-            and self.redact(origin.split("://", 1)[1]) != origin.split("://", 1)[1]
-        ):
-            origin = ""
+            if used > 48000:
+                break
+            visible.append(element)
+        if origin:
+            host = urlsplit(origin).hostname or ""
+            authority = origin.split("://", 1)[1]
+            # Compare hidden aliases on labels before the final DNS suffix. Otherwise an
+            # unrelated masked email ending in ".com" would suppress every .com destination.
+            site = host.rsplit(".", 1)[0]
+            if host not in {"127.0.0.1", "::1"} and (
+                self._text.redact(authority, remembered=False) != authority
+                or self._text.redact(site) != site
+            ):
+                origin = ""
         categories = ["ui_text"] if visible else []
         data: dict[str, Any] = {
             "observation_id": observation_id,
-            "source": self.redact(raw.source),
+            "source": self._text.redact(raw.source),
             "origin": origin,
             "generation": raw.generation,
             "width": raw.width,
             "height": raw.height,
             "scale": raw.scale,
             "elements": visible,
-            "masked_regions": [r.model_dump() for r in regions],
+            "masked_regions": [r.model_dump() for r in masked.regions],
             "shared_categories": categories,
             "policy_version": 1,
         }
-        rendered = render(raw, regions) if allow_image else None
+        rendered = render(raw, masked.regions) if policy.share_image and masked.image_safe else None
+        labels: set[Label] = {"PUBLIC"}
         if rendered:
+            for i, line in enumerate(raw.ocr, start=len(raw.elements)):
+                if i not in masked.hidden:
+                    labels.update(infer(line.text))
             data["image"], data["scale"] = rendered
             categories.append("screen_image")
         elif policy.share_image:
             self.metrics["images_withheld"] += 1
+        data["labels"] = sorted(labels)
         return SanitizedObservation(data, self)

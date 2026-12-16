@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from secrets import token_hex
-from time import monotonic
+from time import monotonic, time
 from typing import Any
 
 from orbit.browser.wire import web_origin
@@ -39,16 +39,27 @@ class PermissionEvaluator:
     def __init__(self, spec: Run):
         self.spec = spec
         self.expires = monotonic() + spec.ttl_seconds
+        self._wall_deadline = time() + spec.ttl_seconds
         self.revoked = False
 
     def check(self) -> None:
-        if self.revoked or monotonic() >= self.expires:
+        # Some system monotonic clocks pause in sleep. Check elapsed wall time
+        # as well so a sleeping laptop cannot prolong a live task grant.
+        if self.revoked or monotonic() >= self.expires or time() >= self._wall_deadline:
             raise Denied("Permission expired or revoked. Assign a new task.")
 
     def validate(self, a: Action, view: dict[str, Any], available: frozenset[str]) -> None:
         self.check()
         if a.observation_id != view["observation_id"]:
             raise Stale("Action references an old observation")
+        if (
+            a.action == "press"
+            and not self.spec.target.startswith("native:")
+            and (a.value or "").lower().startswith(("cmd", "ctrl", "alt", "meta"))
+        ):
+            raise Denied(
+                "Browser shortcuts can change other tabs. Use a visible page control instead."
+            )
         if a.action not in capabilities(self.spec, available):
             raise Denied("This action is unavailable for this target or mode.")
         t = a.target
@@ -80,6 +91,8 @@ class PermissionEvaluator:
                 for m in view.get("masked_regions", [])
             ):
                 raise Denied("The point is protected.")
+        if a.action == "press" and (self.spec.policy.masks or self.spec.policy.hidden_ids):
+            raise Denied("Use an explicit visible control while masks are active.")
         if a.action == "drag" and (view.get("masked_regions") or self.spec.policy.hidden_ids):
             raise Denied("A drag could cross a protected area.")
         if a.action == "navigate":
@@ -104,12 +117,14 @@ class PermissionEvaluator:
 def describe(a: Action, view: dict[str, Any], target: str) -> str:
     t = a.target
     loc = target
-    if view.get("origin"):
+    if target == "demo":
+        loc = "Offline demo"
+    elif view.get("origin"):
         loc += f" · {view['origin']}"
     if t and t.type == "element":
         element = next(e for e in view["elements"] if e["id"] == t.id)
         loc += f" · {element['role']} “{element['text'][:160]}” ({t.id})"
     elif t and t.type == "point":
         loc += f" at ({t.x}, {t.y})"
-    value = f" “{a.value}”" if a.value else ""
+    value = f" “{a.value}”" if a.value and a.action not in READ else ""
     return f"{a.action.replace('_', ' ').capitalize()}{value} → {loc}"

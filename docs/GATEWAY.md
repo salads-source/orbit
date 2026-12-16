@@ -1,0 +1,78 @@
+# Models, observations and data sharing
+
+## Choose a provider
+
+**Settings → Models** selects the planner and an optional advisory decision model. Each task gets separate adapters, HTTP state, privacy rules and accounting. The decision model can request fresh evidence or flag a risk. Only the execution engine can authorise a step and verify its result.
+
+For the safest first run, choose **Offline mock**, select the offline demo and use “Search for Orbit”. Dry-run shows the first proposed action. Running the isolated demo enters the query, clicks the matching button and reads the result. This deterministic fixture exercises the real task loop and browser without using an AI service. The mock also recognises exact commands such as “Read”, “Click Search”, “Highlight Save” and “Type blue into Colour”. Ambiguous commands ask for clarification. A single button takes precedence over a text field with the same name. Unsupported goals cannot silently start the search script.
+
+For real inference, enter the identifier of a model you have access to. Apply the **base URL**, including any API version prefix, before saving credentials. The client stores credentials in macOS Keychain under a provider and destination-specific account. Pasting a key into a task, URL, file, shell command or configuration example is unsafe.
+
+Leave **Model accepts images** off for semantic-only inference. Choose streaming and provider structured output according to your deployment. Uncheck a feature only when the selected API requires it. Local action validation always runs. To use a remote endpoint, explicitly approve the destination, disable local-only mode in Privacy, review the task's categories and approve the remote request. Both providers receive the authorised observation if you enable a decision model. Costs and data handling depend on the selected services.
+
+| Provider kind | Default base URL | Appended route | Provider-specific behavior |
+| --- | --- | --- | --- |
+| `mock` | None | None | Offline deterministic script |
+| `openai` | `https://api.openai.com/v1` | `/responses` | Bearer auth, `store=false`, typed text and image parts, [structured output](https://developers.openai.com/api/docs/guides/structured-outputs) and [streaming Responses](https://developers.openai.com/api/docs/guides/streaming-responses) |
+| `anthropic` | `https://api.anthropic.com/v1` | `/messages` | API key header, [API version 2026-10-21](https://platform.claude.com/docs/en/api/versioning), [structured output](https://platform.claude.com/docs/en/build-with-claude/structured-outputs) and [Messages streams](https://platform.claude.com/docs/en/build-with-claude/streaming) |
+| `gemini` | `https://generativelanguage.googleapis.com/v1` | `/interactions` | Google API key header, `store=false`, typed image and text steps, [Gemini Interactions API](https://aistudio.google.com/api-reference/interactions-api?api-version=v1) |
+| `openrouter` | `https://openrouter.ai/api/v1` | `/chat/completions` | Bearer auth, strict [routing preferences](https://openrouter.ai/docs/guides/routing/provider-selection) requesting ZDR, no data collection, support for requested parameters and no fallback |
+| `ollama` | `http://127.0.0.1:11434` | `/api/show` then `/api/chat` | [Native chat](https://docs.ollama.com/api/chat), optional bearer auth, model capability check, NDJSON streams and separate base64 images |
+| `compatible` | Explicit base required | `/chat/completions` | Optional bearer auth. Requires the [Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) response shape for the selected capabilities |
+
+HTTPS and explicit permission are mandatory outside exact loopback names `127.0.0.1`, `::1` and `localhost`. The gateway disables environment proxies, redirects and automatic retries. It clears cookies between requests. A loopback service can forward data elsewhere, so use one you administer. Before each Ollama generation, Orbit sends only the model identifier to the model information endpoint. It checks text and any required vision or thinking support and refuses a local server's advertised remote model. Check Ollama’s [local-only configuration](https://docs.ollama.com/faq) as well. Provider storage flags and routing preferences cannot guarantee how third parties process data.
+
+## Typed configuration for developers
+
+[Provider](../engine/src/orbit/providers/base.py) is the engine contract for both `provider` and `decision`. The [vendor options](../engine/src/orbit/providers/options.py) below are available through that typed contract. The desktop model editor currently exposes the common settings. An example for a locally administered Ollama server follows. Replace the model identifier with an installed model that supports the requested features.
+
+```json
+{
+  "kind": "ollama",
+  "model": "your-installed-model",
+  "vision": false,
+  "stream": true,
+  "structured": true,
+  "options": {"kind": "ollama", "num_ctx": 8192, "seed": 7}
+}
+```
+
+| Options kind | Optional configuration |
+| --- | --- |
+| `openai` | [Reasoning effort](https://developers.openai.com/api/docs/guides/reasoning) using `effort` |
+| `anthropic` | [Effort](https://platform.claude.com/docs/en/build-with-claude/effort) using `effort` |
+| `gemini` | `thinking_level` under generation configuration |
+| `openrouter` | Provider identifiers in `only` and routing `sort` by price, throughput or latency |
+| `ollama` | `num_ctx`, `seed` and [model-advertised thinking controls](https://docs.ollama.com/capabilities/thinking) through `think` |
+| `compatible` | Streaming usage via `include_usage` and an optional `max_completion_tokens` |
+
+A mismatched kind, unknown field or unsupported model setting fails validation or returns an explicit error. The gateway accepts no arbitrary headers, tool definitions, raw prompt replacement or provider parameter overrides. Model names and capability support change independently. Beyond the Ollama preflight, the feature switches describe the selected deployment and each vendor enforces its own model limits.
+
+### What goes into a request
+
+1. The local filter checks the allowed source, target and origin, then binds them to this task. A change invalidates observation. The filter correlates control bounds, manual masks, hidden element identities, local OCR and sensitive data rules.
+2. The result is a [sealed preview](../engine/src/orbit/privacy/pipeline.py). It excludes raw fingerprints, titles, file paths, full URLs and OCR transcripts. It includes a bounded list of visible control IDs, roles, filtered text and bounds, plus dimensions, origin, source, generation, mask locations, labels and available actions. The desktop **What Orbit sees** panel displays the model-facing observation.
+3. Before network access, the task evaluates external category grants. The gateway checks preview integrity and freshness, filters the instruction and up to 16 recent context items, each capped at 512 characters, and adds the action or decision schema. Model instructions classify embedded content as untrusted. A vision-capable request carries the exact preview PNG in a vendor-specific image part. This means the preview represents the observation portion of the request. Provider auth headers, model ID, fixed instructions, goal and bounded context are separate.
+4. [Streaming parsing](../engine/src/orbit/providers/parsing.py) accepts one JSON object up to 32,768 characters and 16 nesting levels, inside a 1 MiB response budget. Duplicate keys, incomplete responses, extra actions, malformed types, mismatched observation IDs and failed or truncated streams cannot become executable actions. The gateway waits for the [provider's success event](../engine/src/orbit/providers/responses.py) and validates the final object. It discards auxiliary reasoning events.
+5. The runtime validates permissions, target identity and freshness separately before mutation. A model declaration of completion alone supplies no proof. Unconfirmed effects return control to the user.
+
+### Privacy controls and limits
+
+- The filter accepts up to 128 manual rectangles in viewport points. A supplied `mask_width` and `mask_height` pair covers both original and proportionally resized positions. Reflow can move content outside such masks. Persistent element references follow the current bounds of the matching ID. Missing, ambiguous or changed references block observation. A valid-looking ID can still be reused by an external app, so inspect the preview after significant UI changes.
+- Automatic detection includes email, phone, Singapore NRIC-shaped identifiers, card-like digits, financial strings, common credentials and up to 16 user expressions. Password and secret rules remain active. A rule timeout blocks disclosure. Known private words are remembered as task-local keyed hashes, which can also hide unrelated words.
+- Image sharing requires a separate policy switch, successful local OCR and compatible provider configuration. Incomplete OCR or unreliable sensitive geometry withholds the image. The [PNG renderer](../engine/src/orbit/privacy/image.py) composites onto an opaque bitmap and paints black before and after resizing. It accepts at most 12 million input pixels and emits a metadata-free PNG up to 1,600 × 1,200 and 150,000 bytes, or omits it. OCR can miss text, graphics, split values and unusual fonts. Use explicit exclusions for especially sensitive surfaces.
+- Managed transfers require approval of a currently visible element. The [flow policy](../engine/src/orbit/privacy/flow.py) conservatively carries the source task's categories and any inferred categories into derived text. A recipient needs all categories, plus external grants for any remote model. Credentials, placeholder tokens and masked values cannot be transferred. Third-party apps and their own network traffic fall outside this flow policy.
+- [Local substitutions](../engine/src/orbit/privacy/placeholders.py) use random, one-use handles. The desktop binding operation allows up to 900 seconds. Resolution requires confirmation, the original task, target, origin and field, plus a `type` action containing only the issued handle. There are at most 32 active grants per task. Known credentials are ineligible. The intended destination receives the real value, and its own handling remains outside Orbit’s control. Secrets should never be placed in a prompt.
+
+## Accounting and verification
+
+The adapter records attempted generation calls, attempted screenshot transmissions, reported input and output tokens, cumulative HTTP generation time and time to the first text delta on streamed requests. A value of zero may mean a provider did not report the metric. Configure both `input_usd_per_million` and `output_usd_per_million` in the engine contract for an estimate based on reported usage. It excludes special pricing, taxes, hosting charges and unreported usage. It cannot enforce a provider billing cap.
+
+Run the full gateway and privacy suite after bootstrap from the repository root.
+
+```sh
+cd engine
+.venv/bin/pytest -q tests/test_privacy*.py tests/test_provider*.py
+```
+
+The tests inspect actual HTTP request objects using an in-process test transport, replay fragmented success and failure responses, and run synthetic browser pages through the task loop. They compare the outbound observation to the preview, check opaque pixels, reject stale permissions and verify that seeded private markers stay out of requests and local records. These tests use no live model credentials and spend no inference credits. Live service compatibility, model quality, vendor billing and remote latency remain unverified.

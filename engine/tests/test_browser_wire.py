@@ -81,3 +81,9 @@ def test_public_key_pins_development_extension() -> None:
     manifest = Path(__file__).resolve().parents[2] / "extension" / "manifest.json"
     key = json.loads(manifest.read_text())["key"]
     assert extension_id(base64.b64decode(key)) == "gjndhnmmmfogpdkpleoclhfimfakojdj"
+
+
+@pytest.mark.parametrize("name,adapter", [("browser-in-v1", INBOUND), ("browser-out-v1", OUTBOUND)])
+def test_shared_browser_schemas_current(name, adapter) -> None:
+    path = Path(__file__).resolve().parents[2] / "shared" / "schemas" / (name + ".schema.json")
+    assert json.loads(path.read_text()) == adapter.json_schema()

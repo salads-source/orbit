@@ -24,9 +24,21 @@ def normalise(goal: str) -> str:
     return " ".join(goal.split()).casefold().rstrip(".!")
 
 
-def command(goal: str, observation_id: str) -> Action | None:
+def command(goal: str, observation_id: str, target: str = "") -> Action | None:
     text = normalise(goal)
     pair = SHORTCUTS.get(text)
+    if target.startswith("native:") and text in {
+        "open app",
+        "open application",
+        "open selected app",
+    }:
+        pair = ("open_application", target.removeprefix("native:"))
+    if target.startswith("native:") and text in {"focus window", "show window"}:
+        return Action(
+            action="focus_window",
+            observation_id=observation_id,
+            expected_result="The selected window is active.",
+        )
     if not pair:
         return None
     verb, value = pair

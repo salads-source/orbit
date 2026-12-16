@@ -4,9 +4,12 @@ from typing import Any
 
 from pydantic import Field
 
+from orbit.agent.sharing import BindValue, Share
 from orbit.configuration.run import Run
 from orbit.contracts import Identity, Strict
 from orbit.privacy import Policy
+from orbit.recovery import METHODS as FILE_METHODS
+from orbit.workflows.library import PlayRecipe, SaveRecipe
 
 
 class Ref(Strict):
@@ -39,6 +42,11 @@ class Unassign(Strict):
     binding_id: Identity
 
 
+class Learn(Strict):
+    binding_id: Identity
+    policy: Policy
+
+
 class NativeResult(Strict):
     request_id: Identity
     result: dict[str, Any] | None = None
@@ -46,6 +54,7 @@ class NativeResult(Strict):
 
 
 METHODS: dict[str, type[Strict]] = {
+    **FILE_METHODS,
     **dict.fromkeys(
         (
             "health",
@@ -56,11 +65,18 @@ METHODS: dict[str, type[Strict]] = {
             "clear_history",
             "shutdown",
             "journal",
+            "end_learning",
+            "clear_workflows",
+            "workflows",
+            "reset_data",
+            "transfers",
         ),
         Strict,
     ),
     **dict.fromkeys(("pause", "resume", "cancel", "revoke", "intervene"), Ref),
     "start": Run,
+    "share": Share,
+    "bind_value": BindValue,
     "configure": Configuration,
     "approve": Approval,
     "followup": Followup,
@@ -68,4 +84,7 @@ METHODS: dict[str, type[Strict]] = {
     "native.result": NativeResult,
     "update_policy": UpdatePolicy,
     "unassign": Unassign,
+    "learn": Learn,
+    "save_workflow": SaveRecipe,
+    "play_workflow": PlayRecipe,
 }

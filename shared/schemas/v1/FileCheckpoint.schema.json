@@ -1,0 +1,22 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "folder": {
+      "maxLength": 2048,
+      "minLength": 2,
+      "title": "Folder",
+      "type": "string"
+    },
+    "task_id": {
+      "pattern": "^(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12})$",
+      "title": "Task Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "folder",
+    "task_id"
+  ],
+  "title": "FileCheckpoint",
+  "type": "object"
+}

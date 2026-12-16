@@ -1,0 +1,70 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "destination": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Destination"
+    },
+    "folder": {
+      "maxLength": 2048,
+      "minLength": 2,
+      "title": "Folder",
+      "type": "string"
+    },
+    "operation": {
+      "enum": [
+        "create",
+        "move",
+        "edit",
+        "trash"
+      ],
+      "title": "Operation",
+      "type": "string"
+    },
+    "source": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Source"
+    },
+    "task_id": {
+      "pattern": "^(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12})$",
+      "title": "Task Id",
+      "type": "string"
+    },
+    "text": {
+      "anyOf": [
+        {
+          "maxLength": 1048576,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Text"
+    }
+  },
+  "required": [
+    "folder",
+    "task_id",
+    "operation"
+  ],
+  "title": "FilePrepare",
+  "type": "object"
+}

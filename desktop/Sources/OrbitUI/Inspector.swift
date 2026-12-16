@@ -1,0 +1,190 @@
+import OrbitCore
+import OrbitIPC
+import SwiftUI
+
+struct AgentInspector: View {
+    @Bindable var studio: Studio
+    let task: Agent
+    @State private var tab = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                StatusLabel(state: task.state)
+                Text(task.mode.title).font(.callout).foregroundStyle(.secondary)
+                Spacer()
+                TaskActions(studio: studio, task: task)
+                Menu {
+                    Button("Review privacy") { studio.open(.privacy) }
+                    Button("Show journal") { studio.open(.diagnostics) }
+                    if !task.state.isTerminal {
+                        Divider()
+                        Menu("Priority") {
+                            ForEach(0..<10) { number in
+                                Button {
+                                    studio.run {
+                                        try await studio.client.setPriority(
+                                            id: task.id, priority: number)
+                                    }
+                                } label: {
+                                    if number == task.priority {
+                                        Label("\(number)", systemImage: "checkmark")
+                                    } else {
+                                        Text("\(number)")
+                                    }
+                                }
+                            }
+                        }
+                        Button("Revoke permissions", role: .destructive) {
+                            studio.control(.revoke, task.id)
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }.menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Agent options")
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(task.goal).font(.title3.weight(.semibold)).lineLimit(3).textSelection(.enabled)
+                HStack(spacing: 5) {
+                    Text(studio.targetName(task.target, task: task)).lineLimit(1)
+                    Text("·")
+                    Text(ProviderKind(rawValue: task.provider)?.title ?? task.provider)
+                }.foregroundStyle(.secondary).font(.callout)
+            }
+            if task.confirmation != nil { ReviewBody(studio: studio, task: task) }
+            Picker("Section", selection: $tab) {
+                Text("Activity").tag(0)
+                Text("What Orbit sees").tag(1)
+                Text("Performance").tag(2)
+            }.labelsHidden().pickerStyle(.segmented).accessibilityLabel("Agent details")
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    switch tab {
+                    case 0: Activity(task: task)
+                    case 1: PreviewPanel(studio: studio, task: task)
+                    default: Metrics(task: task)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+            HStack {
+                if !task.state.isTerminal {
+                    Text("Priority \(task.priority)").font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Follow up", systemImage: "arrow.turn.up.left") { studio.beginFollowup(task) }
+                        .disabled(!studio.canDispatch)
+                } else if task.target == "demo" && task.mode == .dryRun {
+                    Button("Run offline demo", systemImage: "play") {
+                        studio.submit(demo: true, executeDemo: true)
+                    }.buttonStyle(.borderedProminent).disabled(!studio.canDispatch)
+                }
+            }
+        }
+        .padding(Ink.margin)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+private struct Activity: View {
+    let task: Agent
+    var body: some View {
+        VStack(alignment: .leading, spacing: 15) {
+            if !task.summary.isEmpty {
+                Text(task.summary)
+                    .font(.body)
+                    .lineSpacing(3)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !task.history.isEmpty {
+                Caption("Action history")
+                ForEach(Array(task.history.enumerated()), id: \.offset) { _, event in
+                    ActionLabel(event: event)
+                }
+            }
+            if task.mode == .dryRun {
+                Label("Dry run leaves the target unchanged.", systemImage: "shield")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+struct ActionLabel: View {
+    let event: String
+    private static let names = [
+        "click": "Clicked the control", "double_click": "Double-clicked the control",
+        "type": "Entered text", "press": "Pressed a key", "scroll": "Scrolled",
+        "drag": "Dragged the selection", "select": "Selected an item", "navigate": "Navigated",
+        "open_application": "Opened the application", "focus_window": "Focused the window",
+        "wait": "Waited for a change", "read": "Read the result", "extract": "Extracted text",
+        "highlight": "Highlighted the target",
+    ]
+    var body: some View {
+        let parts = event.components(separatedBy: " · ")
+        let verified = parts.count >= 2 && parts[1] == "VERIFIED"
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: verified ? "checkmark.circle.fill" : "exclamationmark.circle")
+                .foregroundStyle(verified ? Ink.accent : .orange)
+                .accessibilityLabel(verified ? "Verified" : "Needs attention")
+            VStack(alignment: .leading, spacing: 3) {
+                Text(verified ? (Self.names[parts[0]] ?? event) : event).fontWeight(.medium)
+                if verified && parts.count > 2 {
+                    Text(parts.dropFirst(2).joined(separator: " · "))
+                        .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+            }
+        }.help(event)
+    }
+}
+
+struct ReviewBody: View {
+    @Bindable var studio: Studio
+    let task: Agent
+    var body: some View {
+        if let proposed = task.confirmation {
+            VStack(alignment: .leading, spacing: 10) {
+                Label("Review before acting", systemImage: "hand.raised")
+                    .fontWeight(.semibold)
+                Text(studio.targetName(task.target, task: task))
+                    .font(.callout).foregroundStyle(.secondary)
+                ScrollView {
+                    Text(proposed.description).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }.frame(minHeight: 45, maxHeight: 110)
+                HStack(spacing: 9) {
+                    Button("Decline", role: .destructive) { studio.decide(task, allow: false) }
+                    Spacer()
+                    Button("Allow once") { studio.decide(task, allow: true) }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!studio.canDispatch)
+                }
+            }
+            .padding(14)
+            .background(Color.orange.opacity(0.085), in: RoundedRectangle(cornerRadius: 12))
+        }
+    }
+}
+
+public struct ReviewPanel: View {
+    @Bindable var studio: Studio
+    public init(_ studio: Studio) { self.studio = studio }
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                OrbitMark().frame(width: 23, height: 23)
+                Text(Brand.name).fontWeight(.semibold)
+                Spacer()
+                Button("Review later") { studio.dismissReview() }
+                    .buttonStyle(.borderless).keyboardShortcut(.cancelAction)
+            }
+            if let task = studio.review {
+                Text(task.goal).lineLimit(2)
+                ReviewBody(studio: studio, task: task)
+            }
+        }
+        .padding(18).frame(width: 440)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 17))
+        .tint(Ink.accent)
+    }
+}

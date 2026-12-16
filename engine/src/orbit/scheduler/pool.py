@@ -29,6 +29,8 @@ class Pool:
         self.runner, self.changed, self.interrupt = runner, changed, interrupt
         self.limit = limit
         self.stopped = False
+        self._watching: dict[str, asyncio.Task[None]] = {}
+        self._samples = asyncio.Semaphore(3)
         self.tasks: dict[str, Task] = {}
         self.active: dict[str, asyncio.Task[None]] = {}
         self._cleanup: set[asyncio.Task[None]] = set()
@@ -55,9 +57,55 @@ class Pool:
 
     def _done(self, t: Task, worker: asyncio.Task[None]) -> None:
         self.active.pop(t.id, None)
+        if t.state == State.WAITING_FOR_EVENT and t.replay:
+            # Wait without holding a worker or lock. Re-enter through the normal
+            # scheduling and approval path on every event check.
+            t.event_timer = asyncio.get_running_loop().call_later(
+                t.next_check, self._check_event, t
+            )
+        if t.state == State.WAITING_FOR_USER and t.proposal and not t.approved:
+            self._unwatch(t)
+            self._watching[t.id] = asyncio.create_task(self._watch(t))
         if t.state in TERMINAL or t.state in {State.WAITING_FOR_USER, State.PAUSED}:
             self._persist(t)
         self.wake()
+
+    def _check_event(self, t: Task) -> None:
+        t.event_timer = None
+        if not self.stopped and t.state == State.WAITING_FOR_EVENT and not t.grant.revoked:
+            t.move(State.QUEUED, "Checking workflow conditions")
+            self.wake()
+
+    def _unwatch(self, t: Task) -> None:
+        watch = self._watching.pop(t.id, None)
+        if watch and watch is not asyncio.current_task():
+            watch.cancel()
+
+    async def _watch(self, t: Task) -> None:
+        """Invalidate a pending confirmation as soon as its local view changes.
+
+        Each observer has at most one sample in flight. It slows down on
+        repeated frames and never requests inference in the background.
+        """
+        proposal = t.proposal
+        if not proposal:
+            return
+        try:
+            while t.proposal is proposal and t.state == State.WAITING_FOR_USER:
+                await asyncio.sleep(t.buffer.next_delay)
+                if monotonic() >= proposal.expires:
+                    self.halt(t, "Approval expired. Resume to inspect a new proposal.")
+                    return
+                async with self._samples, self.runner.resources.reserve([t.resource], write=False):
+                    frame = await self.runner.observe(t, proposal.action.observation_id)
+                if proposal.signature != frame.signature or proposal.version != frame.version:
+                    t.stats["conflicts"] += 1
+                    self.halt(t, "The target changed. Resume to request a new proposal.")
+                    return
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            self.halt(t, "Cannot revalidate this target. Check permissions and resume.")
 
     def _persist(self, t: Task) -> None:
         async def finish() -> None:
@@ -139,15 +187,25 @@ class Pool:
             raise Fault("No active task with that ID.")
         return t
 
-    def halt(self, t: Task, reason: str = "Paused", cancel: bool = False) -> None:
+    def halt(
+        self,
+        t: Task,
+        reason: str = "Paused",
+        cancel: bool = False,
+        *,
+        interrupt: Callable[[str], None] | None = None,
+    ) -> None:
         if t.state in TERMINAL:
             return
+        self._unwatch(t)
+        if cancel:
+            t.grant.revoked = True
         t.interrupt(State.CANCELLED if cancel else State.PAUSED, reason)
         if worker := self.active.get(t.id):
             worker.cancel()
         else:
             self._persist(t)
-        self.interrupt(t.id)
+        (interrupt or self.interrupt)(t.id)
         self.wake()
 
     def revoke(self, t: Task, reason: str = "Grant revoked.") -> None:
@@ -172,6 +230,7 @@ class Pool:
             )
         if t.state not in {State.PAUSED, State.WAITING_FOR_USER} or t.proposal and not t.approved:
             raise Fault("Task is already running or awaiting explicit approval.")
+        self._unwatch(t)
         t.move(State.QUEUED, "Resuming")
         self.wake()
 

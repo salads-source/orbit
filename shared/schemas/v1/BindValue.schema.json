@@ -1,0 +1,61 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "approved": {
+      "title": "Approved",
+      "type": "boolean"
+    },
+    "element_id": {
+      "maxLength": 512,
+      "minLength": 1,
+      "title": "Element Id",
+      "type": "string"
+    },
+    "id": {
+      "maxLength": 512,
+      "minLength": 1,
+      "title": "Id",
+      "type": "string"
+    },
+    "kind": {
+      "default": "VALUE",
+      "enum": [
+        "EMAIL",
+        "PERSON",
+        "PHONE",
+        "ADDRESS",
+        "VALUE"
+      ],
+      "title": "Kind",
+      "type": "string"
+    },
+    "observation_id": {
+      "maxLength": 512,
+      "minLength": 1,
+      "title": "Observation Id",
+      "type": "string"
+    },
+    "ttl_seconds": {
+      "default": 120,
+      "maximum": 900,
+      "minimum": 1,
+      "title": "Ttl Seconds",
+      "type": "integer"
+    },
+    "value": {
+      "format": "password",
+      "title": "Value",
+      "type": "string",
+      "writeOnly": true
+    }
+  },
+  "required": [
+    "id",
+    "observation_id",
+    "element_id",
+    "approved",
+    "value"
+  ],
+  "title": "BindValue",
+  "type": "object"
+}

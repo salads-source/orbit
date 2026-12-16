@@ -1,0 +1,86 @@
+# Architecture
+
+Orbit has a native control surface, a local asynchronous runtime, one optional extension and one dedicated native messaging bridge. It needs no background account service. [Design research](docs/REFERENCES.md) records the architectural references and choices.
+
+```mermaid
+flowchart LR
+    User --> Mac["SwiftUI and AppKit"]
+    Mac <--> Native["AX, ScreenCaptureKit, Vision, Quartz"]
+    Mac <--> Speech["Apple on-device speech, Whisper, synthesis"]
+    Mac <--> Keys["Keychain"]
+    Mac <-->|"Private v1 control socket"| Engine["Agent runtime and scheduler"]
+    Engine <--> Store["SQLite WAL and private recovery files"]
+    Engine --> Isolated["Playwright workspaces"]
+    Engine <-->|"Restricted browser socket"| Host["Native messaging host"]
+    Host <--> Worker["Chrome MV3 debugger worker"]
+    Worker <--> Tab["Assigned tab"]
+    Engine --> Filter["Local privacy policy"]
+    Filter --> View["Sanitised observation"]
+    View --> Mac
+    View --> Models["Mock or authorised model providers"]
+    Models --> Gate["Action validation and approval"]
+    Gate --> Engine
+```
+
+## Ownership
+
+- [OrbitApp](desktop/Sources/OrbitApp) hosts the menu, ordinary windows, floating panel, global hotkeys and interruption path. [OrbitUI](desktop/Sources/OrbitUI) coordinates settings, task controls, previews, workflows, review and local file tools. [OrbitCore](desktop/Sources/OrbitCore) holds wire types, brand metadata and settings.
+- [OrbitAccessibility](desktop/Sources/OrbitAccessibility), [OrbitCapture](desktop/Sources/OrbitCapture), OrbitOverlay and OrbitPrivacy own OS handles, scoped capture, OCR, visual targeting and human intervention. OrbitAudio and OrbitWhisper own microphone processing, local transcription and speech. OrbitKeychain and OrbitIPC keep credentials and process control outside the planner.
+- [Engine contracts](engine/src/orbit/contracts.py) separate observation, execution and model-generated actions. [Service](engine/src/orbit/agent/service.py) constructs one backend per task. [Runner](engine/src/orbit/agent/loop.py) executes the verified loop. [Pool](engine/src/orbit/scheduler/pool.py) schedules one step at a time. No planner receives executable Python, arbitrary native events, script evaluation or a shell.
+- [Browser adapters](engine/src/orbit/browser) share a fixed isolated-world DOM function. [Extension](extension/src) manages Chrome assignments. [Native host](bridge/native_messaging) handles Chrome framing. [Workflows](engine/src/orbit/workflows) and [recovery](engine/src/orbit/recovery) provide separate reviewable mechanisms for browser reuse and local file rollback.
+
+## Lifecycle and execution
+
+```mermaid
+stateDiagram-v2
+    [*] --> CREATED
+    CREATED --> QUEUED
+    QUEUED --> OBSERVING
+    OBSERVING --> PLANNING
+    OBSERVING --> EXECUTING: revalidated approval
+    PLANNING --> WAITING_FOR_USER: review or question
+    WAITING_FOR_USER --> QUEUED: explicit response
+    PLANNING --> EXECUTING: permitted local or read action
+    EXECUTING --> WAITING_FOR_EVENT
+    WAITING_FOR_EVENT --> VERIFYING
+    EXECUTING --> VERIFYING
+    VERIFYING --> QUEUED: verified step
+    VERIFYING --> WAITING_FOR_USER: uncertain effect
+    PLANNING --> COMPLETED: preview or evidence
+    VERIFYING --> COMPLETED: local command verified
+    PAUSED --> QUEUED: resume
+    COMPLETED --> [*]
+    CANCELLED --> [*]
+    FAILED --> [*]
+```
+
+Any nonterminal state can be paused, failed or cancelled. The exact allowed transitions are in [state.py](engine/src/orbit/agent/state.py). A queued task has a grant deadline, bounded steps, token limit, retry budget, permission scope, context and independent observation history. Interrupting an in-flight write marks its result uncertain.
+
+1. Create an immutable target assignment. Discover the verbs offered by that backend, intersect with read-only or guide restrictions and check target policy.
+2. Acquire a shared read reservation, observe and filter locally. Release the reservation before planning. Retain filtered states and a digest covering generation, target, controls and relevant rendered pixels. The AF_UNIX transport never provides a direct planner connection.
+3. Prefer a validated replay, then an exact local intent. Otherwise run the optional advisory decision model and planner. Providers use their native request formats, bounded streaming parsers and one complete validated output. A partial frame cannot dispatch.
+4. Reject incompatible, out-of-scope or stale actions. Dry-run ends with a preview. Guide restricts the available verbs. Live changes stop for a single-use review. An adaptive local watcher refreshes waiting approvals without running inference.
+5. Reserve the required resources in deterministic order. Compare expected versions. Reobserve and check the action against the current view. Persist a dispatch intent, check revocation again and execute one supported action. Each backend validates its target immediately before acting.
+6. Compare the backend receipt and observed state, then append a verification row. A write with no observed change is inconclusive. The model cannot close a task without a fresh verified action. An optional user-provided completion literal is matched only in the permitted view. A verified local effect cannot prove an arbitrary business outcome.
+
+The engine limits task history, action repetitions, frame queues and active tasks. Completed tasks release sessions and keep at most their latest preview while present in the dashboard. A bounded snapshot prefers active previews. Older previews can be omitted to fit the envelope.
+
+## Target routing and concurrency
+
+| Workspace | Mechanism | Boundaries |
+| --- | --- | --- |
+| External Chrome tab | DOM interaction and target-specific CDP | Exact assignment and origin. Each root debugger attachment has one owner. The active tab is consulted only in the assignment UI. |
+| Isolated web or demo | One Playwright process and context per task | No automatic profile import. Off-origin requests, WebSockets and service workers are blocked in the isolated adapter. |
+| Native background | Suitable AX actions on the selected app/window | No forced focus or fallback to the physical pointer. |
+| Native companion | AX first, optional scoped Quartz for supported gestures | Global foreground, keyboard and pointer reservations. A human takeover invalidates pending actions. |
+| Local files | Trusted desktop RPCs and descriptor-relative filesystem operations | User-selected root, current-state checks, per-path dependencies, snapshots and explicit nonce approval. |
+
+The [coordinator](engine/src/orbit/concurrency/resources.py) gives shared access to readers and exclusive access to writers. Pending writers block later readers. Sorted resource sets are acquired together under bounded waits and version checks. A change between observation and mutation cancels the stale step and allows bounded re-planning. A waiting confirmation occupies no scheduler slot. Native applications without reliable finer-grained identity use conservative app-level coordination. Uninstrumented applications and server-side state can change at any time. There is no general serialisability claim.
+
+## Interfaces, storage and failure handling
+
+The desktop launches the engine and authenticates over a private socket. One task can request an observation, an approved native operation or local OCR from Swift. Events coalesce while replies are delivered individually. Loss of the supervisor invalidates current work. [Protocol v1](shared/protocol/v1.md) describes the validated wire methods. [Browser protocol](docs/BROWSER.md) describes the separate native messaging channel, attachment generations and service-worker limits.
+
+[SQLite migrations](engine/src/orbit/storage/db.py) run before connection setup. One writer thread handles durable task metadata, journal intents and results, resource versions, dependency edges, checkpoints, workflow versions, transfer audit and non-secret engine settings. Raw prompts, screenshots and browser state are excluded from that journal. [Recovery](docs/RECOVERY.md) explains the separate private file manifests. [Privacy](PRIVACY.md) covers the observation buffer, local substitution, information flow and retention.
+
+Developer builds look up the checkout embedded in the local bundle's Info.plist. Packaged builds use a relative runtime under Resources/OrbitRuntime. Both use isolated CPython with bytecode writes disabled, and a separately installed Playwright browser. Rebranding starts with OrbitCore/Brand.swift and desktop/Resources/Info.plist. The extension display name, host identity, Keychain service and data-directory migration require coordinated changes.

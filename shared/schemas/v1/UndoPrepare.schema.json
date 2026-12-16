@@ -1,0 +1,35 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "checkpoint_id": {
+      "anyOf": [
+        {
+          "pattern": "^(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12})$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Checkpoint Id"
+    },
+    "folder": {
+      "maxLength": 2048,
+      "minLength": 2,
+      "title": "Folder",
+      "type": "string"
+    },
+    "task_id": {
+      "pattern": "^(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12})$",
+      "title": "Task Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "folder",
+    "task_id"
+  ],
+  "title": "UndoPrepare",
+  "type": "object"
+}

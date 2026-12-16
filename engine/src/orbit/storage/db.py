@@ -9,6 +9,7 @@ from time import time
 
 from orbit.agent.state import TERMINAL, Lifecycle, State
 from orbit.contracts import Verdict
+from orbit.recovery import SCHEMA as FILE_SCHEMA
 
 MIGRATIONS = [
     """
@@ -35,6 +36,18 @@ CREATE TABLE audit_events (
 );
 CREATE TABLE settings (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
 """,
+    """
+CREATE TABLE workflows (
+ id TEXT PRIMARY KEY, name TEXT NOT NULL, revision INTEGER NOT NULL,
+ origin TEXT NOT NULL, recipe TEXT NOT NULL, created_at REAL NOT NULL,
+ UNIQUE(name,revision)
+);
+CREATE TABLE checkpoints (
+ id TEXT PRIMARY KEY, task_id TEXT NOT NULL, position INTEGER NOT NULL,
+ timestamp REAL NOT NULL
+);
+""",
+    FILE_SCHEMA,
 ]
 
 
@@ -152,12 +165,36 @@ class Store:
                 "DELETE FROM tasks WHERE updated_at<=? AND state IN (?,?,?)", (cutoff, *TERMINAL)
             )
             db.execute(
-                "DELETE FROM journal WHERE timestamp<=? AND task_id NOT IN (SELECT id FROM tasks)",
+                """DELETE FROM journal WHERE timestamp<=? AND task_id NOT IN (SELECT id FROM tasks)
+                   AND task_id NOT IN (SELECT task_id FROM file_changes)""",
                 (cutoff,),
             )
             db.execute(
                 "DELETE FROM dependencies WHERE child NOT IN (SELECT action_id FROM journal) OR parent NOT IN (SELECT action_id FROM journal)"
             )
             db.execute("DELETE FROM audit_events WHERE timestamp<=?", (cutoff,))
+            db.execute(
+                "DELETE FROM resource_versions WHERE resource NOT IN (SELECT resource FROM journal)"
+            )
 
         await self.run(delete)
+
+    async def reset(self) -> None:
+        def clear(db: sqlite3.Connection) -> None:
+            for table in (
+                "workflows",
+                "checkpoints",
+                "dependencies",
+                "journal",
+                "tasks",
+                "resource_versions",
+                "audit_events",
+                "settings",
+            ):
+                db.execute(f"DELETE FROM {table}")
+
+        await self.run(clear)
+        await self.run(lambda db: db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall())
+
+    async def clear_workflows(self) -> None:
+        await self.run(lambda db: db.execute("DELETE FROM workflows").rowcount)

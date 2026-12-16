@@ -476,3 +476,117 @@ async def test_cancellation_while_waiting_for_completion_closes_stream() -> None
         assert closed.is_set()
     finally:
         await client.close()
+
+
+@pytest.mark.parametrize(
+    ("kind", "options"),
+    [
+        ("openai", {"effort": "low"}),
+        ("anthropic", {"effort": "medium"}),
+        ("gemini", {"thinking_level": "minimal"}),
+        ("ollama", {"seed": 42, "num_ctx": 8192, "think": "low"}),
+        ("compatible", {"include_usage": True, "max_completion_tokens": 2000}),
+        ("openrouter", {"sort": "price", "only": ["vendor-a", "vendor-b"]}),
+    ],
+)
+async def test_native_optional_features_keep_each_vendors_schema(kind: Kind, options: Json) -> None:
+    from orbit.providers import create_provider
+
+    config = provider(kind, True, options={"kind": kind, **options})
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/show":
+            return httpx.Response(
+                200,
+                json={
+                    "capabilities": ["completion"],
+                    "thinking": {"values": ["low", "medium", "high"]},
+                },
+            )
+        data = json.loads(request.content)
+        if kind == "openai":
+            assert data["reasoning"] == options and data["store"] is False
+        elif kind == "anthropic":
+            assert data["output_config"]["effort"] == "medium"
+            assert data["output_config"]["format"]["type"] == "json_schema"
+        elif kind == "gemini":
+            assert data["generation_config"]["thinking_level"] == "minimal"
+            assert data["store"] is False
+        elif kind == "ollama":
+            assert data["options"] == {"num_ctx": 8192, "seed": 42, "num_predict": 4096}
+            assert data["think"] == "low"
+        elif kind == "compatible":
+            assert data["stream_options"]["include_usage"] is True
+            assert data["max_completion_tokens"] == 2000
+        elif kind == "openrouter":
+            assert data["provider"]["only"] == options["only"]
+            assert data["provider"]["sort"] == "price"
+            assert data["provider"]["zdr"] and not data["provider"]["allow_fallbacks"]
+        return httpx.Response(200, stream=Fragments(kind))
+
+    client = create_provider(config, transport=httpx.MockTransport(reply))
+    try:
+        assert await client.plan("read", observation(), []) == ACTION
+    finally:
+        await client.close()
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"kind": "openai", "effort": "low", "tools": [{"type": "computer"}]},
+        {"kind": "openai", "effort": "unsupported"},
+        {"kind": "gemini", "thinking_level": "high"},
+        {"kind": "openai", "effort": "low", "store": True},
+        {"kind": "openai", "effort": "high", "headers": {"Authorization": "untrusted"}},
+    ],
+)
+def test_vendor_options_cannot_expand_authority(bad: Json) -> None:
+    with pytest.raises(ValueError):
+        provider("openai", False, options=bad)
+
+
+async def test_ollama_thinking_levels_checked_before_observations_leave_orbit() -> None:
+    def reply(req: httpx.Request) -> httpx.Response:
+        assert req.url.path == "/api/show" and json.loads(req.content) == {"model": "fixture"}
+        return httpx.Response(
+            200, json={"capabilities": ["completion"], "thinking": {"values": [False]}}
+        )
+
+    cfg = provider("ollama", True, options={"kind": "ollama", "think": "low"})
+    client = Gateway(cfg, httpx.MockTransport(reply))
+    try:
+        with pytest.raises(ProviderError):
+            await client.plan("read", observation(), [])
+        assert client.metrics["llm_calls"] == 0
+    finally:
+        await client.close()
+
+
+async def test_invalidation_during_ollama_model_capability_check_cancels_observation() -> None:
+    privacy = PrivacyFilter(Policy())
+    raw = RawView(
+        target="fixture",
+        source="native",
+        width=16,
+        height=12,
+        generation=1,
+        fingerprint="old",
+        elements=[],
+    )
+    preview = privacy.sanitize(raw, ACTION.observation_id)
+
+    def reply(req: httpx.Request) -> httpx.Response:
+        assert req.url.path == "/api/show"
+        assert json.loads(req.content) == {"model": "fixture"}
+        privacy.reconfigure(Policy(excluded_targets=["fixture"]))
+        return httpx.Response(200, json={"capabilities": ["completion"]})
+
+    client = Gateway(provider("ollama", False), httpx.MockTransport(reply))
+    try:
+        with pytest.raises(ProviderError) as err:
+            await client.plan("inspect", preview, [])
+        assert err.value.code == "privacy"
+        assert client.metrics["llm_calls"] == 0
+    finally:
+        await client.close()

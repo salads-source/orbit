@@ -11,7 +11,7 @@ import httpx
 from pydantic import ValidationError
 
 from orbit.contracts import Action
-from orbit.privacy import PrivacyBlocked
+from orbit.privacy import PrivacyBlocked, SanitizedObservation
 
 from .base import Capabilities, Decision, Provider, ProviderError, empty_metrics
 from .parsing import events, invalid, read_object
@@ -33,7 +33,7 @@ def _status(response: httpx.Response) -> None:
 
 class Gateway:
     def __init__(self, config: Provider, transport: httpx.AsyncBaseTransport | None = None):
-        self._config = config
+        self._config = config.model_copy(deep=True)
         self.metrics = empty_metrics()
         self.capabilities = Capabilities(
             vision=config.vision,
@@ -52,6 +52,7 @@ class Gateway:
         self._busy = asyncio.Lock()
 
     async def close(self) -> None:
+        self._config = self._config.model_copy(update={"api_key": None})
         await self._client.aclose()
 
     async def plan(self, goal: str, observation: dict[str, Any], history: list[str]) -> Action:
@@ -77,11 +78,15 @@ class Gateway:
         ) as response:
             _status(response)
             info = await read_object(response)
-        if (info.get("remote_model") or info.get("remote_host")) and not cfg.allow_remote:
+        if (info.get("remote_model") or info.get("remote_host")) and not cfg.remote:
             raise ProviderError("Ollama reports a cloud model. Choose a local model.", "privacy")
         supported = info.get("capabilities")
         if not isinstance(supported, list) or "completion" not in supported:
             raise ProviderError("Ollama could not confirm text generation support")
+        if "think" in request.body:
+            values = (info.get("thinking") or {}).get("values", [])
+            if request.body["think"] not in values:
+                raise ProviderError("Ollama could not confirm the selected thinking level")
         if request.has_image and "vision" not in supported:
             raise ProviderError("This Ollama model does not advertise vision support")
 
@@ -118,6 +123,11 @@ class Gateway:
                     )
                     if self._config.kind == "ollama":
                         await self._preflight_ollama(request)
+                    if self._client.is_closed:
+                        raise ProviderError("The provider session is closed", "closed")
+                    if not isinstance(observation, SanitizedObservation):
+                        raise PrivacyBlocked("An unfiltered observation cannot be used")
+                    observation.assert_current()
                     return await self._send(request, output)
             except PrivacyBlocked:
                 raise ProviderError(

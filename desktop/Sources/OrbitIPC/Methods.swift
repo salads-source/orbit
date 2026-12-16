@@ -1,0 +1,72 @@
+import Foundation
+import OrbitCore
+
+public enum TaskControl: String, Sendable {
+    case pause, resume, cancel, revoke, intervene
+}
+
+public enum GlobalControl: String, Sendable {
+    case stop
+    case pauseAll = "pause_all"
+    case resetStop = "reset_stop"
+    case clearHistory = "clear_history"
+}
+
+private struct Identifier: Codable, Sendable { let id: String }
+private struct Priority: Encodable, Sendable { let id: String; let priority: Int }
+private struct Approval: Encodable, Sendable { let id: String; let nonce: String; let allow: Bool }
+private struct Followup: Encodable, Sendable { let id: String; let goal: String }
+private struct Configuration: Encodable, Sendable { let maxConcurrency, retentionDays: Int }
+
+private struct NativeReply<T: Encodable & Sendable>: Encodable, Sendable {
+    let requestId: String
+    let result: T?
+    let error: String?
+}
+
+extension EngineClient {
+    public func health() async throws {
+        _ = try await call("health", Empty(), as: Empty.self, timeout: .seconds(4))
+    }
+    public func snapshot() async throws -> Snapshot {
+        try await call("snapshot", Empty(), as: Snapshot.self)
+    }
+    public func create(_ start: Start) async throws -> String {
+        try await call("start", start, as: Identifier.self).id
+    }
+    public func control(_ command: GlobalControl) async throws {
+        _ = try await call(command.rawValue, Empty(), as: Empty.self)
+    }
+    public func control(_ command: TaskControl, id: String) async throws {
+        _ = try await call(command.rawValue, Identifier(id: id), as: Empty.self)
+    }
+    public func approve(id: String, nonce: String, allow: Bool) async throws {
+        _ = try await call("approve", Approval(id: id, nonce: nonce, allow: allow), as: Empty.self)
+    }
+    public func followup(id: String, goal: String) async throws {
+        _ = try await call("followup", Followup(id: id, goal: goal), as: Empty.self)
+    }
+    public func setPriority(id: String, priority: Int) async throws {
+        _ = try await call("priority", Priority(id: id, priority: priority), as: Empty.self)
+    }
+    public func configure(limit: Int, retention: Int) async throws {
+        _ = try await call(
+            "configure", Configuration(maxConcurrency: limit, retentionDays: retention),
+            as: Empty.self)
+    }
+    public func nativeResult<T: Encodable & Sendable>(_ request: NativeRequest, _ result: T) async throws
+    {
+        _ = try await call(
+            "native.result",
+            NativeReply(
+                requestId: request.requestId, result: result,
+                error: nil), as: Empty.self)
+    }
+    public func nativeFailure(_ request: NativeRequest, _ reason: String) async throws {
+        _ = try await call(
+            "native.result",
+            NativeReply<Empty>(
+                requestId: request.requestId, result: nil,
+                error: reason), as: Empty.self)
+    }
+}

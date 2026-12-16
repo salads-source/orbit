@@ -1,0 +1,20 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "allow": {
+      "title": "Allow",
+      "type": "boolean"
+    },
+    "nonce": {
+      "pattern": "^[0-9a-f]{48}$",
+      "title": "Nonce",
+      "type": "string"
+    }
+  },
+  "required": [
+    "nonce",
+    "allow"
+  ],
+  "title": "FileCommit",
+  "type": "object"
+}

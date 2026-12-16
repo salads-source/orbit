@@ -10,6 +10,14 @@ from orbit.contracts import Action
 from orbit.privacy import PrivacyBlocked, SanitizedObservation
 
 from .base import Decision, Provider, ProviderError
+from .options import (
+    AnthropicOptions,
+    CompatibleOptions,
+    GeminiOptions,
+    OllamaOptions,
+    OpenAIOptions,
+    OpenRouterOptions,
+)
 
 type Json = dict[str, Any]
 
@@ -91,10 +99,13 @@ def encode(
     headers = {"Authorization": f"Bearer {secret}"} if secret else {}
     body: Json = {"model": config.model, "stream": config.stream}
     image_url = f"data:image/png;base64,{image}" if image else None
+    options = config.options
     parts: list[Json]
 
     if config.kind == "openai":
         path = "/responses"
+        if isinstance(options, OpenAIOptions):
+            body["reasoning"] = {"effort": options.effort}
         parts = [{"type": "input_text", "text": text}]
         if image:
             parts.append({"type": "input_image", "image_url": image_url})
@@ -123,6 +134,8 @@ def encode(
         body.update(system=system, max_tokens=4096, messages=[{"role": "user", "content": parts}])
         if config.structured:
             body["output_config"] = {"format": {"type": "json_schema", "schema": schema}}
+        if isinstance(options, AnthropicOptions):
+            body.setdefault("output_config", {})["effort"] = options.effort
     elif config.kind == "gemini":
         path = "/interactions"
         headers = {"x-goog-api-key": secret}
@@ -135,6 +148,8 @@ def encode(
             input=parts,
             generation_config={"max_output_tokens": 4096},
         )
+        if isinstance(options, GeminiOptions):
+            body["generation_config"]["thinking_level"] = options.thinking_level
         if config.structured:
             body["response_format"] = {
                 "type": "text",
@@ -149,6 +164,13 @@ def encode(
         body.update(
             messages=[{"role": "system", "content": system}, message], options={"num_predict": 4096}
         )
+        if isinstance(options, OllamaOptions):
+            if options.num_ctx is not None:
+                body["options"]["num_ctx"] = options.num_ctx
+            if options.seed is not None:
+                body["options"]["seed"] = options.seed
+            if options.think is not None:
+                body["think"] = options.think
         if config.structured:
             body["format"] = schema
     elif config.kind in {"openrouter", "compatible"}:
@@ -171,8 +193,18 @@ def encode(
                 "zdr": True,
                 "allow_fallbacks": False,
             }
+            if isinstance(options, OpenRouterOptions):
+                if options.only:
+                    body["provider"]["only"] = list(options.only)
+                if options.sort:
+                    body["provider"]["sort"] = options.sort
             body["max_tokens"] = 4096
             if config.stream:
+                body["stream_options"] = {"include_usage": True}
+        elif isinstance(options, CompatibleOptions):
+            if options.max_completion_tokens is not None:
+                body["max_completion_tokens"] = options.max_completion_tokens
+            if options.include_usage and config.stream:
                 body["stream_options"] = {"include_usage": True}
         if config.structured:
             body["response_format"] = {

@@ -1,0 +1,109 @@
+# Orbit
+
+A local-first macOS assistant for working in an assigned Chrome tab, an isolated browser or a selected Mac application. SwiftUI and AppKit own the command bar, voice controls, task list and emergency stop. A Python child process plans one checked action at a time. The tab connector is an unpacked Chrome extension.
+
+**Local developer preview.** Start with the offline fixture. Live changes require review. Browser interaction, masking, the Swift client and file recovery have automated fixture coverage. Using your own accounts, authorising native controls and contacting a model provider are separate decisions. See [test evidence and limitations](IMPLEMENTATION_STATUS.md) before enabling those features.
+
+## Quick start
+
+On Apple Silicon, use macOS 14 or later, full Xcode with a Swift 6 toolchain, [uv](https://docs.astral.sh/uv/), Node.js 24 and npm. The development machine used macOS 26.6, Xcode 27.2 and Python 3.12. The deployment target is macOS 14. Testing on older macOS versions is still needed. For the assigned-tab integration, use Google Chrome 125 or later.
+
+Run these commands from the repository root.
+
+```sh
+make bootstrap
+make demo
+make dev
+```
+
+Bootstrap installs project-local Python 3.12, syncs locked engine dependencies, downloads the matching Playwright Chromium builds to the local browser cache, and installs the extension build tools from the npm lockfile. The first setup needs internet access. The demo uses an in-process synthetic site, a fresh headless Chromium session and a deterministic provider labelled **Mock**. It checks the actual rendered search result and exits. There is no inference bill.
+
+**Already built on this Mac?** Open the local app with `open build/Orbit.app`. If macOS asks about permissions, skip optional setup for the demo. Complete onboarding or choose **Skip setup**. Use **New agent** or Control-Option-Space to open the floating panel.
+
+1. Select **Dry run**, **Offline demo** and the offline mock. Type `Search for Orbit` and submit. Review the proposed field entry.
+2. Switch to **Autonomous** with the same target and submit again. The agent should type, click, read and report `Results for Orbit`.
+3. Open **Agents** to inspect the history and **What Orbit sees**. New agents have separate workspaces. Start two more searches with different terms.
+4. Try **Library → Workflows** to save a completed demo, enter a fresh search term and replay its verified controls. Use **Privacy** to hide a field and repeat a dry run.
+5. Stop a task from its row. The red stop control and double Escape inside Orbit stop all tasks. Global double Escape requires Input Monitoring. Resetting the stop latch does not restart cancelled work.
+
+The app spawns and supervises its own engine. Do not start a second engine on the same socket.
+
+## Use your own target
+
+| Mode | Choose | What to expect |
+| --- | --- | --- |
+| Dry run | Any permitted target | Observe and preview one step. Opening a new isolated website can still load that site. |
+| Guide | A selected app or browser | Read, answer or highlight when supported. Mutating commands are refused. |
+| Background | Assigned Chrome tab or selected native application | Keep the original assignment. DOM operations leave the system mouse alone. Native controls require suitable accessibility actions. |
+| Autonomous | Offline demo or a website URL | Fresh visible or headless Chromium, blank storage, one exact origin, no profile import. |
+| Companion | Selected native application | Use supported accessibility controls. Foreground visual input needs a separate opt-in. |
+
+### Existing Chrome tab
+
+1. Open **Chrome** in Orbit and register the local host. This is a per-user setup. Use the extension folder shown in Orbit. The development build uses `extension/dist`. The packaged build exports a copy under Application Support during registration.
+2. In Chrome, open `chrome://extensions`, enable Developer mode and choose **Load unpacked**. Select that folder, pin Orbit, open a regular web page, then choose **Assign this tab**.
+3. Select the assignment and **Background** in Orbit. Use `make fixture-browser` to get a disposable loopback URL. On that fixture, try `Click Mark as read`, switch to another tab and approve the specific action in Orbit. Check **Message read** in the first tab. A model is unnecessary for this exact command.
+4. Use **Take over this tab** or **Release** in the popup to end the assignment. After a disconnect or unsupported navigation, inspect the target and assign it again.
+
+[Browser setup, troubleshooting and demonstration recording](docs/BROWSER.md) cover host registration, temporary profiles, popup restrictions and real browser tests.
+
+### Models and voice
+
+**Mock** understands the fixture search, `Read`, `Click <exact label>`, `Highlight <exact label>` and `Type "text" into <exact label>`. Exact scroll, focus, app and shortcut commands are parsed locally where supported. For general natural language choose a real planner in **Settings → Models**. Set the model ID and capabilities for the deployment you use. Start with a local Ollama instance if available. No models are started or fetched automatically.
+
+Provider adapters support OpenAI, Anthropic, Gemini, OpenRouter, Ollama and compatible chat-completions servers. For a remote endpoint, review the destination, enable remote use explicitly, enter credentials via the native settings and confirm any category grants. Credentials are stored in Keychain. Use a single planner or configure an advisory decision model. Both destinations must be trusted. [Provider notes](docs/GATEWAY.md) describe configuration and the offline transport tests.
+
+Choose **Settings → Voice** to configure on-device speech. The default voice shortcut is Control-Option-V. Grant microphone access only when you intend to dictate. See [local Whisper](docs/WHISPER.md) for optional runtime compilation, model size, download and verification. Inference services and microphone access are independent.
+
+### Native apps, privacy and recovery
+
+- Use **Settings → Permissions** to review Accessibility, Screen Recording, Input Monitoring and voice grants individually. Choose one application and window. A target that cannot be revalidated stops execution. See the [desktop checks](docs/DESKTOP.md).
+- Use **Privacy** for the actual filtered observation, manual black rectangles and persistent element restrictions. Images start off. Disabling local-only inference can disclose permitted content to a remote model. See [PRIVACY.md](PRIVACY.md).
+- In **Library → Sharing**, grant categories to new tasks or review one selected transfer to a paused recipient. A private field entry authorises a short-lived local substitution. Do not enter passwords or API keys there.
+- Use **Library → Files** to review a single change in a chosen folder. Make a checkpoint before subsequent changes. Undo checks the current files and private recovery versions. Clearing history discards eligible undo data. See [recovery](docs/RECOVERY.md).
+
+## Build and verification
+
+| Command | Result |
+| --- | --- |
+| `make build` | Generate schemas, build the unpacked extension and build a debug app linked to this checkout |
+| `make dev` | Build and open that app |
+| `make whisper` | Build the optional pinned local transcription helper, then rebuild the app to include it |
+| `make package` | Compile a release app with a bundled Python engine and local ad-hoc signature at `build/Orbit.app` |
+| `make test` | Python unit tests, extension tests, Swift tests |
+| `make test-integration` | Real temporary browser and IPC fixtures, interrupted workers, Swift-to-engine integration |
+| `make test-ui` | Rebuild debug app, open its synthetic UI harness and render its own windows in `build/ui-check/` |
+| `make fixture-desktop` | Build and run the self-contained native test fixture |
+| `make lint` / `make format` | Check or format Python, TypeScript and Swift |
+| `make benchmark` | Time local privacy filtering, isolated searches and parallel execution |
+| `make clean` | Remove the generated app and extension output and clean Swift build products |
+
+Debug and release builds replace the same output. Quit Orbit before rebuilding. For a release, run `make package` last. The release uses the separate matching Playwright browser cache on this Mac. It contains no personal profile, API keys or speech model weights. Re-register the Chrome host after moving the app. This is a local ad-hoc build. Distribution to other Macs requires runtime and licence review, browser installation, Apple signing and notarisation. No signing account is needed to build locally.
+
+For isolated engine debugging use the [v1 protocol](shared/protocol/v1.md) and the example harness in [test_process.py](engine/tests/test_process.py). The engine requires a supervising pipe, private directories and a versioned handshake.
+
+## Troubleshooting
+
+- **Offline engine** — Quit duplicate instances and run `make bootstrap && make build`. Check that your Xcode installation is complete. Set `DEVELOPER_DIR` if Xcode is installed outside the default path.
+- **Browser missing** — Rerun `make bootstrap` as the account that opens Orbit. Keep the Playwright browser cache. A browser started with empty storage may need different site permissions.
+- **Extension disconnected** — Confirm the host registration, reload the unpacked extension, open a normal web page and reconnect. Closing DevTools or ending an existing debugger may be necessary.
+- **Waiting after an action** — Check the assigned target. A missing receipt, changed UI or missing required text prevents completion. Inspect before trying again. External actions may already have occurred.
+- **No image or blank controls** — Enable images for a new task only if needed. Confirm the capture grant, review active masks and check whether OCR completed. A lost protected reference blocks the observation.
+- **Permission still unavailable** — Check System Settings → Privacy & Security. macOS may require reopening the app or renewing a grant after an ad-hoc rebuild.
+
+## Source map
+
+```text
+desktop/              Swift package, native UI, platform APIs, tests and app assembly
+engine/               Python runtime, uv lock, model adapters and pytest suites
+extension/            TypeScript MV3 worker, popup, debugger integration and tests
+bridge/               Local native messaging host and registration
+shared/               Protocol reference and generated JSON Schemas
+fixtures/             Synthetic web, desktop and privacy inputs
+scripts/              Setup, schema generation, local demo and release tooling
+benchmarks/           Executable measurement harness and captured samples
+docs/                 Reference research and component-specific guides
+.github/workflows/    macOS continuous integration configuration
+```
+
+[Architecture](ARCHITECTURE.md) · [Security](SECURITY.md) · [Benchmarks](BENCHMARKS.md) · [Status](IMPLEMENTATION_STATUS.md) · [Roadmap](ROADMAP.md) · [MIT licence](LICENSE) · [Third-party notices](THIRD_PARTY.md)

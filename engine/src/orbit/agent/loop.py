@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
-from time import monotonic
+from time import monotonic, time
 from uuid import uuid4
 
 from orbit.agent.state import State
@@ -17,9 +17,12 @@ from orbit.agent.task import Task
 from orbit.concurrency.resources import Coordinator
 from orbit.contracts import Action, RawView, Receipt, Stale, TargetLost
 from orbit.execution.permission import READ, Denied, Proposal, capabilities, describe
+from orbit.execution.verification import includes_text
 from orbit.observation.buffer import Frame
 from orbit.planner.local import command
+from orbit.privacy import Classified, PlaceholderVault, PrivacyBlocked
 from orbit.storage.db import Store
+from orbit.workflows.recipe import Invalidation
 
 
 @contextmanager
@@ -57,16 +60,32 @@ class Runner:
             safe = await asyncio.to_thread(t.filter.sanitize, raw, observation_id or uuid4().hex)
             safe["available_actions"] = sorted(capabilities(t.spec, t.backend.capabilities))
             t.goal = t.filter.redact(t.goal)
+            previous = t.buffer.recent[-1] if t.buffer.recent else None
             frame = t.buffer.append(raw, safe, self.resources.versions[t.resource])
-        t.changed()
+        if (
+            not previous
+            or previous.signature != frame.signature
+            or previous.view["observation_id"] != frame.view["observation_id"]
+        ):
+            t.changed()
         return frame
 
     async def step(self, t: Task) -> None:
+        t.grant.check()
+        trigger = t.replay if t.replay and t.replay.position == 0 else None
+        if trigger and trigger.start_at and (remaining := trigger.start_at - time()) > 0:
+            t.next_check = min(remaining, 60.0)
+            t.move(State.WAITING_FOR_EVENT, "Waiting for the requested start time")
+            return
         t.move(State.OBSERVING, "Checking the assigned workspace")
         pending = t.proposal if t.approved else None
         t.clear_proposal()
         async with self.resources.reserve([t.resource], write=False):
             frame = await self.observe(t, pending.action.observation_id if pending else None)
+        if trigger and trigger.when_visible and not includes_text(frame, trigger.when_visible):
+            t.next_check = t.buffer.next_delay
+            t.move(State.WAITING_FOR_EVENT, "Waiting for text in the permitted view")
+            return
         if pending:
             if (
                 monotonic() >= pending.expires
@@ -91,18 +110,21 @@ class Runner:
                 and not t.filter.permits_value(action.action, action.value)
             ):
                 raise Denied("This value contains protected information. Enter it yourself.")
+        has_token = PlaceholderVault.contains(action.value or "")
+        if has_token and action.action != "type":
+            raise PrivacyBlocked("Placeholder can only be used on an approved field")
         if action.action == "ask_user":
             t.move(State.WAITING_FOR_USER, t.filter.redact(action.value or action.expected_result))
             return
         if action.action == "finish":
-            if t.last_verified != frame.signature or not t.last_action:
-                t.move(
-                    State.WAITING_FOR_USER,
-                    "Completion is unverified. Check the target or give a more specific instruction.",
-                )
-                return
             note = t.filter.redact(action.value or "")[:1500]
-            t.move(State.COMPLETED, note or "Verified the last step. " + t.history[-1])
+            last = t.history[-1] if t.history else ""
+            result = (
+                last.split(" · ", 2)[-1]
+                if last.startswith(("read ·", "extract ·"))
+                else "Verified the last action."
+            )
+            self.finish(t, frame, f"Model response · {note}" if note else result)
             return
         if t.spec.mode == "dry_run":
             effect = (
@@ -112,10 +134,10 @@ class Runner:
             )
             t.move(
                 State.COMPLETED,
-                f"Preview only · {description}. {effect}. Expected: {t.filter.redact(action.expected_result)}",
+                f"Preview only · {description}. {effect}. {t.filter.redact(action.expected_result)}",
             )
             return
-        if t.grant.review(action) and not pending:
+        if (has_token or t.grant.review(action)) and not pending:
             t.proposal = Proposal.issue(action, frame.signature, frame.version, description)
             t.move(State.WAITING_FOR_USER, "Review this exact action. It may send or change data.")
             return
@@ -126,13 +148,49 @@ class Runner:
         if t.attempts.count(key) >= 2:
             raise Denied("No further progress. Give a different instruction.")
         t.attempts.append(key)
-        await self.dispatch(t, frame, action)
+        await self.dispatch(t, frame, action, confirmed=pending is not None)
+
+    @staticmethod
+    def finish(t: Task, current: Frame, summary: str) -> None:
+        outcome = t.verifier.completion(current, t.last_verified, t.last_action)
+        if outcome == "VERIFIED":
+            t.move(State.COMPLETED, summary)
+        else:
+            t.stats["unverified_completions"] = t.stats.get("unverified_completions", 0) + 1
+            message = (
+                "The expected text is missing from the permitted view. Check the target."
+                if outcome == "FAILED"
+                else "Completion is unverified. Check the target or give a more specific instruction."
+            )
+            t.move(State.WAITING_FOR_USER, message)
 
     async def plan(self, t: Task, frame: Frame) -> Action:
-        local = command(t.goal, frame.view["observation_id"])
+        if t.replay:
+            try:
+                return t.replay.next(frame)
+            except Invalidation:
+                repair = t.replay.repair
+                t.replay = None
+                t.draft.discard()
+                t.stats["invalidations"] = t.stats.get("invalidations", 0) + 1
+                if not repair:
+                    raise Denied(
+                        "Workflow changed. Review the layout and give a new instruction."
+                    ) from None
+                t.history.append("Workflow no longer matches. Replanning from the current view.")
+        local = command(t.goal, frame.view["observation_id"], t.spec.target)
         if local:
             return local
         t.grant.check()
+        if t.spec.provider.remote or (t.spec.decision and t.spec.decision.remote):
+            contents = [t.goal, *t.context, *(e["text"] for e in frame.view["elements"])]
+
+            def validate_outbound() -> None:
+                taint = Classified("", frozenset(frame.view.get("labels", [])))
+                t.flow.check_external(taint, *(t.flow.derive(item) for item in contents))
+
+            await asyncio.to_thread(validate_outbound)
+            t.grant.check()
         with timing(t, "planning_ms"):
             if t.decider:
                 advisory = await t.decider.decide(t.goal, frame.view, list(t.context))
@@ -154,7 +212,7 @@ class Runner:
             raise Denied("Token budget reached.")
         return a
 
-    async def dispatch(self, t: Task, frame: Frame, a: Action) -> None:
+    async def dispatch(self, t: Task, frame: Frame, a: Action, *, confirmed: bool) -> None:
         write = a.action not in READ
         resources = [t.resource]
         if write and t.spec.mode == "companion":
@@ -188,7 +246,25 @@ class Runner:
                             detail="Read visible controls",
                         )
                     else:
-                        result = await t.backend.execute(a, current.generation, current.fingerprint)
+                        execute = a
+                        if t.vault.contains(a.value or ""):
+                            execute = a.model_copy(
+                                update={
+                                    "value": t.vault.resolve(
+                                        a,
+                                        task_id=t.id,
+                                        target=t.spec.target,
+                                        origin=current.view["origin"],
+                                        confirmed=confirmed,
+                                    )
+                                }
+                            )
+                        try:
+                            result = await t.backend.execute(
+                                execute, current.generation, current.fingerprint
+                            )
+                        finally:
+                            del execute
             except Stale:
                 t.in_flight = False
                 await self.db.append(
@@ -206,9 +282,13 @@ class Runner:
             after = self.resources.bump(t.resource) if write else before
             with timing(t, "verification_ms"):
                 post = await self.observe(t) if write or a.action == "wait" else current
-                verdict = result.verified
-                if write and verdict == "VERIFIED" and post.signature == current.signature:
-                    verdict = "INCONCLUSIVE"
+                verdict = t.verifier.effect(result, current, post, write=write)
+                if t.replay and verdict == "VERIFIED":
+                    try:
+                        t.replay.verified(a, post)
+                        t.stats["cache_hits"] += 1
+                    except Invalidation:
+                        verdict = "INCONCLUSIVE"
                 await self.db.append(
                     t.id,
                     action_id,
@@ -229,6 +309,7 @@ class Runner:
                     "Result unconfirmed. Check the target before taking further action.",
                 )
                 return
+            t.draft.remember(a, current, post)
             if a.action != "wait":
                 t.last_verified, t.last_action = post.signature, action_id
             if a.action in {"read", "extract"}:
@@ -239,7 +320,7 @@ class Runner:
                 )
                 t.history[-1] += f" · {text[:384]}"
             t.retries = 0
-            if command(t.goal, a.observation_id):
-                t.move(State.COMPLETED, t.history[-1])
+            if not t.replay and command(t.goal, a.observation_id, t.spec.target):
+                self.finish(t, post, t.history[-1])
             else:
                 t.move(State.QUEUED, "Step verified")

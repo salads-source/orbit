@@ -1,0 +1,178 @@
+{
+  "$defs": {
+    "Policy": {
+      "additionalProperties": false,
+      "properties": {
+        "allowed_origins": {
+          "items": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 64,
+          "title": "Allowed Origins",
+          "type": "array"
+        },
+        "allowed_sources": {
+          "items": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 32,
+          "title": "Allowed Sources",
+          "type": "array"
+        },
+        "allowed_targets": {
+          "items": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 64,
+          "title": "Allowed Targets",
+          "type": "array"
+        },
+        "categories": {
+          "items": {
+            "enum": [
+              "email",
+              "phone",
+              "government",
+              "card",
+              "password",
+              "secret",
+              "financial"
+            ],
+            "type": "string"
+          },
+          "maxItems": 7,
+          "title": "Categories",
+          "type": "array"
+        },
+        "excluded_targets": {
+          "items": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 128,
+          "title": "Excluded Targets",
+          "type": "array"
+        },
+        "hidden_ids": {
+          "items": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 256,
+          "title": "Hidden Ids",
+          "type": "array"
+        },
+        "mask_height": {
+          "anyOf": [
+            {
+              "maximum": 65536,
+              "minimum": 1,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mask Height"
+        },
+        "mask_width": {
+          "anyOf": [
+            {
+              "maximum": 65536,
+              "minimum": 1,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mask Width"
+        },
+        "masks": {
+          "items": {
+            "$ref": "#/$defs/Rect"
+          },
+          "maxItems": 128,
+          "title": "Masks",
+          "type": "array"
+        },
+        "patterns": {
+          "items": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 16,
+          "title": "Patterns",
+          "type": "array"
+        },
+        "share_image": {
+          "default": false,
+          "title": "Share Image",
+          "type": "boolean"
+        }
+      },
+      "title": "Policy",
+      "type": "object"
+    },
+    "Rect": {
+      "additionalProperties": false,
+      "properties": {
+        "height": {
+          "minimum": 0,
+          "title": "Height",
+          "type": "number"
+        },
+        "width": {
+          "minimum": 0,
+          "title": "Width",
+          "type": "number"
+        },
+        "x": {
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "title": "Y",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "width",
+        "height"
+      ],
+      "title": "Rect",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "binding_id": {
+      "maxLength": 512,
+      "minLength": 1,
+      "title": "Binding Id",
+      "type": "string"
+    },
+    "policy": {
+      "$ref": "#/$defs/Policy"
+    }
+  },
+  "required": [
+    "binding_id",
+    "policy"
+  ],
+  "title": "Learn",
+  "type": "object"
+}

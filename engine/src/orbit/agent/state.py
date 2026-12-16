@@ -27,9 +27,10 @@ TERMINAL = {State.COMPLETED, State.FAILED, State.CANCELLED}
 # Transitions on interrupt are valid from any nonterminal state.
 EDGES = {
     State.CREATED: {State.QUEUED},
-    State.QUEUED: {State.OBSERVING},
+    State.QUEUED: {State.OBSERVING, State.WAITING_FOR_EVENT},
     State.OBSERVING: {
         State.PLANNING,
+        State.WAITING_FOR_EVENT,
         State.EXECUTING,
         State.QUEUED,
         State.WAITING_FOR_USER,

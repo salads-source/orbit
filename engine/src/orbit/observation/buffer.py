@@ -1,5 +1,6 @@
-"""Discard raw pixels before planning; retain bounded sanitized changes only."""
+"""Bounded, change-aware local snapshots. Never retain a raw view."""
 
+import json
 from collections import deque
 from dataclasses import dataclass
 from hashlib import sha256
@@ -17,10 +18,37 @@ class Frame:
     version: int
     view: dict[str, Any]
     observed_at: float
+    changed_regions: tuple[dict[str, float], ...]
 
     @staticmethod
-    def digest(raw: RawView) -> str:
-        return sha256(raw.model_dump_json(exclude={"image", "ocr"}).encode()).hexdigest()
+    def digest(raw: RawView, view: dict[str, Any]) -> str:
+        # Backend fingerprint catches even a changed link behind identical text.
+        # Sanitised image protects visual approvals against pixel-only changes.
+        state = sha256(raw.model_dump_json(exclude={"image", "ocr"}).encode())
+        payload = {k: v for k, v in view.items() if k != "observation_id"}
+        state.update(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode())
+        return state.hexdigest()
+
+
+def changes(old: Frame | None, view: dict[str, Any]) -> tuple[dict[str, float], ...]:
+    full = ({"x": 0.0, "y": 0.0, "width": float(view["width"]), "height": float(view["height"])},)
+    if not old or any(old.view[k] != view[k] for k in ("generation", "width", "height")):
+        return full
+    prev = {e["id"]: e for e in old.view["elements"]}
+    current = {e["id"]: e for e in view["elements"]}
+    changed: list[dict[str, float]] = []
+    for key in sorted(prev.keys() | current.keys()):
+        if prev.get(key) == current.get(key):
+            continue
+        for entry in (prev.get(key), current.get(key)):
+            if entry:
+                if "bounds" not in entry or len(changed) >= 32:
+                    return full
+                if entry["bounds"] not in changed:
+                    changed.append(entry["bounds"])
+    if not changed and view.get("image") != old.view.get("image"):
+        return full
+    return tuple(changed)
 
 
 class Buffer:
@@ -30,8 +58,16 @@ class Buffer:
         self.next_delay = 0.25
 
     def append(self, raw: RawView, view: dict[str, Any], version: int) -> Frame:
-        frame = Frame(Frame.digest(raw), raw.generation, raw.fingerprint, version, view, time())
         old = self.recent[-1] if self.recent else None
+        frame = Frame(
+            Frame.digest(raw, view),
+            raw.generation,
+            raw.fingerprint,
+            version,
+            view,
+            time(),
+            changes(old, view),
+        )
         if old and old.signature == frame.signature:
             self.duplicates += 1
             self.next_delay = min(2, self.next_delay * 1.7)

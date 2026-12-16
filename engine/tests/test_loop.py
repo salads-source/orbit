@@ -172,3 +172,78 @@ async def test_drain_yields_to_callbacks_of_completed_workers(pool):
     done.add_done_callback(pool._cleanup.discard)
     await pool.drain()
     assert not pool._cleanup
+
+
+async def test_idle_observation_drops_a_pending_approval_without_inference(pool):
+    t = submit(pool)
+    await until(t, State.WAITING_FOR_USER)
+    nonce = t.proposal.nonce
+    t.backend.generation += 1
+    event = asyncio.Event()
+    t.changed = event.set
+    async with asyncio.timeout(4):
+        while t.state != State.PAUSED:
+            event.clear()
+            await event.wait()
+    assert t.steps == 1 and not t.backend.writes and not t.buffer.recent
+    with pytest.raises(Fault):
+        pool.approve(t, nonce, True)
+
+
+@pytest.mark.parametrize(
+    "required,success", [("save", True), ("CANARY", False), ("different text", False)]
+)
+async def test_explicit_completion_checks_only_sanitised_view(pool, required, success):
+    t = submit(pool, verify_text=required)
+    await until(t, State.WAITING_FOR_USER)
+    pool.approve(t, t.proposal.nonce, True)
+    await until(t, State.COMPLETED if success else State.WAITING_FOR_USER)
+    assert t.backend.writes == 1
+    if not success:
+        assert "expected text" in t.summary and required not in str(t.snapshot())
+        assert t.stats["unverified_completions"] == 1
+    assert not t.spec.verify_text
+    journal = await pool.runner.db.rows("SELECT * FROM journal")
+    assert required not in str(journal)
+
+
+@pytest.mark.integration
+async def test_cancel_one_live_browser_agent_others_finish(pool):
+    """Synchronise in planning so all three independent Chromium sessions are live."""
+    ready = [asyncio.Event() for _ in range(3)]
+    proceed = asyncio.Event()
+
+    class Barrier(MockProvider):
+        def __init__(self, index):
+            super().__init__()
+            self.index = index
+
+        async def plan(self, goal, view, history):
+            ready[self.index].set()
+            await proceed.wait()
+            return await super().plan(goal, view, history)
+
+    agents = []
+    for idx, name in enumerate(("Cedar", "Willow", "Aspen")):
+        t = Task(
+            Run(goal=f"Search for {name}", mode="autonomous", verify_text=f"Results for {name}"),
+            pool.changed,
+            Barrier(idx),
+        )
+        t.backend = PlaywrightBackend("demo", "demo", True)
+        pool.submit(t)
+        agents.append(t)
+    async with asyncio.timeout(20):
+        await asyncio.gather(*(r.wait() for r in ready))
+    assert len(pool.active) == 3
+    assert len({t.resource for t in agents}) == 3
+    pool.halt(agents[1], "Cancelled by user", True)
+    proceed.set()
+    await asyncio.gather(until(agents[0], State.COMPLETED), until(agents[2], State.COMPLETED))
+    await pool.drain()
+    assert agents[1].state == State.CANCELLED
+    assert agents[0].summary == "Results for Cedar"
+    assert agents[2].summary == "Results for Aspen"
+    log = await pool.runner.db.rows("SELECT DISTINCT task_id FROM journal")
+    assert {r["task_id"] for r in log} == {agents[0].id, agents[2].id}
+    assert all(t.closed for t in agents)

@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Orbit · Assigned tabs</title>
+    <link rel="stylesheet" href="popup.css" />
+    <script type="module" src="popup/popup.js"></script>
+  </head>
+  <body>
+    <header>
+      <svg
+        width="25"
+        height="25"
+        viewBox="0 0 24 24"
+        fill="none"
+        aria-hidden="true"
+      >
+        <circle
+          cx="12"
+          cy="12"
+          r="8.75"
+          stroke="currentColor"
+          stroke-width="1.8"
+        />
+        <ellipse
+          cx="12"
+          cy="12"
+          rx="11.2"
+          ry="3.8"
+          transform="rotate(-33 12 12)"
+          stroke="currentColor"
+          stroke-width="1.5"
+        />
+        <circle cx="18.6" cy="5.2" r="2.6" fill="currentColor" />
+      </svg>
+      <strong>Orbit</strong><span id="connection" role="status">Checking</span>
+    </header>
+    <main>
+      <h1 id="headline">This tab</h1>
+      <p id="origin"></p>
+      <p id="help">
+        The app can only interact with this tab on this website. Other tabs stay
+        unassigned.
+      </p>
+      <button id="assign" class="primary" disabled>Assign this tab</button>
+      <button id="connect" hidden>Connect to Orbit</button>
+      <section id="lesson" hidden>
+        <h2>Learn a workflow</h2>
+        <p id="lessonHelp"></p>
+        <button id="record">Record demonstration</button>
+      </section>
+      <section id="review" hidden>
+        <h2>Review steps</h2>
+        <p>
+          Remove unwanted steps before exporting. Closing this popup discards
+          the review.
+        </p>
+        <ol id="steps"></ol>
+        <button id="export" class="primary">Save reviewed JSON</button>
+      </section>
+      <details id="tools" hidden>
+        <summary>Website tools</summary>
+        <label for="destination">URL on this website</label>
+        <input
+          id="destination"
+          type="url"
+          placeholder="https://"
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <div class="actions">
+          <button id="open">New inactive tab</button
+          ><button id="download">Download…</button>
+        </div>
+        <p>
+          New tabs need their own assignment. Only visible download links are
+          eligible. Chrome uses your regular download settings.
+        </p>
+      </details>
+      <p id="feedback" role="alert"></p>
+      <section id="list" hidden>
+        <h2>Assigned tabs</h2>
+        <ul id="bindings"></ul>
+      </section>
+    </main>
+    <footer>
+      <span>Local connection</span>
+      <button id="disconnect" class="subtle" hidden>Disconnect all</button>
+    </footer>
+  </body>
+</html>

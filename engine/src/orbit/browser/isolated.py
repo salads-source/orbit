@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
@@ -128,14 +129,17 @@ class PlaywrightBackend:
             return
         try:
             self._playwright = await async_playwright().start()
+            self._check()
             self._browser = await self._playwright.chromium.launch(
                 headless=self._headless, chromium_sandbox=True
             )
+            self._check()
             ctx = self._context = await self._browser.new_context(
                 accept_downloads=False,
                 service_workers="block",
                 viewport={"width": 1080, "height": 800},
             )
+            self._check()
             await ctx.route("**/*", self._intercept)
             await ctx.route_web_socket("**/*", self._socket)
             page = self._page = await ctx.new_page()
@@ -156,6 +160,7 @@ class PlaywrightBackend:
                 "Runtime.addBinding", {"name": self._signal, "executionContextName": self._world}
             )
             await cdp.send("Page.enable")
+            self._check()
             response = await page.goto(self._url, wait_until="domcontentloaded")
             self._check()
             if response is None or not response.ok:
@@ -207,19 +212,29 @@ class PlaywrightBackend:
             "signal": self._signal,
             "action": action.model_dump() if action else None,
             "fingerprint": fingerprint,
+            "deadline": int(time.time() * 1000) + 1000,
         }
-        reply = await self._call(
-            "Runtime.callFunctionOn",
-            {
-                "executionContextId": context["executionContextId"],
-                "functionDeclaration": _PAGE_FUNCTION,
-                "arguments": [{"value": value}],
-                "returnByValue": True,
-                "awaitPromise": False,
-            },
-        )
+        try:
+            reply = await self._call(
+                "Runtime.callFunctionOn",
+                {
+                    "executionContextId": context["executionContextId"],
+                    "functionDeclaration": _PAGE_FUNCTION,
+                    "arguments": [{"value": value}],
+                    "returnByValue": True,
+                    "awaitPromise": False,
+                },
+            )
+        except Stale:
+            # A lost execution context may mean a click already navigated.
+            # Never turn uncertainty after dispatch into an automatic retry.
+            if action:
+                return {"code": "uncertain"}
+            raise
         raw = reply.get("result", {}).get("value")
         if "exceptionDetails" in reply or not isinstance(raw, dict):
+            if action:
+                return {"code": "uncertain"}
             raise Stale("Cannot validate this document.")
         if raw.get("code") == "lost":
             self._invalidate("The original browser target was lost.")
