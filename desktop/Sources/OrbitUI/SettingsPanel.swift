@@ -212,8 +212,9 @@ private struct StoragePanel: View {
                 "Remove all provider credentials from Keychain?", isPresented: $clearKeys
             ) {
                 Button("Remove credentials", role: .destructive) {
+                    studio.lockCredentials()
                     studio.run {
-                        try await studio.vault.remove()
+                        try await studio.credentials.remove()
                         for task in studio.snapshot.tasks where !task.state.isTerminal {
                             studio.control(.revoke, task.id)
                         }
@@ -239,11 +240,12 @@ private struct StoragePanel: View {
             .alert("Reset all local data?", isPresented: $reset) {
                 Button("Cancel", role: .cancel) {}
                 Button("Reset", role: .destructive) {
+                    studio.lockCredentials()
                     studio.run {
                         studio.cancelVoice()
                         studio.appleSpeechNetwork = false
                         _ = try await studio.client.call("reset_data", Empty(), as: Empty.self)
-                        try await studio.vault.remove()
+                        try await studio.credentials.remove()
                         try await Whisper.removeAllModels()
                         studio.damagedPreferences = false
                         studio.preferences = Preferences()

@@ -51,6 +51,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             return
         }
+        monitorSession()
         shortcuts.start()
         if !studio.preferences.onboarded {
             windows.show(.onboarding)
@@ -61,6 +62,24 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationDidHide(_ notification: Notification) { studio.cancelVoice() }
+
+    private func monitorSession() {
+        for name in [
+            NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
+            NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.willPowerOffNotification,
+        ] {
+            NSWorkspace.shared.notificationCenter.addObserver(
+                self, selector: #selector(lockCredentials), name: name, object: nil)
+        }
+        // Best effort on systems that also post a screen-lock notification.
+        // This signal is only ever allowed to reduce access.
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(lockCredentials),
+            name: Notification.Name("com.apple.screenIsLocked"),
+            object: nil, suspensionBehavior: .deliverImmediately)
+    }
+
+    @objc private func lockCredentials(_ notification: Notification) { studio.lockCredentials() }
 
     func applicationDidBecomeActive(_ notification: Notification) {
         if testDirectory == nil { shortcuts.refreshEscapeMonitor() }
@@ -74,6 +93,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !quitting else { return .terminateLater }
         quitting = true
+        studio.lockCredentials()
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        DistributedNotificationCenter.default().removeObserver(self)
         shortcuts.stop()
         Task {
             await studio.shutdown()

@@ -241,31 +241,19 @@ extension Studio {
         }
     }
 
-    private func provider(_ kind: ProviderKind, settings: Preferences) async throws -> Provider {
-        if kind == .mock { return .init() }
+    private func checkFixtureProvider(_ kind: ProviderKind) throws {
+        guard isTesting, kind != .mock else { return }
         if kind == .apple {
             #if !ORBIT_APPLE_MODEL_TEST
-                if isTesting
-                    && !(target == "demo" && CommandLine.arguments.contains("--ui-check")
-                        && CommandLine.arguments.contains("--check-local-planner"))
+                if !(target == "demo" && CommandLine.arguments.contains("--ui-check")
+                    && CommandLine.arguments.contains("--check-local-planner"))
                 {
                     throw UserIssue("Local model inference is disabled for fixture checks.")
                 }
             #endif
-            guard !settings.shareImage else {
-                throw UserIssue(
-                    "Apple uses text only. Turn off sanitised images in Privacy or choose a vision provider."
-                )
-            }
-            return try Profile().configuration(.apple, key: nil, localOnly: true)
+            return
         }
-        if isTesting { throw UserIssue("Only the offline mock is available to the test harness.") }
-        let profile = settings.profiles[kind] ?? Profile()
-        if let issue = profile.problem(kind: kind, localOnly: settings.localOnly) {
-            throw UserIssue(issue)
-        }
-        let key = try await vault.get(profile.account(kind))
-        return try profile.configuration(kind, key: key, localOnly: settings.localOnly)
+        throw UserIssue("Only the offline mock is available to the test harness.")
     }
 
     func controlPhrase(_ phrase: String) -> Bool {
@@ -296,6 +284,14 @@ extension Studio {
                 : demo ? "Search for Orbit" : draft.trimmingCharacters(in: .whitespacesAndNewlines)
         if !local && controlPhrase(goal) { draft = ""; return }
         guard canDispatch, !goal.isEmpty else { return }
+        guard goal.unicodeScalars.count <= 4096 else {
+            problem = "Use up to 4,096 characters for the instruction."
+            return
+        }
+        if !local && followup == nil && !supportedModes.contains(mode) {
+            problem = "Choose a mode supported by this target."
+            return
+        }
         if !local && followupUnavailable {
             problem = "This task can’t accept a follow-up. Check the target before starting a new task."
             return
@@ -376,10 +372,16 @@ extension Studio {
             }
             let scope = try scope(target)
             let policy = policy(target: target, scope: scope)
-            let selected = try await provider(local ? .mock : settings.provider, settings: settings)
+            guard (url?.unicodeScalars.count ?? 0) <= 2048 else {
+                throw UserIssue("Use up to 2,048 characters for the starting URL.")
+            }
+            if !local {
+                try checkFixtureProvider(settings.provider)
+                if let decision = settings.decision { try checkFixtureProvider(decision) }
+            }
             var request = Start(
                 goal: goal, mode: mode, target: target, url: url, headless: settings.headless,
-                provider: selected, policy: policy,
+                policy: policy,
                 readOnly: livePreview || display != nil || (!demo && settings.readOnly),
                 ttlSeconds: settings.ttlMinutes * 60)
             request.livePreview = livePreview
@@ -399,10 +401,13 @@ extension Studio {
                 && (mode == .dryRun || mode == .companion)
             request.maxTokens = settings.maxTokens
             request.maxRetries = settings.maxRetries
-            if !local, let decision = settings.decision {
-                request.decision = try await provider(decision, settings: settings)
+            request = try await ProviderAccess.configure(
+                request, settings: settings, offline: local, credentials: credentials
+            ) {
+                !emergency && previous == cancellationGeneration && revision == policyRevision
+                    && connection == .online && (local || context == CommandScope(self))
             }
-            try request.applyCostLimit(settings.maxCostUsd)
+            let selected = request.provider
             guard !emergency, previous == cancellationGeneration, revision == policyRevision,
                 connection == .online, local || context == CommandScope(self),
                 !preferences.localOnly

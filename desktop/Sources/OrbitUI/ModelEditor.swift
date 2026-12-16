@@ -1,4 +1,5 @@
 import OrbitCore
+import OrbitKeychain
 import SwiftUI
 
 struct ModelEditor: View {
@@ -59,12 +60,13 @@ struct ModelEditor: View {
                     Button("Save") { save() }
                         .disabled(
                             key.isEmpty || destination.isEmpty || editingEndpoint != profile.endpoint
-                                || studio.isTesting)
+                                || studio.isTesting || studio.credentials.changing)
                     Button("Remove…") {
                         reviewedAccount = account; remove = true
-                    }.disabled(studio.isTesting)
+                    }.disabled(studio.isTesting || studio.credentials.changing)
                 }
                 if let feedback { Text(feedback).font(.callout).foregroundStyle(.secondary) }
+                if includeDecision { CredentialReuse(studio: studio) }
                 Toggle("Model accepts images", isOn: $studio.preferences.activeProfile.vision)
                 Toggle("Stream responses", isOn: $studio.preferences.activeProfile.stream)
                 Toggle(
@@ -96,6 +98,7 @@ struct ModelEditor: View {
                 }
             }
             if includeDecision {
+                if kind == .apple || kind == .mock { CredentialReuse(studio: studio) }
                 Divider()
                 Picker("Decision model", selection: $studio.preferences.decision) {
                     Text("Off · single model").tag(ProviderKind?.none)
@@ -110,6 +113,7 @@ struct ModelEditor: View {
         }
         .onAppear { resetDraft() }
         .onChange(of: kind) { _, _ in resetDraft() }
+        .onChange(of: studio.credentials.revision) { _, _ in key = "" }
         .onDisappear { key = "" }
         .confirmationDialog("Remove this credential from Keychain?", isPresented: $remove) {
             Button("Remove credential", role: .destructive) {
@@ -119,8 +123,9 @@ struct ModelEditor: View {
                 }
                 let name = account
                 let provider = kind
+                studio.credentials.forget()
                 studio.run {
-                    try await studio.vault.remove(account: name)
+                    try await studio.credentials.remove(account: name)
                     studio.revokeProvider(provider)
                     feedback = "Credential removed."
                 }
@@ -163,10 +168,50 @@ struct ModelEditor: View {
         let credential = key.trimmingCharacters(in: .whitespacesAndNewlines)
         let name = account
         key = ""
+        studio.credentials.forget()
         studio.run {
-            try await studio.vault.save(credential, account: name)
+            try await studio.credentials.save(credential, account: name)
             feedback = "Credential saved in Keychain for this destination."
         }
+    }
+}
+
+struct CredentialReuse: View {
+    let studio: Studio
+
+    var body: some View {
+        @Bindable var session = studio.credentials
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Toggle("Reuse credentials for 10 minutes", isOn: $session.reuseEnabled)
+                    .disabled(studio.emergency || session.changing)
+                Spacer()
+                Button("Forget now") {
+                    studio.lockCredentials()
+                    studio.notify("Credential reuse is off. Running tasks keep their existing grants.")
+                }
+                .help("Clear the in-memory copies and turn off reuse. Keep Keychain items.")
+            }
+            Text(
+                "Reuse each key only for its provider and address. In-memory copies expire 10 minutes after the first lookup. Off at launch."
+            )
+            if session.retainedCount > 0 {
+                Label(
+                    session.retainedCount == 1 ? "1 credential in memory" : "2 credentials in memory",
+                    systemImage: "clock")
+            }
+            DisclosureGroup("Why does macOS ask again?") {
+                Text(
+                    "Allow Once covers one read. Always Allow lets this app read the item again. Use it only if you trust this copy of \(Brand.name) and expect \(Brand.bundleIdentifier).providers. Never grant access to all apps. Forget now leaves Keychain permissions and running tasks unchanged."
+                )
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 4)
+            }
+        }
+        .font(.callout)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(10)
+        .background(Ink.fill, in: RoundedRectangle(cornerRadius: 9))
     }
 }
 

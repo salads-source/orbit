@@ -61,7 +61,9 @@ public struct Profile: Codable, Equatable, Sendable {
         if kind == .mock { return nil }
         if kind == .apple { return OnDeviceModel.unavailable }
         if let issue = vendorProblem(kind: kind) { return issue }
-        if model.isEmpty || model.count > 256 || model.contains(where: \.isWhitespace) {
+        if model.isEmpty || model.unicodeScalars.count > 256
+            || model.unicodeScalars.contains(where: { $0.value < 33 || $0.properties.isWhitespace })
+        {
             return "Enter a model identifier in Models."
         }
         if !Self.validEndpoint(destination(kind)) {
@@ -78,22 +80,30 @@ public struct Profile: Codable, Equatable, Sendable {
         return nil
     }
 
-    public func configuration(_ kind: ProviderKind, key: String?, localOnly: Bool) throws -> Provider {
+    /// Validate both roles and their pricing before making any Keychain request.
+    package func prepared(_ kind: ProviderKind, localOnly: Bool) throws -> Provider {
         if kind == .mock { return .init() }
         if let message = problem(kind: kind, localOnly: localOnly) { throw UserIssue(message) }
         if kind == .apple {
             return Provider(kind: .apple, stream: true)
         }
-        if kind != .compatible && kind != .ollama && (key ?? "").isEmpty {
-            throw UserIssue("Add a credential in Models before using \(kind.title).")
-        }
         var provider = Provider(
             kind: kind, model: model, endpoint: endpoint.isEmpty ? nil : endpoint,
-            apiKey: key, allowRemote: !isLocal(kind), vision: vision, stream: stream)
+            allowRemote: !isLocal(kind), vision: vision, stream: stream)
         provider.structured = structured
         provider.options = options
         provider.inputUsdPerMillion = inputUsdPerMillion
         provider.outputUsdPerMillion = outputUsdPerMillion
+        return provider
+    }
+
+    public func configuration(_ kind: ProviderKind, key: String?, localOnly: Bool) throws -> Provider {
+        var provider = try prepared(kind, localOnly: localOnly)
+        if kind == .mock || kind == .apple { return provider }
+        if kind != .compatible && kind != .ollama && (key ?? "").isEmpty {
+            throw UserIssue("Add a credential in Models before using \(kind.title).")
+        }
+        provider.apiKey = key
         return provider
     }
 }

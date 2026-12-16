@@ -23,6 +23,7 @@ struct CommandScope: Equatable {
     let revision: Int
     let endpoints: [String]
     let generation: UUID
+    let credentialRevision: UUID
 
     @MainActor init(_ studio: Studio) {
         target = studio.target
@@ -43,5 +44,6 @@ struct CommandScope: Equatable {
         revision = studio.policyRevision
         endpoints = studio.remoteRecipients
         generation = studio.cancellationGeneration
+        credentialRevision = studio.credentials.revision
     }
 }

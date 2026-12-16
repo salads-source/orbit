@@ -41,6 +41,14 @@ public actor Vault {
     }
 
     private func check(_ status: OSStatus) throws {
+        if status == errSecUserCanceled {
+            throw UserIssue("Keychain access was cancelled. Retry when you’re ready.")
+        }
+        if status == errSecAuthFailed {
+            throw UserIssue(
+                "Keychain denied access. Check your Mac login password and the requested item before retrying."
+            )
+        }
         if status != errSecSuccess {
             throw UserIssue(
                 "Keychain operation failed (\(status)). Unlock your login Keychain and try again.")

@@ -71,6 +71,12 @@ public final class Studio {
     var damagedPreferences = false
     public var preferences: Preferences {
         didSet {
+            if oldValue.provider != preferences.provider
+                || oldValue.decision != preferences.decision || oldValue.profiles != preferences.profiles
+                || oldValue.localOnly != preferences.localOnly
+            {
+                credentials.forget()
+            }
             if !damagedPreferences, let defaults {
                 do {
                     defaults.set(try PreferencesArchive.encode(preferences), forKey: Self.preferencesKey)
@@ -171,7 +177,7 @@ public final class Studio {
     }
     public var config: EngineConfiguration
     @ObservationIgnored public var present: (Presentation) -> Void = { _ in }
-    @ObservationIgnored let vault = Vault()
+    @ObservationIgnored let credentials: CredentialSession
     @ObservationIgnored private let defaults: UserDefaults?
     @ObservationIgnored public lazy var client = EngineClient { [weak self] event in self?.receive(event)
     }
@@ -191,7 +197,8 @@ public final class Studio {
     @ObservationIgnored var awaitingSnapshot = Set<String>()
     @ObservationIgnored var statusTask: Task<Void, Never>?
 
-    public init(testDirectory: URL? = nil) {
+    public init(testDirectory: URL? = nil, credentials: CredentialSession = CredentialSession()) {
+        self.credentials = credentials
         let defaults: UserDefaults? = testDirectory == nil ? .standard : nil
         self.defaults = defaults
         var prefs = Preferences()
@@ -381,6 +388,7 @@ public final class Studio {
         reissues.removeAll()
         native.haltAll(revoke: emergency)
         if emergency {
+            lockCredentials()
             pickingDisplays = false
             displaySelection = nil
             if target.hasPrefix("display:") { selectTarget("demo") }
@@ -390,6 +398,12 @@ public final class Studio {
         pendingRemote = nil
         reviewId = nil
         present(.dismissConfirmation)
+    }
+
+    public func lockCredentials() {
+        credentials.lock()
+        pendingRemote = nil
+        confirmRemote = false
     }
 
     private func retireSession() {

@@ -9,6 +9,7 @@ import XCTest
 private final class TestItems: KeychainItems {
     var values: [String: Data] = [:]
     var locked = false
+    var readFailure: OSStatus?
 
     private func checkScope(_ query: [String: Any]) -> String? {
         XCTAssertEqual(query[kSecClass as String] as? String, kSecClassGenericPassword as String)
@@ -22,6 +23,7 @@ private final class TestItems: KeychainItems {
         XCTAssertEqual(query[kSecReturnData as String] as? Bool, true)
         XCTAssertEqual(query[kSecMatchLimit as String] as? String, kSecMatchLimitOne as String)
         guard let account = checkScope(query) else { return (errSecParam, nil) }
+        if let readFailure { return (readFailure, nil) }
         if locked { return (errSecInteractionNotAllowed, nil) }
         guard let data = values[account] else { return (errSecItemNotFound, nil) }
         return (errSecSuccess, data)
@@ -56,6 +58,21 @@ private final class TestItems: KeychainItems {
 }
 
 @MainActor final class VaultTests: XCTestCase {
+    func testPromptCancellationAndDenialUsePlainLanguageWithoutReturningCredentials() async {
+        for (status, expected) in [(errSecUserCanceled, "cancelled"), (errSecAuthFailed, "denied")] {
+            let items = TestItems()
+            items.readFailure = status
+            let vault = Vault(items: items)
+            do {
+                _ = try await vault.get("sensitive-account")
+                XCTFail("A rejected request was treated as a missing item")
+            } catch {
+                XCTAssertTrue(error.localizedDescription.contains(expected))
+                XCTAssertFalse(error.localizedDescription.contains("sensitive-account"))
+            }
+        }
+    }
+
     func testDestinationAndProviderIsolationReplacementAndDeletion() async throws {
         let vault = Vault(items: TestItems())
         var profile = Profile()
