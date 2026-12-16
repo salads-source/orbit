@@ -123,6 +123,7 @@ public struct NativeRequest: Codable, Sendable {
     public let action: Action?
     public let generation: Int?
     public let fingerprint: String?
+    public let approvalNonce: String?
     public let shareImage: Bool?
     public let image: String?
     public let width: Int?

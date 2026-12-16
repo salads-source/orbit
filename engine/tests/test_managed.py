@@ -194,3 +194,18 @@ async def test_disabling_detector_does_not_grant_local_access(app):
     await until(permitted, State.COMPLETED)
     assert "sample@example.invalid" in str(permitted.snapshot()["preview"])
     assert "PERSONAL" in permitted.snapshot()["preview"]["labels"]
+
+
+@pytest.mark.parametrize("complete", [False, True])
+async def test_explicit_revocation_retires_content_before_or_after_completion(app, complete):
+    task = await ask(app)
+    if complete:
+        await app.dispatch("approve", {"id": task.id, "nonce": task.proposal.nonce, "allow": True})
+        await until(task, State.COMPLETED)
+    assert task.snapshot()["preview"] is not None
+    await app.dispatch("revoke", {"id": task.id})
+    await app.dispatch("revoke", {"id": task.id})
+    assert task.grant.revoked and not task.history and not task.buffer.recent
+    assert task.state == (State.COMPLETED if complete else State.CANCELLED)
+    assert "Click Save" not in str(task.snapshot()) and "Save" not in str(task.snapshot())
+    assert not task.snapshot()["reusable"]

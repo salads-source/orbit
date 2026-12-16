@@ -82,14 +82,6 @@ public struct SettingsPanel: View {
             PermissionList(studio: studio)
             Divider()
             Toggle("Allow visual input in Companion", isOn: $studio.preferences.allowVisualInput)
-                .onChange(of: studio.preferences.allowVisualInput) { _, enabled in
-                    if !enabled {
-                        for task in studio.snapshot.tasks
-                        where task.mode == .companion && !task.state.isTerminal {
-                            studio.control(.revoke, task.id)
-                        }
-                    }
-                }
             Text(
                 "Visual input can move your pointer. It only runs in the assigned foreground window after your approval. Background agents never use it."
             )

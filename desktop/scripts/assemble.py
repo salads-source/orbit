@@ -79,6 +79,8 @@ def assemble(product: str, binary: Path, bundled: bool) -> None:
         copy(binary, contents / "MacOS" / product)
         if product == "Orbit":
             if bundled:
+                # Keep debug maps in .build. Linker object records embed absolute checkout paths.
+                run("/usr/bin/strip", "-S", contents / "MacOS" / product)
                 metadata["OrbitBundledRuntime"] = True
                 run(
                     ROOT / "engine/.venv/bin/python",

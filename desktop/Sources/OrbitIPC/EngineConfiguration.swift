@@ -16,17 +16,19 @@ public struct EngineConfiguration: Sendable {
     }
 
     public static func local(testDirectory: URL? = nil) -> Self {
-        let sourceRoot = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent()
         let configured = Bundle.main.object(forInfoDictionaryKey: "OrbitProjectRoot") as? String
         let bundled = Bundle.main.object(forInfoDictionaryKey: "OrbitBundledRuntime") as? Bool == true
         let resources =
             Bundle.main.resourceURL ?? Bundle.main.bundleURL.appendingPathComponent("Contents/Resources")
-        let root =
-            bundled
-            ? resources.appendingPathComponent("OrbitRuntime")
-            : configured.map { URL(fileURLWithPath: $0) } ?? sourceRoot
+        let embedded = resources.appendingPathComponent("OrbitRuntime")
+        #if DEBUG
+            let fallback = URL(fileURLWithPath: #filePath)
+                .deletingLastPathComponent().deletingLastPathComponent()
+                .deletingLastPathComponent().deletingLastPathComponent()
+        #else
+            let fallback = embedded
+        #endif
+        let root = bundled ? embedded : configured.map { URL(fileURLWithPath: $0) } ?? fallback
         let python = root.appendingPathComponent("engine/.venv/bin/python")
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let data =

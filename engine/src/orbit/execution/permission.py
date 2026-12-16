@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from secrets import token_hex
 from time import monotonic, time
@@ -24,14 +25,37 @@ class Proposal:
     description: str
     nonce: str
     expires: float
+    wall_deadline: float
 
     @classmethod
     def issue(cls, action: Action, signature: str, version: int, description: str) -> Proposal:
-        return cls(action, signature, version, description, token_hex(24), monotonic() + 90)
+        return cls(
+            action, signature, version, description, token_hex(24), monotonic() + 90, time() + 90
+        )
+
+    @property
+    def expired(self) -> bool:
+        return monotonic() >= self.expires or time() >= self.wall_deadline
 
 
 def capabilities(spec: Run, available: frozenset[str]) -> frozenset[str]:
     verbs = available | {"finish", "ask_user", "wait", "read", "extract"}
+    if spec.target.startswith("native:"):
+        if not spec.allow_visual_input:
+            verbs -= {"double_click", "drag"}
+        if not spec.policy.share_image:
+            verbs -= {"drag"}
+        if spec.policy.masks or spec.policy.hidden_ids:
+            verbs -= {"press", "drag"}
+        if spec.mode == "background":
+            verbs -= {
+                "highlight",
+                "open_application",
+                "focus_window",
+                "press",
+                "drag",
+                "double_click",
+            }
     return verbs & READ if spec.mode == "guide" or spec.read_only else verbs
 
 
@@ -62,7 +86,47 @@ class PermissionEvaluator:
             )
         if a.action not in capabilities(self.spec, available):
             raise Denied("This action is unavailable for this target or mode.")
+        if (
+            a.action not in READ
+            and (self.spec.target == "web" or self.spec.target.startswith("chrome:"))
+            and not view.get("origin")
+        ):
+            raise Denied("The destination is hidden. Review the site before changing it.")
         t = a.target
+        if a.action == "press":
+            if self.spec.target.startswith("native:"):
+                if t or (a.value or "").lower() not in {
+                    "return",
+                    "enter",
+                    "tab",
+                    "escape",
+                    "space",
+                    "arrowleft",
+                    "left",
+                    "arrowright",
+                    "right",
+                    "arrowup",
+                    "up",
+                    "arrowdown",
+                    "down",
+                    "cmd+a",
+                    "cmd+f",
+                    "cmd+=",
+                    "cmd++",
+                    "cmd+-",
+                    "cmd+shift+]",
+                    "cmd+shift+[",
+                }:
+                    raise Denied("Choose a supported shortcut for the focused application window.")
+            elif (
+                not t
+                or t.type != "element"
+                or a.value
+                not in {"Enter", "Escape", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"}
+            ):
+                raise Denied("Choose a visible browser control and a supported key.")
+        if a.action == "scroll" and t and not self.spec.target.startswith("native:"):
+            raise Denied("Browser scrolling applies to the assigned viewport.")
         if t and t.type == "element":
             if not any(t.id == e["id"] for e in view["elements"]):
                 raise Denied("The element is hidden, ambiguous or no longer visible.")
@@ -77,6 +141,7 @@ class PermissionEvaluator:
         if t and t.type == "point":
             if (
                 self.spec.mode not in {"dry_run", "companion"}
+                or not self.spec.allow_visual_input
                 or not view.get("image")
                 or t.x is None
                 or t.y is None
@@ -93,8 +158,22 @@ class PermissionEvaluator:
                 raise Denied("The point is protected.")
         if a.action == "press" and (self.spec.policy.masks or self.spec.policy.hidden_ids):
             raise Denied("Use an explicit visible control while masks are active.")
-        if a.action == "drag" and (view.get("masked_regions") or self.spec.policy.hidden_ids):
-            raise Denied("A drag could cross a protected area.")
+        if a.action == "drag":
+            if not self.spec.allow_visual_input or not view.get("image"):
+                raise Denied("Dragging requires a permitted visual preview.")
+            if view.get("masked_regions") or self.spec.policy.hidden_ids:
+                raise Denied("A drag could cross a protected area.")
+            try:
+                x, y = (float(v) for v in (a.value or "").split(","))
+            except ValueError:
+                raise Denied("The drag endpoint needs two coordinates.") from None
+            if not (
+                math.isfinite(x)
+                and math.isfinite(y)
+                and 0 <= x < view["width"]
+                and 0 <= y < view["height"]
+            ):
+                raise Denied("The drag must end inside the authorised view.")
         if a.action == "navigate":
             try:
                 origin = web_origin(a.value or "")
@@ -102,12 +181,6 @@ class PermissionEvaluator:
                 raise Denied("Invalid destination.") from None
             if origin != view.get("origin"):
                 raise Denied("Navigation would leave the assigned website.")
-        if (
-            a.action == "press"
-            and self.spec.mode == "background"
-            and (a.value or "").lower().startswith(("cmd", "ctrl", "alt", "meta"))
-        ):
-            raise Denied("Global shortcuts are unavailable in background mode.")
 
     def review(self, action: Action) -> bool:
         # The isolated, intercepted demo origin is the only auto-write environment.

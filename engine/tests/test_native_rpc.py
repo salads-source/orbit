@@ -17,6 +17,7 @@ async def test_native_scope_and_review_before_mutation():
         task = await client.call("start", goal="Open selected app", mode="companion", target=target)
         opened = False
         approved = False
+        held_nonce = None
         async with asyncio.timeout(8):
             while True:
                 packet = json.loads(await client.r.readline())
@@ -41,6 +42,7 @@ async def test_native_scope_and_review_before_mutation():
                         }
                     elif p["operation"] == "execute":
                         assert approved and not opened
+                        assert held_nonce and p["approval_nonce"] == held_nonce
                         assert p["action"]["action"] == "open_application"
                         assert p["action"]["target"]["id"] == "org.orbit.fixture"
                         assert p["generation"] == 0 and p["fingerprint"] == "absent"
@@ -60,6 +62,8 @@ async def test_native_scope_and_review_before_mutation():
                     if not status["confirmation"]:
                         assert status["state"] not in {"FAILED", "PAUSED"}
                         continue
+                    assert status["confirmation"]["verb"] == "open_application"
+                    held_nonce = status["confirmation"]["nonce"]
                     approved = True
                     method = "approve"
                     params = {

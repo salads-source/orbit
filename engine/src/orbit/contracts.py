@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Literal, Protocol, Self
+from typing import Annotated, Literal, Protocol, Self, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -113,6 +113,35 @@ class Action(Strict):
 
     @model_validator(mode="after")
     def validate_arguments(self) -> Self:
+        if not self.expected_result.strip() or not self.observation_id.strip():
+            raise ValueError("Missing evidence or observation")
+        if self.value is not None and self.action in {
+            "click",
+            "double_click",
+            "focus_window",
+            "highlight",
+            "wait",
+            "read",
+            "extract",
+        }:
+            raise ValueError("This action takes no value")
+        if self.target:
+            if self.action in {"ask_user", "finish", "wait", "navigate", "focus_window"}:
+                raise ValueError("This action takes no control target")
+            if self.target.type == "application" and self.action != "open_application":
+                raise ValueError("Use an application reference only to open an application")
+            if self.target.type == "point" and self.action not in {
+                "click",
+                "double_click",
+                "drag",
+                "highlight",
+            }:
+                raise ValueError("This action needs a stable element")
+            if self.action == "open_application" and (
+                self.target.type != "application"
+                or (self.value is not None and self.value != self.target.id)
+            ):
+                raise ValueError("Conflicting application references")
         if self.action in {"click", "double_click", "type", "select", "highlight", "drag"}:
             if not self.target or self.target.type == "application":
                 raise ValueError("Missing UI reference")
@@ -144,6 +173,15 @@ class ExecutionBackend(Protocol):
     def capabilities(self) -> frozenset[str]: ...
     async def execute(self, action: Action, generation: int, fingerprint: str) -> Receipt: ...
     async def close(self) -> None: ...
+
+
+@runtime_checkable
+class ReviewedBackend(Protocol):
+    """A second execution gate can check the desktop's single-use review token."""
+
+    async def execute_reviewed(
+        self, action: Action, generation: int, fingerprint: str, nonce: str
+    ) -> Receipt: ...
 
 
 class Backend(ObservationBackend, ExecutionBackend, Protocol):

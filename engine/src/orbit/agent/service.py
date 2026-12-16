@@ -186,10 +186,12 @@ class Service:
 
     def task_control(self, method: str, p: Ref) -> None:
         pool = self.pool
-        if method == "forget_context":
+        if method in {"forget_context", "revoke"}:
             task = pool.tasks.get(p.id)
             if task and task.state not in TERMINAL:
-                raise Fault("Use the privacy editor or revoke this active task.")
+                if method == "forget_context":
+                    raise Fault("Use the privacy editor or revoke this active task.")
+                pool.revoke(task)
             withdraw(pool, p.id)
             if task:
                 task.forget_context()
@@ -242,10 +244,6 @@ class Service:
             pool.halt(t)
         elif method == "resume":
             pool.resume(t)
-        elif method == "revoke":
-            withdraw(pool, t.id)
-            t.forget_context()
-            pool.revoke(t)
         elif method == "cancel":
             pool.halt(t, "Cancelled", True)
         elif method == "intervene":

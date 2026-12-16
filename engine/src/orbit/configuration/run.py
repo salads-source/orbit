@@ -31,6 +31,7 @@ class Run(Strict):
     max_tokens: int = Field(default=100000, ge=1, le=2000000)
     max_cost_usd: float | None = Field(default=None, gt=0, le=100000)
     read_only: bool = False
+    allow_visual_input: bool = False
     labels: list[Label] = Field(default=["PUBLIC"], max_length=5)
     external_labels: list[Label] = Field(default=["PUBLIC"], max_length=5)
 
@@ -52,6 +53,10 @@ class Run(Strict):
         ):
             raise ValueError("A task cost limit requires both prices for all model providers")
         family = self.target.partition(":")[0]
+        if self.allow_visual_input and (
+            family != "native" or self.mode not in {"companion", "dry_run"}
+        ):
+            raise ValueError("Visual input requires a native companion target")
         if family == "display" and (
             self.policy.allowed_targets != [self.target]
             or self.policy.allowed_origins

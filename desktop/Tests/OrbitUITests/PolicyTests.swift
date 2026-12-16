@@ -5,6 +5,27 @@ import XCTest
 @testable import OrbitUI
 
 @MainActor final class PolicyTests: XCTestCase {
+    func testRestrictionChangeInvalidatesPendingGrantsAndResetsExternalConsent() throws {
+        let studio = Studio(testDirectory: URL(fileURLWithPath: "/tmp"))
+        let message = """
+            {"tasks":[],"bindings":[{"id":"b","origin":"https://fixture.test","tab_id":1,"window_id":2}],
+            "browser_connected":true,"stopped":false,"max_concurrency":2}
+            """
+        studio.snapshot = try Wire.decode(Snapshot.self, Data(message.utf8))
+        XCTAssertEqual(try studio.scope("chrome:b"), "https://fixture.test")
+        let revision = studio.policyRevision
+        studio.preferences.excludedApps.insert("com.google.Chrome.beta")
+        XCTAssertGreaterThan(studio.policyRevision, revision)
+        XCTAssertThrowsError(try studio.scope("chrome:b"))
+        studio.preferences.excludedApps = []
+        studio.preferences.sites = ["https://unrelated.test"]
+        XCTAssertThrowsError(try studio.scope("chrome:b"))
+        studio.preferences.localOnly = false
+        studio.externalLabels = ["PUBLIC", "PERSONAL"]
+        studio.preferences.localOnly = true
+        XCTAssertEqual(studio.externalLabels, ["PUBLIC"])
+    }
+
     func testAllowedScopesAreNarrowed() throws {
         let studio = Studio(testDirectory: URL(fileURLWithPath: "/tmp"))
         studio.address = "https://Example.test:443/report"

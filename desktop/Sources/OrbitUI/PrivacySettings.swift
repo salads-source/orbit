@@ -26,10 +26,6 @@ struct PrivacySettings: View {
                     set: {
                         if $0 {
                             studio.preferences.localOnly = true
-                            studio.externalLabels = ["PUBLIC"]
-                            for task in studio.snapshot.tasks where !task.state.isTerminal {
-                                studio.control(.revoke, task.id)
-                            }
                         } else {
                             confirmRemote = true
                         }
@@ -101,7 +97,6 @@ struct PrivacySettings: View {
                         }
                         studio.preferences.sites.insert(origin)
                         newOrigin = ""
-                        revokeUnlisted()
                     }
                 }
                 ForEach(studio.preferences.sites.sorted(), id: \.self) { site in
@@ -110,7 +105,6 @@ struct PrivacySettings: View {
                         Spacer()
                         Button("Remove") {
                             studio.preferences.sites.remove(site)
-                            revokeUnlisted()
                         }
                     }
                 }
@@ -153,19 +147,4 @@ struct PrivacySettings: View {
         }
     }
 
-    private func revokeUnlisted() {
-        let webHandlers = DisplaySafety.webHandlers
-        for task in studio.snapshot.tasks where !task.state.isTerminal {
-            if task.target.hasPrefix("native:"),
-                DisplaySafety.isBrowser(String(task.target.dropFirst(7)), registered: webHandlers)
-            {
-                studio.control(.revoke, task.id)
-                continue
-            }
-            guard let origin = studio.activeScopes[task.id], origin.hasPrefix("http"),
-                !studio.preferences.sites.contains(origin)
-            else { continue }
-            studio.control(.revoke, task.id)
-        }
-    }
 }

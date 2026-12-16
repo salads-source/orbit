@@ -80,7 +80,12 @@ class Task(Lifecycle):
     def snapshot(self) -> dict[str, Any]:
         proposal = None
         if self.proposal and self.state == State.WAITING_FOR_USER:
-            proposal = {"nonce": self.proposal.nonce, "description": self.proposal.description}
+            proposal = {
+                "nonce": self.proposal.nonce,
+                "description": self.proposal.description,
+                "verb": self.proposal.action.action,
+                "expires_at": self.proposal.wall_deadline,
+            }
         metrics = {
             **self.stats,
             **self.filter.metrics,

@@ -22,7 +22,7 @@ test: test-engine
 	npm --prefix extension test
 	$(SWIFT) test
 
-test-integration:
+test-integration: fixture-desktop
 	npm --prefix extension run build
 	cd engine && .venv/bin/python -m pytest -q -m integration
 	$(SWIFT) test -Xswiftc -DORBIT_ENGINE_TEST --filter EngineIntegrationTests
@@ -35,12 +35,14 @@ lint:
 	$(PY) -I bridge/native_messaging/schemas.py --check
 	npm --prefix extension run lint
 	cd desktop && xcrun swift-format lint --strict -r Sources Tests Package.swift
+	xcrun swift-format lint --strict -r fixtures/desktop desktop/scripts/icon.swift
 
 format:
 	$(RUFF) check --fix $(PYDIRS)
 	$(RUFF) format $(PYDIRS)
 	npm --prefix extension run format
 	cd desktop && xcrun swift-format format -i -r Sources Tests Package.swift
+	xcrun swift-format format -i -r fixtures/desktop desktop/scripts/icon.swift
 
 schemas:
 	$(PY) -I scripts/schemas.py
@@ -79,6 +81,6 @@ test-package:
 	$(PY) -I -B scripts/check_package.py
 
 archive: package
-	$(MAKE) test-package
 	/usr/bin/ditto -c -k --keepParent build/Orbit.app build/Orbit-macOS-arm64.zip
 	/usr/bin/unzip -tq build/Orbit-macOS-arm64.zip
+	$(PY) -I -B scripts/check_package.py --archive

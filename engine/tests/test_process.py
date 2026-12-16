@@ -48,16 +48,16 @@ class Client:
 
 
 @asynccontextmanager
-async def child():
+async def child(*, engine: Path = ROOT, python: str | Path = sys.executable):
     with tempfile.TemporaryDirectory(dir="/tmp") as directory:
         root = Path(directory)
         path = root / "control.sock"
         proc = await asyncio.create_subprocess_exec(
-            sys.executable,
+            python,
             "-I",
             "-B",
             "-u",
-            str(ROOT / "launch.py"),
+            str(engine / "launch.py"),
             "--socket",
             str(path),
             "--data",

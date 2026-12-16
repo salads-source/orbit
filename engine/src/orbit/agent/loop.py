@@ -15,7 +15,7 @@ from uuid import uuid4
 from orbit.agent.state import State
 from orbit.agent.task import Task
 from orbit.concurrency.resources import Coordinator
-from orbit.contracts import Action, RawView, Receipt, Stale, TargetLost
+from orbit.contracts import Action, RawView, Receipt, ReviewedBackend, Stale, TargetLost
 from orbit.execution.permission import READ, Denied, Proposal, capabilities, describe
 from orbit.execution.verification import includes_text
 from orbit.observation.buffer import Frame
@@ -114,7 +114,7 @@ class Runner:
             return
         if pending:
             if (
-                monotonic() >= pending.expires
+                pending.expired
                 or frame.signature != pending.signature
                 or frame.version != pending.version
             ):
@@ -174,7 +174,7 @@ class Runner:
         if t.attempts.count(key) >= 2:
             raise Denied("No further progress. Give a different instruction.")
         t.attempts.append(key)
-        await self.dispatch(t, frame, action, confirmed=pending is not None)
+        await self.dispatch(t, frame, action, review=pending)
 
     @staticmethod
     def finish(t: Task, current: Frame, summary: str) -> None:
@@ -231,8 +231,16 @@ class Runner:
                 a = await t.planner.plan(t.goal, frame.view, list(t.context))
         return a
 
-    async def dispatch(self, t: Task, frame: Frame, a: Action, *, confirmed: bool) -> None:
+    async def dispatch(self, t: Task, frame: Frame, a: Action, *, review: Proposal | None) -> None:
         write = a.action not in READ
+        if t.grant.review(a) and (
+            not review
+            or review.action != a
+            or review.signature != frame.signature
+            or review.version != frame.version
+            or review.expired
+        ):
+            raise Denied("No current approval for this exact action.")
         resources = [t.resource]
         if write and t.spec.mode == "companion":
             resources.extend(("keyboard", "pointer", "foreground"))
@@ -244,6 +252,8 @@ class Runner:
             if frame.signature != current.signature or frame.view != current.view:
                 raise Stale("The visible controls changed")
             t.grant.validate(a, current.view, t.backend.capabilities)
+            if review and review.expired:
+                raise Stale("Approval expired during revalidation")
             with timing(t, "dispatch_ms"):
                 t.move(State.EXECUTING, "Executing " + a.action.replace("_", " "))
                 action_id = uuid4().hex
@@ -255,6 +265,8 @@ class Runner:
                 t.grant.check()
             t.in_flight = write
             try:
+                if review and review.expired:
+                    raise Stale("Approval expired before dispatch")
                 if a.action == "wait":
                     t.move(State.WAITING_FOR_EVENT, "Waiting for a change")
                     with timing(t, "event_wait_ms"):
@@ -275,15 +287,20 @@ class Runner:
                                     task_id=t.id,
                                     target=t.spec.target,
                                     origin=current.view["origin"],
-                                    confirmed=confirmed,
+                                    confirmed=review is not None,
                                 )
                             }
                         )
                     try:
                         with timing(t, "application_ms"):
-                            result = await t.backend.execute(
-                                execute, current.generation, current.fingerprint
-                            )
+                            if write and review and isinstance(t.backend, ReviewedBackend):
+                                result = await t.backend.execute_reviewed(
+                                    execute, current.generation, current.fingerprint, review.nonce
+                                )
+                            else:
+                                result = await t.backend.execute(
+                                    execute, current.generation, current.fingerprint
+                                )
                     finally:
                         del execute
             except Stale:

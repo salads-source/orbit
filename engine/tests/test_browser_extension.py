@@ -21,7 +21,6 @@ from orbit.browser.wire import EXTENSION_ORIGIN, web_origin
 from orbit.contracts import Action, RawView, Stale, Target, TargetLost, Verb
 
 ROOT = Path(__file__).resolve().parents[2]
-EXTENSION = ROOT / "extension" / "dist"
 SITE = "https://desk.orbit.invalid"
 pytestmark = pytest.mark.integration
 
@@ -100,17 +99,26 @@ class Chrome:
 
 
 @asynccontextmanager
-async def chrome(hub: BrowserHub, path: Path, profile: Path) -> AsyncIterator[Chrome]:
+async def chrome(
+    hub: BrowserHub,
+    path: Path,
+    profile: Path,
+    *,
+    runtime: Path = ROOT,
+    python: str | Path = sys.executable,
+) -> AsyncIterator[Chrome]:
     """Use the caller's running browser hub. Only a new, empty profile is accepted."""
     if await asyncio.to_thread(lambda: profile.exists() and any(profile.iterdir())):
         raise ValueError("Use an empty, temporary Chrome profile.")
-    assert (EXTENSION / "background/service.js").is_file(), "Run npm --prefix extension run build."
+    assert (runtime / "extension/dist/background/service.js").is_file(), (
+        "Build the extension first."
+    )
     exported = profile.parent / (profile.name + " unpacked")
     process = await asyncio.create_subprocess_exec(
-        sys.executable,
+        python,
         "-I",
         "-B",
-        str(ROOT / "bridge" / "native_messaging" / "register.py"),
+        str(runtime / "bridge" / "native_messaging" / "register.py"),
         "--socket",
         str(path),
         "--user-data-dir",

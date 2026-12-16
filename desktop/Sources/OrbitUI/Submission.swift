@@ -38,12 +38,6 @@ extension Studio {
             else { return }
             if exclude {
                 self.preferences.excludedApps.insert(bundle)
-                for task in self.snapshot.tasks
-                where !task.state.isTerminal
-                    && (task.target == "native:" + bundle || task.target.hasPrefix("display:"))
-                {
-                    self.control(.revoke, task.id)
-                }
             } else if bundle != Brand.bundleIdentifier && !self.preferences.excludedApps.contains(bundle)
             {
                 self.applicationURL = url
@@ -106,6 +100,9 @@ extension Studio {
         }
         let origin: String
         if target.hasPrefix("chrome:") {
+            guard !preferences.excludesChrome else {
+                throw UserIssue("Chrome is excluded in Privacy. Assigned tabs cannot be observed.")
+            }
             guard let binding = snapshot.bindings.first(where: { $0.target == target }) else {
                 throw UserIssue("This Chrome tab is no longer assigned. Assign it again in Chrome.")
             }
@@ -203,7 +200,7 @@ extension Studio {
                     || (scope?.hasPrefix("display:") == true && task.target.hasPrefix("native:"))
                     || (scope?.hasPrefix("http") == true && task.target.hasPrefix("native:")))
             guard matching || differentProjection else { continue }
-            if task.state == .completed {
+            if task.state.isTerminal {
                 let reference = Forget(id: task.id)
                 run { [self] in
                     _ = try await client.call("forget_context", reference, as: Empty.self)
@@ -324,6 +321,13 @@ extension Studio {
                 guard let chosen, target == "native:" + chosen.bundle, AXIsProcessTrusted() else {
                     throw UserIssue("Choose an application and allow Accessibility in Permissions.")
                 }
+                if mode == .background
+                    && DisplaySafety.isBrowser(
+                        chosen.bundle, registered: DisplaySafety.webHandlers)
+                {
+                    throw UserIssue(
+                        "Assign a Chrome tab for background work. A browser window can switch tabs.")
+                }
             }
             if target.hasPrefix("display:") {
                 guard let display, display.target == target, display == displaySelection,
@@ -348,6 +352,9 @@ extension Studio {
                 }
             }
             request.maxSteps = settings.maxSteps
+            request.allowVisualInput =
+                target.hasPrefix("native:") && settings.allowVisualInput
+                && (mode == .dryRun || mode == .companion)
             request.maxTokens = settings.maxTokens
             request.maxRetries = settings.maxRetries
             if !local, let decision = settings.decision {

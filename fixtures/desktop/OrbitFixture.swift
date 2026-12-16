@@ -15,7 +15,8 @@ final class OrbitFixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     let app = NSApplication.shared
     let delegate = OrbitFixture()
     app.delegate = delegate
-    _ = app.setActivationPolicy(.regular)
+    _ = app.setActivationPolicy(
+      CommandLine.arguments.contains("--fixture-api") ? .accessory : .regular)
     withExtendedLifetime(delegate) { app.run() }
   }
 
@@ -63,6 +64,11 @@ final class OrbitFixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
       secret.widthAnchor.constraint(equalTo: column.widthAnchor),
     ])
     window.minSize = NSSize(width: 390, height: 340)
+    if CommandLine.arguments.contains("--fixture-api") {
+      window.orderFront(nil)
+      startFixtureAPI()
+      return
+    }
     window.makeKeyAndOrderFront(nil)
     window.makeFirstResponder(search)
     if CommandLine.arguments.contains("--self-test") {

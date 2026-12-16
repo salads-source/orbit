@@ -20,6 +20,8 @@ The debug app expects this checkout and its virtual environment to stay in place
 4. Choose **Run offline demo**. The engine uses a fresh browser context for a real search of the synthetic page. The verified activity should end with **Results for Orbit**.
 5. Open **Agents** and select the run. Inspect **Activity**, **What Orbit sees** and **Performance**. Under **Diagnostics**, open **Action journal** for resource versions and verification outcomes.
 
+If required text arrives after the last verified action, use **Recheck required text** beside the waiting task. This observes the target again without replaying the action. Give a new instruction explicitly if you want more work.
+
 If you skipped setup, use **Settings → General → Show onboarding again**. **New Agent** starts on the offline demo. A new command can use the configured planner. Use **Preview target with offline mock** in the hand menu when you need a local preview regardless of planner choice.
 
 ## Command bar and agents
@@ -63,7 +65,7 @@ The offline text demonstration and browser targeting do not need desktop capture
 
 ## Privacy and observation
 
-- A selected native app is narrowed to one pinned window. Use the window picker or choose **Pin current window at start**. If that window closes or the app restarts, select it again. Native background tasks use scoped Accessibility operations only. Visual clicks, dragging and keyboard shortcuts require Companion. Point-based input also requires **Allow visual input in Companion**. A foreground action must pass focus and target checks.
+- A selected native app is narrowed to one pinned window. Use the window picker or choose **Pin current window at start**. If that window closes or the app restarts, select it again. Native background tasks use scoped Accessibility operations only. A recognised browser window is ineligible for native Background mode. Assign a Chrome tab for background work. Excluding Chrome also blocks new tab tasks and retires existing tab observations. Visual clicks, dragging and keyboard shortcuts require Companion. Point-based input also requires **Allow visual input in Companion**. A foreground action must pass focus and target checks.
 - **Choose displays…** authorizes only the selected apps' current eligible windows on one display or all displays. Orbit passes explicit window IDs to [ScreenCaptureKit](https://developer.apple.com/documentation/screencapturekit/sccontentfilter/init%28display%3Aincluding%3A%29). Other regions stay black. It excludes the desktop, menu bar, Orbit, excluded apps and recognized browsers. Covered parts of included windows can appear. New windows never inherit the grant.
 - Display observation supports local Guide and Dry run only. Even with images off, Orbit captures the selected windows locally to produce text with Apple Vision. Changing display geometry, hiding or moving a selected window, revoking access or encountering a conflicting mask can invalidate the selection. Choose displays again. Mirrored layouts with overlapping coordinates are rejected. A composite of multiple displays is sampled sequentially.
 - **Include sanitised images** is off by default. When on, new tasks may send images after local filtering to the selected model. Review images locally first. If OCR cannot validate an image or the transport size is exceeded, Orbit can withhold the image or stop observation. OCR and pattern rules can miss sensitive content. An app can embed web content without registering as a browser. Include only windows you trust.
@@ -95,6 +97,8 @@ make fixture-desktop
 ```
 
 The integration suite uses scratch databases, a disposable Chrome profile and synthetic display pixels. It suspends one isolated test interpreter to exercise the 750 ms stop acknowledgement timeout and verifies a fresh launch. The UI smoke test builds the debug app and writes only its own rendered content to `build/ui-check/`. It checks onboarding, keyboard focus, a synthetic Return, display permission fallback, synthetic transcript handling, real isolated browser execution, local OCR, black pixels, semantic masking, workflow replay, reviewed file changes, preview retirement and two local Escape events. It never requests system access. The fixture self-test exercises AppKit controls in the fixture process.
+
+The [AppKit integration test](../engine/tests/test_appkit.py) opens the actual fixture, reads its three permitted controls, enters a query, presses the button and verifies the displayed answer through the fixture's own [test API](../fixtures/desktop/FixtureAPI.swift). Only a test invocation with `--fixture-api` reads this private pipe. It has no system input privileges, caller-selected application path or access to other windows. A separate check covers the production cross-process Accessibility implementation.
 
 Run the following manual checks on a Mac when you want to verify capabilities gated by system consent.
 

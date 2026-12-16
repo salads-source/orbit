@@ -1,0 +1,54 @@
+import OrbitCapture
+import OrbitCore
+import OrbitIPC
+
+extension Preferences {
+    var excludesChrome: Bool {
+        excludedApps.contains { bundle in
+            let value = bundle.lowercased()
+            return value == "com.google.chrome" || value.hasPrefix("com.google.chrome.")
+                || value == "org.chromium.chromium"
+        }
+    }
+}
+
+@MainActor extension Studio {
+    /// Apply changes at the settings boundary, even when the original pane is gone.
+    /// Withdrawals cover completed observations and in-flight task submissions.
+    func enforceRestrictions(previous: Preferences) {
+        let sitesChanged = previous.sites != preferences.sites
+        let excluded = preferences.excludedApps.subtracting(previous.excludedApps)
+        let local = !previous.localOnly && preferences.localOnly
+        let revokeVisual = previous.allowVisualInput && !preferences.allowVisualInput
+        guard sitesChanged || !excluded.isEmpty || local || revokeVisual else { return }
+        policyRevision += 1
+        guard connection == .online else { return }
+        if sitesChanged || (!previous.excludesChrome && preferences.excludesChrome) {
+            run { [self] in _ = try await client.call("end_learning", Empty(), as: Empty.self) }
+        }
+        let handlers = sitesChanged && !isTesting ? DisplaySafety.webHandlers : []
+        for task in snapshot.tasks {
+            let target = task.target
+            var revoke = false
+            if target.hasPrefix("native:") {
+                let bundle = String(target.dropFirst(7))
+                revoke =
+                    excluded.contains(bundle)
+                    || (sitesChanged && DisplaySafety.isBrowser(bundle, registered: handlers))
+            } else if target.hasPrefix("display:") {
+                revoke = !excluded.isEmpty
+            } else if target == "web" || target.hasPrefix("chrome:") {
+                let scope = activeScopes[task.id] ?? task.preview?["origin"]?.string ?? ""
+                revoke =
+                    (target.hasPrefix("chrome:") && preferences.excludesChrome)
+                    || (sitesChanged && !preferences.sites.contains(scope))
+            }
+            if !task.state.isTerminal {
+                let endpoints = remoteEndpoints[task.id]
+                let mayUseRemote = endpoints.map { !$0.isEmpty } ?? true
+                revoke = revoke || (local && mayUseRemote) || (revokeVisual && task.mode == .companion)
+            }
+            if revoke { control(.revoke, task.id) }
+        }
+    }
+}

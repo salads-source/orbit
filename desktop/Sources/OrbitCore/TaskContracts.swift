@@ -91,6 +91,7 @@ public struct Policy: Codable, Sendable, Equatable {
 }
 
 public struct Start: Encodable, Sendable {
+    public var allowVisualInput = false
     public var maxCostUsd: Double? = nil
     public var verifyText: String? = nil
     public var labels: [String] = ["PUBLIC"]
@@ -158,6 +159,15 @@ public struct TabBinding: Codable, Sendable, Identifiable, Equatable {
 public struct Confirmation: Codable, Sendable {
     public let nonce: String
     public let description: String
+    public let verb: Action.Verb
+    public let expiresAt: Double
+
+    public init(nonce: String, description: String, verb: Action.Verb, expiresAt: Double) {
+        self.nonce = nonce
+        self.description = description
+        self.verb = verb
+        self.expiresAt = expiresAt
+    }
 }
 
 public struct Agent: Codable, Sendable, Identifiable {

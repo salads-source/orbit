@@ -81,7 +81,9 @@ public final class Studio {
             if oldValue.localOnly != preferences.localOnly && preferences.localOnly {
                 cancelVoice()
                 appleSpeechNetwork = false
+                externalLabels = ["PUBLIC"]
             }
+            enforceRestrictions(previous: oldValue)
             if oldValue.appearance != preferences.appearance { present(.appearanceChanged) }
             if oldValue.commandShortcut != preferences.commandShortcut
                 || oldValue.voiceShortcut != preferences.voiceShortcut
@@ -429,7 +431,14 @@ public final class Studio {
             snapshot.tasks.first(where: { $0.id == task.id })?.confirmation?.nonce == confirmation.nonce
         else { return }
         if task.id == reviewId { dismissReview() }
-        if allow { native.permit(task.id) }
+        if allow {
+            guard confirmation.expiresAt > Date().timeIntervalSince1970 else {
+                control(.pause, task.id)
+                notify("Approval expired. Resume for a new proposal.")
+                return
+            }
+            native.permit(task.id, confirmation)
+        }
         run { [self] in
             do { try await client.approve(id: task.id, nonce: confirmation.nonce, allow: allow) } catch {
                 native.halt(task.id); throw error

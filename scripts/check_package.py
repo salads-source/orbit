@@ -1,14 +1,92 @@
 """Run a copied, sealed local release from a temporary directory with spaces."""
 
+import argparse
+import asyncio
 import json
+import mmap
 import os
 import plistlib
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "build/Orbit.app"
+ARCHIVE = ROOT / "build/Orbit-macOS-arm64.zip"
+
+
+async def browser_check(root: Path, runtime: Path, python: Path) -> None:
+    """Reuse test clients only. All deployed components come from the relocated release."""
+    sys.path[:0] = [str(ROOT / "engine/tests"), str(ROOT / "engine/src")]
+    from orbit.browser import BrowserHub
+    from test_browser_extension import chrome
+    from test_process import child
+
+    async with asyncio.timeout(55), child(engine=runtime / "engine", python=python) as client:
+        async with chrome(
+            BrowserHub(),
+            client.path.with_name("browser.sock"),
+            root / "Empty Chrome Profile",
+            runtime=runtime,
+            python=python,
+        ) as browser:
+            site = await browser.selected()
+            reply = await browser.send({"type": "assign", "site": site})
+            if not reply["connected"] or reply["message"]:
+                raise RuntimeError("The release extension could not attach its private test host")
+            other = await browser.window()
+            await other.bring_to_front()
+            await other.locator("#search").fill("OTHER-WINDOW")
+            async with asyncio.timeout(6):
+                targets = (await client.call("snapshot"))["bindings"]
+                while not targets:
+                    event = json.loads(await client.r.readline())
+                    if event.get("method") == "event":
+                        targets = event["params"]["snapshot"]["bindings"]
+            if len(targets) != 1 or targets[0]["tab_id"] != site["tabId"]:
+                raise RuntimeError("Unexpected release browser binding")
+            task = await client.call(
+                "start",
+                mode="background",
+                target="chrome:" + targets[0]["id"],
+                goal="Click Mark as read",
+                verify_text="Message read",
+            )
+            reviewed = False
+            async with asyncio.timeout(14):
+                while True:
+                    state = (await client.call("snapshot"))["tasks"][0]
+                    if state["id"] != task["id"] or "OTHER-WINDOW" in str(state):
+                        raise RuntimeError("The release task changed assignment")
+                    if state["state"] == "COMPLETED":
+                        break
+                    if state["state"] == "WAITING_FOR_USER":
+                        grant = state.get("confirmation")
+                        if (
+                            reviewed
+                            or not grant
+                            or grant["verb"] != "click"
+                            or "Mark as read" not in grant["description"]
+                            or site["origin"] not in grant["description"]
+                        ):
+                            raise RuntimeError("Unexpected release action")
+                        await client.call(
+                            "approve", id=task["id"], nonce=grant["nonce"], allow=True
+                        )
+                        reviewed = True
+                    if state["state"] in {"CANCELLED", "FAILED", "PAUSED"}:
+                        raise RuntimeError("Release browser action interrupted")
+                    await asyncio.sleep(0.04)
+            if (
+                not reviewed
+                or await browser.page.locator("#message").inner_text() != "Message read"
+                or await other.locator("#message").inner_text() == "Message read"
+                or await other.locator("#search").input_value() != "OTHER-WINDOW"
+                or await other.evaluate("document.activeElement.id") != "search"
+            ):
+                raise RuntimeError("Release could not verify the assigned window")
+    print("Relocated engine, exported MV3, native bridge and background window check passed")
 
 
 def verify(bundle: Path) -> None:
@@ -16,16 +94,32 @@ def verify(bundle: Path) -> None:
     metadata = plistlib.loads((bundle / "Contents/Info.plist").read_bytes())
     if not metadata.get("OrbitBundledRuntime") or "OrbitProjectRoot" in metadata:
         raise RuntimeError("Run make package to create an embedded release first")
-    if any(f.is_symlink() or f.suffix in {".sqlite3", ".pyc", ".env"} for f in bundle.rglob("*")):
-        raise RuntimeError("Unexpected runtime artifact")
+    checkout = os.fsencode(ROOT)
+    for path in bundle.rglob("*"):
+        if path.is_symlink() or path.suffix in {".sqlite3", ".pyc", ".env"}:
+            raise RuntimeError("Unexpected runtime artifact")
+        if path.is_file() and path.stat().st_size:
+            with (
+                path.open("rb") as file,
+                mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as data,
+            ):
+                if data.find(checkout) != -1:
+                    raise RuntimeError(f"Embedded source directory in {path.relative_to(bundle)}")
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--archive", action="store_true")
+    args = parser.parse_args()
     verify(SOURCE)
     with tempfile.TemporaryDirectory(prefix="orbit-release-", dir="/private/tmp") as td:
         root = Path(td)
         app = root / "Orbit Local.app"
-        subprocess.run(["/usr/bin/ditto", SOURCE, app], check=True)
+        if args.archive:
+            subprocess.run(["/usr/bin/ditto", "-x", "-k", ARCHIVE, root], check=True)
+            (root / "Orbit.app").rename(app)
+        else:
+            subprocess.run(["/usr/bin/ditto", SOURCE, app], check=True)
         verify(app)
         runtime = app / "Contents/Resources/OrbitRuntime"
         python = runtime / "engine/.venv/bin/python"
@@ -48,6 +142,7 @@ def main() -> None:
         subprocess.run([*command, "--remove"], check=True, cwd=root)
         if host.exists():
             raise RuntimeError("Registration cleanup failed")
+        asyncio.run(browser_check(root, runtime, python))
         subprocess.run(
             [app / "Contents/MacOS/Orbit", "--ui-check"],
             check=True,

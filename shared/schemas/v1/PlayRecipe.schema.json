@@ -514,6 +514,11 @@
     "Run": {
       "additionalProperties": false,
       "properties": {
+        "allow_visual_input": {
+          "default": false,
+          "title": "Allow Visual Input",
+          "type": "boolean"
+        },
         "decision": {
           "anyOf": [
             {

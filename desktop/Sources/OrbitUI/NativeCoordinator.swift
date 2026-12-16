@@ -35,7 +35,8 @@ import OrbitPrivacy
     ) {
         let gate = NativeGate(
             mode: request.mode, readOnly: request.readOnly,
-            allowVisual: preferences.allowVisualInput, ttl: request.ttlSeconds,
+            allowVisual: preferences.allowVisualInput && request.allowVisualInput,
+            ttl: request.ttlSeconds,
             connected: { client.available })
         sessions[id] = NativeSession(assignment, gate: gate) { [weak self] box, text in
             if preferences.companionOverlay && gate.active {
@@ -44,7 +45,9 @@ import OrbitPrivacy
         }
     }
 
-    func permit(_ id: String) { sessions[id]?.gate.permitOneAction() }
+    func permit(_ id: String, _ review: Confirmation) {
+        sessions[id]?.gate.permitOneAction(review)
+    }
     func resume(_ id: String) {
         sessions[id]?.gate.resume()
         displays[id]?.1.resume()
@@ -149,6 +152,7 @@ import OrbitPrivacy
                     else { throw IPCError.badFrame }
                     let response = try await native.perform(
                         action, generation: generation, fingerprint: fingerprint,
+                        approvalNonce: request.approvalNonce,
                         explicitMasks: !policy.masks.isEmpty || !policy.hiddenIds.isEmpty)
                     try Task.checkCancellation()
                     try await client.nativeResult(request, response)

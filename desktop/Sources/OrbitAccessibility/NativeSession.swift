@@ -88,9 +88,10 @@ public actor NativeSession {
 
     public func perform(
         _ action: Action, generation expected: Int, fingerprint: String,
+        approvalNonce: String?,
         explicitMasks: Bool
     ) async throws -> Receipt {
-        let epoch = try gate.begin(action.action)
+        let epoch = try gate.begin(action.action, nonce: approvalNonce)
         guard expected == generation else { throw UserIssue("The native window changed.") }
         let tree = try read(epoch)
         if action.action == .openApplication {

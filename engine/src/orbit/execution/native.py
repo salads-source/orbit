@@ -22,9 +22,9 @@ class Native:
             {"read", "extract", "wait", "highlight", "click", "type", "select", "scroll"}
         )
         if spec.mode in {"dry_run", "companion"}:
-            self.capabilities |= frozenset(
-                {"open_application", "focus_window", "double_click", "press", "drag"}
-            )
+            self.capabilities |= frozenset({"open_application", "focus_window", "press"})
+            if spec.allow_visual_input:
+                self.capabilities |= frozenset({"double_click", "drag"})
 
     async def observe(self) -> RawView:
         data = await self.session.call_native(
@@ -40,6 +40,20 @@ class Native:
         return raw
 
     async def execute(self, action: Action, generation: int, fingerprint: str) -> Receipt:
+        if action.action != "highlight":
+            raise TargetLost("A desktop review is required before native input.")
+        return await self._perform(action, generation, fingerprint, None)
+
+    async def execute_reviewed(
+        self, action: Action, generation: int, fingerprint: str, nonce: str
+    ) -> Receipt:
+        if not nonce:
+            raise TargetLost("Missing native action review.")
+        return await self._perform(action, generation, fingerprint, nonce)
+
+    async def _perform(
+        self, action: Action, generation: int, fingerprint: str, nonce: str | None
+    ) -> Receipt:
         if self.target.startswith("display:") or action.action not in self.capabilities:
             raise TargetLost("This action is unavailable for the selected scope.")
         result = await self.session.call_native(
@@ -47,6 +61,7 @@ class Native:
             self.target,
             "execute",
             mode=self.mode,
+            approval_nonce=nonce,
             action=action.model_dump(exclude_none=True),
             generation=generation,
             fingerprint=fingerprint,

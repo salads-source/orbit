@@ -103,6 +103,20 @@ def stage(root: Path) -> None:
             continue
         if source.is_file():
             copy(source, runtime / relative)
+            # uv rewrites build_time_vars to its installation path. Never ship
+            # the builder's home directory and resolve paths again after a move.
+            if source.match("_sysconfigdata_*.py"):
+                target = runtime / relative
+                template = target.read_text().replace(
+                    json.dumps(str(base))[1:-1], "@ORBIT_PYTHON_PREFIX@"
+                )
+                target.write_text(
+                    template + "\nimport sys\n"
+                    "build_time_vars = {\n"
+                    "    k: v.replace('@ORBIT_PYTHON_PREFIX@', sys.base_prefix)\n"
+                    "    if isinstance(v, str) else v for k, v in build_time_vars.items()\n"
+                    "}\n"
+                )
     copy(base / "BUILD", runtime / "PYTHON_BUILD")
     install_wheels(runtime)
 
@@ -151,9 +165,11 @@ def stage(root: Path) -> None:
             "-B",
             "-c",
             (
-                "import sys,sqlite3,playwright,PIL.Image,regex,httpx,pydantic;"
+                "import sys,sysconfig,sqlite3,playwright,PIL.Image,regex,httpx,pydantic;"
                 "from pathlib import Path;"
                 "assert Path(sys.prefix).resolve()==Path(sys.argv[1]).resolve();"
+                "assert Path(sysconfig.get_config_var('BINDIR')).resolve()=="
+                "Path(sys.argv[1]).resolve()/'bin';"
                 "assert all(Path(p).resolve().is_relative_to(sys.prefix) for p in sys.path)"
             ),
             runtime,

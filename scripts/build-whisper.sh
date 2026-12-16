@@ -32,8 +32,10 @@ fi
 printf '%s  %s\n' "$sha" "$archive" | shasum -a 256 --check -
 tar -xzf "$archive" -C "$root"
 src="$root/whisper.cpp-$version"
+mapflag="-ffile-prefix-map=\"$src\"=whisper.cpp"
 "$cmake" -S "$src" -B "$root/cmake-build" \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
+    "-DCMAKE_C_FLAGS=$mapflag" "-DCMAKE_CXX_FLAGS=$mapflag" \
     -DCMAKE_OSX_ARCHITECTURES=arm64 -DBUILD_SHARED_LIBS=OFF \
     -DGGML_NATIVE=OFF -DGGML_METAL=OFF -DGGML_OPENMP=OFF -DGGML_ACCELERATE=ON \
     -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF -DWHISPER_BUILD_EXAMPLES=ON \

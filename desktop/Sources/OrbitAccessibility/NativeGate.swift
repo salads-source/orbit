@@ -8,7 +8,8 @@ public final class NativeGate: Sendable {
     private struct State {
         var epoch = 0
         var paused = false
-        var approved = false
+        var review: Confirmation?
+        var inputExpires: Double?
         var revoked = false
         var heldMouse: CGPoint?
     }
@@ -36,9 +37,9 @@ public final class NativeGate: Sendable {
         state.withLock { !$0.paused && !$0.revoked } && connected() && ContinuousClock.now < deadline
     }
 
-    public func permitOneAction() {
+    public func permitOneAction(_ review: Confirmation) {
         state.withLock { current in
-            if !current.paused && !current.revoked { current.approved = true }
+            if !current.paused && !current.revoked { current.review = review }
         }
     }
 
@@ -47,7 +48,8 @@ public final class NativeGate: Sendable {
             current.epoch += 1
             current.paused = true
             current.revoked = current.revoked || revoke
-            current.approved = false
+            current.review = nil
+            current.inputExpires = nil
             let point = current.heldMouse
             current.heldMouse = nil
             return point
@@ -59,22 +61,34 @@ public final class NativeGate: Sendable {
         state.withLock { if !$0.revoked { $0.paused = false } }
     }
 
-    func begin(_ verb: Action.Verb? = nil) throws -> Int {
+    func begin(_ verb: Action.Verb? = nil, nonce: String? = nil) throws -> Int {
         guard active, !Task.isCancelled else { throw CancellationError() }
         return try state.withLock { current in
             guard !current.paused && !current.revoked else { throw CancellationError() }
+            current.epoch += 1
+            current.inputExpires = nil
             if let verb, verb.mutates {
-                guard (mode == .companion || mode == .background), !readOnly, current.approved else {
+                let review = current.review
+                current.review = nil
+                guard (mode == .companion || mode == .background), !readOnly,
+                    let review, review.verb == verb, review.nonce.utf8.count == 48,
+                    review.nonce == nonce, Date().timeIntervalSince1970 < review.expiresAt
+                else {
                     throw UserIssue("A single confirmed action is required.")
                 }
-                current.approved = false
+                current.inputExpires = review.expiresAt
             }
             return current.epoch
         }
     }
 
     func check(_ epoch: Int) throws {
-        guard active, !Task.isCancelled, state.withLock({ $0.epoch == epoch }) else {
+        guard active, !Task.isCancelled,
+            state.withLock({ current in
+                current.epoch == epoch
+                    && (current.inputExpires ?? .infinity) > Date().timeIntervalSince1970
+            })
+        else {
             throw CancellationError()
         }
     }
@@ -84,7 +98,9 @@ public final class NativeGate: Sendable {
             throw CancellationError()
         }
         try state.withLockUnchecked { current in
-            guard !current.paused, !current.revoked, current.epoch == epoch, !Task.isCancelled else {
+            guard !current.paused, !current.revoked, current.epoch == epoch, !Task.isCancelled,
+                let expires = current.inputExpires, expires > Date().timeIntervalSince1970
+            else {
                 throw CancellationError()
             }
             event.setIntegerValueField(.eventSourceUserData, value: Self.eventTag)

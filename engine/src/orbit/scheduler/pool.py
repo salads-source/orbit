@@ -93,7 +93,7 @@ class Pool:
         try:
             while t.proposal is proposal and t.state == State.WAITING_FOR_USER:
                 await asyncio.sleep(t.buffer.next_delay)
-                if monotonic() >= proposal.expires:
+                if proposal.expired:
                     self.halt(t, "Approval expired. Resume to inspect a new proposal.")
                     return
                 async with self._samples, self.runner.resources.reserve([t.resource], write=False):

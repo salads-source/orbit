@@ -75,6 +75,16 @@
                 XCTAssertEqual(result.history, ["click · VERIFIED"])
                 XCTAssertTrue(String(describing: result.preview).contains("Message read"))
                 XCTAssertFalse(String(describing: result.preview).contains("TAB-B-PRIVATE"))
+                studio.preferences.excludedApps.insert("com.google.Chrome")
+                XCTAssertThrowsError(try studio.scope(tab.target))
+                for _ in 0..<60 where studio.commandAgent?.preview != nil {
+                    try await Task.sleep(for: .milliseconds(50))
+                }
+                let retired = try XCTUnwrap(studio.commandAgent)
+                XCTAssertEqual(retired.id, result.id)
+                XCTAssertTrue(retired.history.isEmpty)
+                XCTAssertNil(retired.preview)
+                XCTAssertEqual(retired.state, .completed)
                 try control.fileHandleForWriting.write(contentsOf: Data("1".utf8))
                 for _ in 0..<120 where peer.isRunning { try await Task.sleep(for: .milliseconds(50)) }
                 guard !peer.isRunning else { throw UserIssue("Browser did not exit") }
