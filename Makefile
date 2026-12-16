@@ -106,3 +106,5 @@ archive: package
 	/usr/bin/ditto -c -k --keepParent build/Orbit.app build/Orbit-macOS-arm64.zip
 	/usr/bin/unzip -tq build/Orbit-macOS-arm64.zip
 	$(PY) -I -B scripts/check_package.py --archive
+	cd build && /usr/bin/shasum -a 256 Orbit-macOS-arm64.zip > Orbit-macOS-arm64.zip.sha256
+	cd build && /usr/bin/shasum -a 256 -c Orbit-macOS-arm64.zip.sha256

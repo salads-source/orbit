@@ -91,7 +91,7 @@ Choose **Settings → Voice** to configure on-device speech. The default voice s
 | `make package` | Compile a release app with a bundled Python engine and local ad-hoc signature at `build/Orbit.app` |
 | `make test-package-apple` | Opt-in after `make archive`. Run the extracted app with the real on-device model against the intercepted site. |
 | `make test-package` | Launch a relocated copy of the release against synthetic state, exercise extension export and verify signatures |
-| `make archive` | Build, test and ZIP the release at `build/Orbit-macOS-arm64.zip`, then test the archive |
+| `make archive` | Build the release, extract and test `build/Orbit-macOS-arm64.zip`, then write and verify its SHA-256 checksum |
 | `make test` | Python unit tests, extension tests, Swift tests |
 | `make test-integration` | Real temporary browser and IPC fixtures, interrupted workers, Swift-to-engine integration |
 | `make test-apple` | Opt-in, real Apple on-device planning and advisory tests on synthetic pages and assigned Chrome. Requires macOS 26.4+ and the available model. |
@@ -105,6 +105,8 @@ Choose **Settings → Voice** to configure on-device speech. The default voice s
 | `make clean` | Remove the generated app and extension output and clean Swift build products |
 
 Debug and release builds replace the same output. Quit Orbit before rebuilding. For a tested local archive run `make archive` last. The release uses the separate matching Playwright browser cache on this Mac. It contains no personal profile, API keys or speech model weights. Re-register the Chrome host after moving the app. This is a local ad-hoc build. Distribution to other Macs requires runtime and licence review, browser installation, Apple signing and notarisation. No signing account is needed to build locally.
+
+To verify that a copy matches your local archive, keep the ZIP and its `.sha256` file together and run `(cd build && shasum -a 256 -c Orbit-macOS-arm64.zip.sha256)`. The checksum detects accidental changes. The local build does not provide publisher authentication.
 
 To launch the engine from a terminal, use the supervising [subprocess example](engine/tests/test_process.py) or run `make demo` to launch and close a complete offline session. The normal desktop app manages the engine automatically.
 

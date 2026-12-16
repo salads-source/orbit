@@ -105,7 +105,7 @@ extension Studio {
     }
 
     func speakCompleted(_ next: Snapshot) {
-        guard preferences.speakResponses, !voice.active, !isTesting, !emergency,
+        guard preferences.speakResponses, !voice.active, !isTesting, !emergency, !next.stopped,
             let id = activeCommand, let agent = next.tasks.first(where: { $0.id == id }),
             agent.state == .completed, snapshot.tasks.first(where: { $0.id == id })?.state != .completed
         else { return }
@@ -215,7 +215,7 @@ struct VoiceSettings: View {
                             "Orbit is ready.", locale: studio.preferences.speechLocale,
                             rate: studio.preferences.speechRate)
                     }
-                }.disabled(studio.isTesting || studio.voice.active)
+                }.disabled(studio.isTesting || studio.voice.active || studio.emergency)
             }
             if let ms = studio.lastVoiceMS {
                 LabeledContent("Last finalisation delay", value: "\(Int(ms.rounded())) ms")

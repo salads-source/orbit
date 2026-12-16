@@ -84,6 +84,7 @@ public final class Studio {
                 appleSpeechNetwork = false
                 externalLabels = ["PUBLIC"]
             }
+            if oldValue.speakResponses && !preferences.speakResponses { speaker.stop() }
             enforceRestrictions(previous: oldValue)
             if oldValue.appearance != preferences.appearance { present(.appearanceChanged) }
             if oldValue.commandShortcut != preferences.commandShortcut
