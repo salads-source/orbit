@@ -187,6 +187,7 @@ extension Studio {
     func updateLivePolicies(scope: String? = nil) {
         policyRevision += 1
         if connection == .online {
+            revokeUnpublished(scope: scope)
             run { [self] in _ = try await client.call("end_learning", Empty(), as: Empty.self) }
         }
         struct RefreshPolicy: Encodable, Sendable { let id: String; let policy: Policy }
@@ -207,7 +208,6 @@ extension Studio {
                 }
                 continue
             }
-            guard !task.state.isTerminal else { continue }
             if differentProjection {
                 control(.revoke, task.id)
                 continue
@@ -231,6 +231,17 @@ extension Studio {
 
     private func provider(_ kind: ProviderKind, settings: Preferences) async throws -> Provider {
         if kind == .mock { return .init() }
+        if kind == .apple {
+            #if !ORBIT_APPLE_MODEL_TEST
+                if isTesting { throw UserIssue("Local model inference is disabled for fixture checks.") }
+            #endif
+            guard !settings.shareImage else {
+                throw UserIssue(
+                    "Apple uses text only. Turn off sanitised images in Privacy or choose a vision provider."
+                )
+            }
+            return try Profile().configuration(.apple, key: nil, localOnly: true)
+        }
         if isTesting { throw UserIssue("Only the offline mock is available to the test harness.") }
         let profile = settings.profiles[kind] ?? Profile()
         if let issue = profile.problem(kind: kind, localOnly: settings.localOnly) {
@@ -406,19 +417,26 @@ extension Studio {
     }
 
     func registerWorkspace(_ id: String, scope: String, request: Start) {
+        let published = snapshot.tasks.first { $0.id == id }
+        if published == nil { awaitingSnapshot.insert(id) }
         selected = id
         activeCommand = id
         activeScopes[id] = scope
+        recipients[id] = [request.provider, request.decision].compactMap { config in
+            guard let config else { return nil }
+            if config.kind == .mock || config.kind == .apple { return config.kind.title }
+            let destination = config.endpoint ?? Profile().destination(config.kind)
+            return "\(config.model ?? config.kind.title) · \(destination)"
+        }
+        guard published?.state.isTerminal != true else { return }
         runProviders[id] = Set([request.provider.kind, request.decision?.kind].compactMap { $0 })
+        var roles = Set<LocalInput.Role>()
+        if request.provider.kind == .apple { roles.insert(.planner) }
+        if request.decision?.kind == .apple { roles.insert(.decision) }
+        localRoles[id] = roles.isEmpty ? nil : roles
         remoteEndpoints[id] = [request.provider, request.decision].compactMap { config in
             guard let config, config.allowRemote else { return nil }
             return config.endpoint ?? Profile().destination(config.kind)
-        }
-        recipients[id] = [request.provider, request.decision].compactMap { config in
-            guard let config else { return nil }
-            if config.kind == .mock { return config.kind.title }
-            let destination = config.endpoint ?? Profile().destination(config.kind)
-            return "\(config.model ?? config.kind.title) · \(destination)"
         }
         runPolicy[id] = request.policy
     }

@@ -86,7 +86,7 @@ import XCTest
                 .deletingLastPathComponent().deletingLastPathComponent().appending(
                     path: "build/ui-check")
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-            for kind in ProviderKind.allCases where kind != .mock {
+            for kind in ProviderKind.allCases where kind != .mock && kind != .apple {
                 let app = studio(kind)
                 app.preferences.maxCostUsd = 0.5
                 app.preferences.activeProfile.inputUsdPerMillion = 0.25

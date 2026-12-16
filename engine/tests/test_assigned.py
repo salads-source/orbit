@@ -80,6 +80,8 @@ async def test_chrome_continuity(linked):
     assert request.fingerprint == "ready" and request.generation == 2
     assert request.binding_id == host.bid and request.task_id == t.id
     await host.reply(request, {"verified": "VERIFIED", "detail": "DO_NOT_LOG"})
+    # Verify the effect, plan the finish, then recheck the binding after inference.
+    await answer(host, True)
     await answer(host, True)
     await answer(host, True)
     await wait_for(t, State.COMPLETED)

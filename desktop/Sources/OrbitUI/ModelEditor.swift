@@ -26,6 +26,19 @@ struct ModelEditor: View {
                     "bolt.horizontal", "Offline mock",
                     "Run the search demo or try an exact command such as “Scroll down”. The mock does not use AI or a network provider."
                 )
+            } else if kind == .apple {
+                let issue = OnDeviceModel.unavailable
+                InstructionRow(
+                    issue == nil ? "cpu" : "exclamationmark.triangle",
+                    issue == nil ? "Ready on this Mac" : "On-device model unavailable",
+                    issue
+                        ?? "Uses Apple’s system language model with filtered text and a short history. No API key or network endpoint. Turn off images in Privacy before starting."
+                )
+                if studio.preferences.shareImage {
+                    Button("Turn off images and pause active tasks") {
+                        studio.preferences.shareImage = false
+                    }
+                }
             } else {
                 TextField("Model identifier", text: $studio.preferences.activeProfile.model)
                     .textFieldStyle(.roundedBorder)

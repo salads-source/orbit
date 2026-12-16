@@ -43,7 +43,6 @@ struct PrivacySettings: View {
                             confirmImages = true
                         } else {
                             studio.preferences.shareImage = false
-                            studio.updateLivePolicies()
                         }
                     }))
             Text(
@@ -60,7 +59,6 @@ struct PrivacySettings: View {
                         set: {
                             if $0 {
                                 studio.preferences.categories.insert(code)
-                                studio.updateLivePolicies()
                             } else {
                                 categoryToDisable = code
                                 disableCategory = true
@@ -78,7 +76,6 @@ struct PrivacySettings: View {
                         custom.split(separator: "\n").allSatisfy({ $0.count <= 256 })
                     else { studio.problem = "Use up to 16 patterns of 256 characters each."; return }
                     studio.customPatterns = custom
-                    studio.updateLivePolicies()
                     studio.notify("Patterns applied for this session.")
                 }
                 Divider()
@@ -140,7 +137,6 @@ struct PrivacySettings: View {
             Button("Keep filter", role: .cancel) {}
             Button("Disable", role: .destructive) {
                 if let categoryToDisable { studio.preferences.categories.remove(categoryToDisable) }
-                studio.updateLivePolicies()
             }
         } message: {
             Text("Additional information may become visible to the model.")

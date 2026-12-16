@@ -109,6 +109,20 @@ import OrbitPrivacy
                 else {
                     throw UserIssue("No active matching desktop grant.")
                 }
+                if request.operation == .infer {
+                    guard let input = request.localInput,
+                        studio.localRoles[id]?.contains(input.role) == true,
+                        !policy.shareImage, request.action == nil, request.image == nil
+                    else { throw IPCError.badFrame }
+                    let result = try await OnDeviceModel.generate(input)
+                    try Task.checkCancellation()
+                    guard !studio.emergency, client.available,
+                        studio.localRoles[id]?.contains(input.role) == true,
+                        studio.runPolicy[id] == policy
+                    else { throw CancellationError() }
+                    try await client.nativeResult(request, result)
+                    return
+                }
                 if request.target.hasPrefix("display:") {
                     guard request.operation == .observe,
                         let (capture, gate) = self.displays[id], gate.active,

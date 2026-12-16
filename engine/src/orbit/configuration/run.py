@@ -56,7 +56,7 @@ class Run(Strict):
             raise ValueError("Empty verification condition")
         if self.max_cost_usd is not None and any(
             p
-            and p.kind != "mock"
+            and p.kind not in {"mock", "apple"}
             and (p.input_usd_per_million is None or p.output_usd_per_million is None)
             for p in (self.provider, self.decision)
         ):

@@ -12,7 +12,7 @@ from test_browser_extension import chrome  # noqa: E402
 from orbit.browser import BrowserHub  # noqa: E402
 
 
-async def run(tmp: Path) -> None:
+async def run(tmp: Path, scenario: str) -> None:
     if tmp.parent != Path("/private/tmp") or not tmp.name.startswith("orbit-chrome-xct-"):
         raise ValueError("Expected a disposable Swift test workspace")
     path = tmp / "run" / "browser.sock"
@@ -38,11 +38,17 @@ async def run(tmp: Path) -> None:
         complete = asyncio.Event()
         loop.add_reader(sys.stdin.fileno(), complete.set)
         try:
-            await asyncio.wait_for(complete.wait(), 25)
+            await asyncio.wait_for(complete.wait(), 75)
         finally:
             loop.remove_reader(sys.stdin.fileno())
         assert sys.stdin.buffer.read(1) == b"1"
-        assert await browser.page.locator("#message").inner_text() == "Message read"
+        if scenario in {"search", "speech"}:
+            term = "London" if scenario == "speech" else "Laurel"
+            assert await browser.page.locator("#results").inner_text() == "Results for " + term
+            assert await other.locator("#results").inner_text() == "Ready"
+        else:
+            assert scenario == "message"
+            assert await browser.page.locator("#message").inner_text() == "Message read"
         assert await browser.popup.evaluate(query) == foreground
         assert await other.locator("#search").input_value() == "TAB-B-PRIVATE"
         assert await other.evaluate("document.activeElement.id") == "search"
@@ -50,4 +56,4 @@ async def run(tmp: Path) -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(run(Path(sys.argv[1]).resolve()))
+    asyncio.run(run(Path(sys.argv[1]).resolve(), sys.argv[2]))

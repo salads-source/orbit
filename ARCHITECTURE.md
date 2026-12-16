@@ -65,6 +65,8 @@ Any nonterminal state can be paused, failed or cancelled. The exact allowed tran
 
 An opt-in live preview is a Guide task that goes from OBSERVING to WAITING_FOR_EVENT after its first sample. It skips planning entirely. A watcher acquires a shared read reservation per sample. Up to three watchers can sample at once, with one frame in flight per task and an adaptive delay of 250 ms to 2 s after each sample. Expiry, stop, loss of the binding, uncertain protected geometry and privacy edits end or pause the session and purge its buffer.
 
+The optional [on-device planner](desktop/Sources/OrbitCore/OnDeviceModel.swift) runs as a reverse request through the supervised IPC link. The engine sends filtered, numbered roles and labels. No tool is registered with the system language model. The desktop validates the model role and task grant. Only after the stream completes can the engine map the chosen ordinal to a control. A fresh observation checks completion after inference. Outside explicitly recorded workflows, a repeated change with the same verb, value and target as the last verified write is blocked. Sequential scrolling is exempt.
+
 The [budget](engine/src/orbit/planner/budget.py) aggregates reported usage from the planner and the optional decision provider. A configured price limit requires per-model rates. Both roles are checked before and after each call. Local deterministic work does not incur inference charges.
 
 The engine limits task history, action repetitions, frame queues and active tasks. Completed tasks release sessions and keep at most their latest preview while present in the dashboard. A bounded snapshot prefers active previews. Older previews can be omitted to fit the envelope.

@@ -1,0 +1,112 @@
+{
+  "$defs": {
+    "VisibleControl": {
+      "additionalProperties": false,
+      "properties": {
+        "number": {
+          "maximum": 128,
+          "minimum": 1,
+          "title": "Number",
+          "type": "integer"
+        },
+        "role": {
+          "maxLength": 128,
+          "title": "Role",
+          "type": "string"
+        },
+        "text": {
+          "maxLength": 16384,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "number",
+        "role",
+        "text"
+      ],
+      "title": "VisibleControl",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "actions": {
+      "items": {
+        "enum": [
+          "click",
+          "double_click",
+          "type",
+          "press",
+          "scroll",
+          "drag",
+          "select",
+          "navigate",
+          "open_application",
+          "focus_window",
+          "wait",
+          "read",
+          "extract",
+          "highlight",
+          "ask_user",
+          "finish"
+        ],
+        "type": "string"
+      },
+      "maxItems": 16,
+      "title": "Actions",
+      "type": "array"
+    },
+    "controls": {
+      "items": {
+        "$ref": "#/$defs/VisibleControl"
+      },
+      "maxItems": 128,
+      "title": "Controls",
+      "type": "array"
+    },
+    "history": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 6,
+      "title": "History",
+      "type": "array"
+    },
+    "instruction": {
+      "maxLength": 4096,
+      "minLength": 1,
+      "title": "Instruction",
+      "type": "string"
+    },
+    "origin": {
+      "maxLength": 2048,
+      "title": "Origin",
+      "type": "string"
+    },
+    "role": {
+      "enum": [
+        "planner",
+        "decision"
+      ],
+      "title": "Role",
+      "type": "string"
+    },
+    "source": {
+      "maxLength": 64,
+      "title": "Source",
+      "type": "string"
+    }
+  },
+  "required": [
+    "role",
+    "instruction",
+    "controls",
+    "history",
+    "actions",
+    "origin",
+    "source"
+  ],
+  "title": "LocalInput",
+  "type": "object"
+}

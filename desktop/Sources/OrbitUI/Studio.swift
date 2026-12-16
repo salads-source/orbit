@@ -107,7 +107,9 @@ public final class Studio {
     public var target = "demo"
     public var mode: Mode
     public var address = ""
-    public var customPatterns = ""
+    public var customPatterns = "" {
+        didSet { if oldValue != customPatterns { updateLivePolicies() } }
+    }
     public var selected: String?
     public var commandExpanded = false
     public var reviewId: String?
@@ -156,10 +158,14 @@ public final class Studio {
     @ObservationIgnored private var session = UUID()
     @ObservationIgnored private var dismissed = Set<String>()
     @ObservationIgnored var runProviders: [String: Set<ProviderKind>] = [:]
+    @ObservationIgnored var localRoles: [String: Set<LocalInput.Role>] = [:]
     @ObservationIgnored var remoteEndpoints: [String: [String]] = [:]
     @ObservationIgnored var recipients: [String: [String]] = [:]
     @ObservationIgnored var activeScopes: [String: String] = [:]
     @ObservationIgnored var runPolicy: [String: Policy] = [:]
+    // Start replies and coalesced state events travel independently. A snapshot
+    // from just before a new grant must not discard that grant's policy.
+    @ObservationIgnored var awaitingSnapshot = Set<String>()
     @ObservationIgnored var statusTask: Task<Void, Never>?
 
     public init(testDirectory: URL? = nil) {
@@ -259,6 +265,7 @@ public final class Studio {
             if current == session {
                 await client.shutdown()
                 connection = .offline
+                retireSession()
                 report(error)
             }
         }
@@ -278,13 +285,16 @@ public final class Studio {
             emergency = true
             interrupt()
         }
-        let running = Set(next.tasks.filter { !$0.state.isTerminal }.map(\.id))
+        let published = Set(next.tasks.map(\.id))
+        awaitingSnapshot.subtract(published)
+        let running = Set(next.tasks.filter { !$0.state.isTerminal }.map(\.id)).union(awaitingSnapshot)
         runPolicy = runPolicy.filter { running.contains($0.key) }
-        let known = Set(next.tasks.map(\.id))
+        let known = published.union(awaitingSnapshot)
         activeScopes = activeScopes.filter { known.contains($0.key) }
         displayLayouts = displayLayouts.filter { known.contains($0.key) }
         displayTitles = displayTitles.filter { known.contains($0.key) }
         runProviders = runProviders.filter { running.contains($0.key) }
+        localRoles = localRoles.filter { running.contains($0.key) }
         remoteEndpoints = remoteEndpoints.filter { running.contains($0.key) }
         recipients = recipients.filter { known.contains($0.key) }
         let shown = Set(next.tasks.compactMap(\.confirmation?.nonce))
@@ -324,7 +334,7 @@ public final class Studio {
         monitor?.cancel()
         session = UUID()
         connection = .offline
-        snapshot = .init()
+        retireSession()
         problem = IPCError.offline.localizedDescription
         if preferences.autoRestart && !restarting {
             restarting = true
@@ -351,6 +361,14 @@ public final class Studio {
         present(.dismissConfirmation)
     }
 
+    private func retireSession() {
+        awaitingSnapshot.removeAll()
+        apply(.init())
+        selected = nil
+        activeCommand = nil
+        followup = nil
+    }
+
     public func shutdown() async {
         intentionalShutdown = true
         emergency = true
@@ -359,6 +377,7 @@ public final class Studio {
         monitor?.cancel()
         await client.shutdown()
         connection = .offline
+        retireSession()
     }
 
     public func emergencyStop() {

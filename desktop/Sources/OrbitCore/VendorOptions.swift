@@ -103,7 +103,7 @@ public struct VendorOptionsPayload: Codable, Equatable, Sendable {
             }
             allowed.includeUsage = includeUsage
             allowed.maxCompletionTokens = maxCompletionTokens
-        case .mock: return invalid
+        case .mock, .apple: return invalid
         }
         return allowed == self ? nil : invalid
     }
@@ -154,7 +154,9 @@ extension Start {
 
     /// Only actual inference providers consume a budget. Forced offline demos remain local.
     public mutating func applyCostLimit(_ amount: Double?) throws {
-        let models = [provider, decision].compactMap { $0 }.filter { $0.kind != .mock }
+        let models = [provider, decision].compactMap { $0 }.filter {
+            $0.kind != .mock && $0.kind != .apple
+        }
         guard let amount, !models.isEmpty else {
             maxCostUsd = nil
             return

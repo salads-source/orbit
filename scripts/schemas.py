@@ -11,13 +11,26 @@ sys.path.insert(0, str(ROOT / "engine/src"))
 from orbit.contracts import Action, RawView, Receipt  # noqa: E402
 from orbit.ipc.control import Hello, Request  # noqa: E402
 from orbit.ipc.methods import METHODS  # noqa: E402
+from orbit.providers.apple import LocalInput, LocalReply  # noqa: E402
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
-    models = {m.__name__: m for m in [Action, RawView, Receipt, Request, Hello, *METHODS.values()]}
+    models = {
+        m.__name__: m
+        for m in [
+            Action,
+            RawView,
+            Receipt,
+            Request,
+            Hello,
+            LocalInput,
+            LocalReply,
+            *METHODS.values(),
+        ]
+    }
     data = {name + ".schema.json": cls.model_json_schema() for name, cls in models.items()}
     data["methods.json"] = {k: v.__name__ + ".schema.json" for k, v in METHODS.items()} | {
         "hello": "Hello.schema.json"

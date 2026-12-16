@@ -11,11 +11,12 @@ from orbit.agent.state import TERMINAL, Lifecycle, State
 from orbit.configuration.run import Run
 from orbit.contracts import Backend
 from orbit.execution.permission import PermissionEvaluator, Proposal
-from orbit.execution.verification import ActionVerifier
+from orbit.execution.verification import ActionVerifier, WriteEvidence
 from orbit.observation.buffer import Buffer
 from orbit.planner.budget import Budget
 from orbit.privacy import FlowPolicy, PlaceholderVault, PrivacyFilter
 from orbit.providers import ModelProvider, Provider, create_provider
+from orbit.providers.apple import LocalChannel
 from orbit.workflows.recipe import Draft, Replay
 
 
@@ -23,7 +24,12 @@ class Task(Lifecycle):
     """A task has exactly one provider session, privacy filter and workspace."""
 
     def __init__(
-        self, spec: Run, changed: Callable[[], None], planner: ModelProvider | None = None
+        self,
+        spec: Run,
+        changed: Callable[[], None],
+        planner: ModelProvider | None = None,
+        *,
+        local: LocalChannel | None = None,
     ):
         super().__init__()
         # Credentials live only in the short-lived provider adapters.
@@ -49,8 +55,14 @@ class Task(Lifecycle):
         self.spec = self.spec.model_copy(update={"goal": self.goal})
         self.grant.spec = self.spec
         self.priority = spec.priority
-        self.planner = planner or create_provider(spec.provider)
-        self.decider = create_provider(spec.decision) if spec.decision else None
+        self.planner = planner or create_provider(
+            spec.provider, local=local, task_id=self.id, target=spec.target
+        )
+        self.decider = (
+            create_provider(spec.decision, local=local, task_id=self.id, target=spec.target)
+            if spec.decision
+            else None
+        )
         self.buffer = Buffer()
         self.draft = Draft()
         self.replay: Replay | None = None
@@ -61,6 +73,7 @@ class Task(Lifecycle):
         self.uncertain = False
         self.last_verified = ""
         self.last_action = ""
+        self.last_write: WriteEvidence | None = None
         self.rechecking = False
         self.steps = 0
         self.retries = 0

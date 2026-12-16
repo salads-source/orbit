@@ -27,6 +27,18 @@ test-integration: fixture-desktop
 	cd engine && .venv/bin/python -m pytest -q -m integration
 	$(SWIFT) test -Xswiftc -DORBIT_ENGINE_TEST --filter EngineIntegrationTests
 
+.PHONY: test-apple
+test-apple:
+	npm --prefix extension run build
+	$(SWIFT) test -Xswiftc -DORBIT_APPLE_MODEL_TEST --filter 'AppleModelTests|testAppleBackgroundSearch'
+
+# Explicit opt-in. Downloads tiny.en to a temporary folder and removes it after the test.
+.PHONY: test-voice
+test-voice:
+	test -x build/whisper/whisper-cli || $(MAKE) whisper
+	npm --prefix extension run build
+	$(SWIFT) test -Xswiftc -DORBIT_APPLE_MODEL_TEST -Xswiftc -DORBIT_WHISPER_SMOKE --filter testSpeechToAssignedChrome
+
 lint:
 	$(RUFF) check $(PYDIRS)
 	$(RUFF) format --check $(PYDIRS)

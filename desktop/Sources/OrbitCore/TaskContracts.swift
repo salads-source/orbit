@@ -25,11 +25,12 @@ public enum Mode: String, CaseIterable, Codable, Sendable, Identifiable {
 }
 
 public enum ProviderKind: String, CaseIterable, Codable, Sendable, Identifiable {
-    case mock, openai, anthropic, gemini, openrouter, ollama, compatible
+    case mock, apple, openai, anthropic, gemini, openrouter, ollama, compatible
     public var id: Self { self }
     public var title: String {
         switch self {
         case .mock: "Mock · Offline"
+        case .apple: "Apple · On device"
         case .openai: "OpenAI"
         case .anthropic: "Anthropic"
         case .gemini: "Google Gemini"

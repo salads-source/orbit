@@ -2,13 +2,42 @@
 
 from __future__ import annotations
 
-from orbit.contracts import Receipt, Verdict
+from dataclasses import dataclass
+from hashlib import sha256
+
+from orbit.contracts import Action, Receipt, Verdict
 from orbit.observation.buffer import Frame
 from orbit.privacy.text import REPLACEMENT
 
 
 def _literal(text: str) -> str:
     return " ".join(text.split()).casefold()
+
+
+def action_identity(action: Action) -> str:
+    # The model can reword its forecast or receive a fresh observation ID.
+    # Neither makes an otherwise identical write a new user instruction.
+    encoded = action.model_dump_json(exclude={"observation_id", "expected_result"})
+    return sha256(encoded.encode()).hexdigest()
+
+
+@dataclass(frozen=True, slots=True)
+class WriteEvidence:
+    identity: str
+    signature: str
+    requirement_appeared: bool
+    element: int
+    changed: tuple[int, ...]
+
+    def summary(self, frame: Frame) -> str | None:
+        if self.signature != frame.signature:
+            return None
+        controls = frame.view["elements"]
+        target = f"control {self.element}" if self.element else "the view"
+        changes = ", ".join(
+            f"{index} = {controls[index - 1]['text'][:96]!r}" for index in self.changed
+        )
+        return f"Last write verified on {target}. Changed controls: {changes or 'layout only'}."
 
 
 class ActionVerifier:
@@ -22,6 +51,23 @@ class ActionVerifier:
 
     def matches(self, current: Frame) -> bool:
         return bool(self._expected) and includes_text(current, self._expected)
+
+    def evidence(self, a: Action, before: Frame, after: Frame) -> WriteEvidence:
+        old = {e["id"]: e["text"] for e in before.view["elements"]}
+        changed: list[int] = []
+        target = 0
+        for number, control in enumerate(after.view["elements"], 1):
+            if a.target and control["id"] == a.target.id:
+                target = number
+            if len(changed) < 3 and old.get(control["id"]) != control["text"]:
+                changed.append(number)
+        return WriteEvidence(
+            action_identity(a),
+            after.signature,
+            not self.matches(before) and self.matches(after),
+            target,
+            tuple(changed),
+        )
 
     @staticmethod
     def effect(receipt: Receipt, before: Frame, after: Frame, *, write: bool) -> Verdict:

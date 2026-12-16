@@ -151,6 +151,7 @@ struct PreviewPanel: View {
     @Bindable var studio: Studio
     let task: Agent
     @State private var details = false
+    @State private var appleDetails = false
     @State private var showMasks = false
 
     var body: some View {
@@ -191,6 +192,24 @@ struct PreviewPanel: View {
                         }
                     }
                 }.font(.callout)
+                if task.livePreview == true || task.provider == "apple"
+                    || studio.recipients[task.id]?.contains(ProviderKind.apple.title) == true
+                {
+                    DisclosureGroup(
+                        task.livePreview == true
+                            ? "Preview for Apple’s text model" : "Apple model observation",
+                        isExpanded: $appleDetails
+                    ) {
+                        if appleDetails,
+                            let text = try? LocalInput.observation(
+                                view.elements, source: view.metadata["source"]?.string ?? "",
+                                origin: view.metadata["origin"]?.string ?? "")
+                        {
+                            Text(text).font(.caption.monospaced()).textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                }
                 if let scope = studio.activeScopes[task.id] {
                     HStack {
                         Button("Edit masks…", systemImage: "rectangle.dashed") { showMasks = true }

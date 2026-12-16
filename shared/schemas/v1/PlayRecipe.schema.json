@@ -389,6 +389,7 @@
           "default": "mock",
           "enum": [
             "mock",
+            "apple",
             "openai",
             "anthropic",
             "gemini",

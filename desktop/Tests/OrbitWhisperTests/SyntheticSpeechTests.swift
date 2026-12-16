@@ -1,5 +1,6 @@
 #if ORBIT_WHISPER_SMOKE
-    import AVFAudio
+    import Foundation
+    import SpeechFixtureSupport
     import XCTest
 
     @testable import OrbitWhisper
@@ -17,7 +18,9 @@
             guard FileManager.default.isExecutableFile(atPath: executable.path) else {
                 return XCTFail("Build whisper-cli first with make whisper")
             }
-            let samples = try makeSpeech(at: workspace.root.appending(path: "generated.wav"))
+            let samples = try SyntheticVoice.samples(
+                "Please open the calendar. Show the calendar for tomorrow.",
+                at: workspace.root.appending(path: "generated.wav"))
             let model = try SpeechModel.lookup("tiny.en")
             let progress = Samples()
             try await workspace.files.install(model) { progress.add($0) }
@@ -31,25 +34,5 @@
             try workspace.files.remove(model)
         }
 
-        private func makeSpeech(at url: URL) throws -> [Int16] {
-            let speaker = Process()
-            speaker.executableURL = URL(filePath: "/usr/bin/say")
-            speaker.arguments = [
-                "-v", "Samantha", "-o", url.path, "--file-format=WAVE", "--data-format=LEI16@16000",
-                "Please open the calendar. Show the calendar for tomorrow.",
-            ]
-            try speaker.run()
-            speaker.waitUntilExit()
-            guard speaker.terminationStatus == 0 else { throw WhisperError.noSpeech }
-            let wav = try AVAudioFile(forReading: url, commonFormat: .pcmFormatInt16, interleaved: false)
-            let format = wav.processingFormat
-            XCTAssertEqual(format.sampleRate, 16_000)
-            XCTAssertEqual(format.channelCount, 1)
-            let buffer = try XCTUnwrap(
-                AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(wav.length)))
-            try wav.read(into: buffer)
-            let pcm = try XCTUnwrap(buffer.int16ChannelData?[0])
-            return Array(UnsafeBufferPointer(start: pcm, count: Int(buffer.frameLength)))
-        }
     }
 #endif

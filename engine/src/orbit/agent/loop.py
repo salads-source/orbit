@@ -17,7 +17,7 @@ from orbit.agent.task import Task
 from orbit.concurrency.resources import Coordinator
 from orbit.contracts import Action, RawView, Receipt, ReviewedBackend, Stale, TargetLost
 from orbit.execution.permission import READ, Denied, Proposal, capabilities, describe
-from orbit.execution.verification import includes_text
+from orbit.execution.verification import action_identity, includes_text
 from orbit.observation.buffer import Frame
 from orbit.planner.local import command
 from orbit.privacy import Classified, PlaceholderVault, PrivacyBlocked, SanitizedObservation
@@ -159,7 +159,9 @@ class Runner:
                 if last.startswith(("read ·", "extract ·"))
                 else "Verified the last action."
             )
-            self.finish(t, frame, f"Model response · {note}" if note else result)
+            async with self.resources.reserve([t.resource], write=False):
+                latest = await self.observe(t, action.observation_id)
+            self.finish(t, latest, f"Model response · {note}" if note else result)
             return
         if t.spec.mode == "dry_run":
             effect = (
@@ -172,14 +174,37 @@ class Runner:
                 f"Preview only · {description}. {effect}. {t.filter.redact(action.expected_result)}",
             )
             return
+        identity = action_identity(action)
+        if not t.replay and t.last_write:
+            repeat = action.action not in READ | {"scroll"} and identity == t.last_write.identity
+            if repeat:
+                t.stats["duplicates_blocked"] = t.stats.get("duplicates_blocked", 0) + 1
+            if (repeat or action.action == "wait") and (
+                t.last_write.requirement_appeared
+                and t.last_write.signature == frame.signature
+                and t.last_verified == frame.signature
+                and t.verifier.matches(frame)
+            ):
+                # Never reuse a pre-inference view as fresh completion evidence.
+                async with self.resources.reserve([t.resource], write=False):
+                    latest = await self.observe(t)
+                self.finish(
+                    t,
+                    latest,
+                    "Required text appeared after the verified action and is still visible.",
+                )
+                return
+            if repeat:
+                t.move(
+                    State.WAITING_FOR_USER,
+                    "Blocked a repeat of the last verified change. Inspect the result or give a new instruction.",
+                )
+                return
         if (has_token or t.grant.review(action)) and not pending:
             t.proposal = Proposal.issue(action, frame.signature, frame.version, description)
             t.move(State.WAITING_FOR_USER, "Review this exact action. It may send or change data.")
             return
-        key = (
-            action.model_dump_json(exclude={"observation_id", "expected_result"}),
-            frame.signature,
-        )
+        key = (identity, frame.signature)
         if t.attempts.count(key) >= 2:
             raise Denied("No further progress. Give a different instruction.")
         t.attempts.append(key)
@@ -236,8 +261,12 @@ class Runner:
                 if advisory.risk == "review":
                     t.stats["risk_flags"] = t.stats.get("risk_flags", 0) + 1
             t.grant.check()
+            context = list(t.context)
+            if t.spec.provider.kind == "apple" and t.last_write and t.last_verified:
+                if summary := t.last_write.summary(frame):
+                    context.append(summary)
             with t.budget.call(t.planner):
-                a = await t.planner.plan(t.goal, frame.view, list(t.context))
+                a = await t.planner.plan(t.goal, frame.view, context)
         return a
 
     async def dispatch(self, t: Task, frame: Frame, a: Action, *, review: Proposal | None) -> None:
@@ -357,6 +386,8 @@ class Runner:
                 )
                 return
             t.draft.remember(a, current, post)
+            if write:
+                t.last_write = t.verifier.evidence(a, current, post)
             if a.action != "wait":
                 t.last_verified, t.last_action = post.signature, action_id
             if a.action in {"read", "extract"}:

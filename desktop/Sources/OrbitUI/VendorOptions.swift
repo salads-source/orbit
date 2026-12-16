@@ -85,7 +85,7 @@ struct ModelDraft: Equatable {
         case .compatible:
             value.includeUsage = usage ? true : nil
             value.maxCompletionTokens = try whole(limit)
-        case .mock: break
+        case .mock, .apple: break
         }
         var updated = profile
         try updated.applyVendorOptions(
@@ -204,7 +204,7 @@ struct VendorOptions: View {
             LabeledContent("Completion limit") { field("Maximum tokens", $draft.limit) }
             Toggle("Request usage in streams", isOn: $draft.usage).disabled(!profile.stream)
             hint("Usage reporting requires a compatible server and streaming.")
-        case .mock: EmptyView()
+        case .mock, .apple: EmptyView()
         }
     }
 

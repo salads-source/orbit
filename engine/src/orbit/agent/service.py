@@ -32,6 +32,7 @@ from orbit.ipc.methods import (
 from orbit.planner.local import CONTROLS, normalise
 from orbit.privacy import PlaceholderVault, PrivacyBlocked
 from orbit.providers import ProviderError
+from orbit.providers.apple import LocalInput
 from orbit.recovery import METHODS as FILE_METHODS
 from orbit.recovery import FileManager
 from orbit.scheduler.pool import Pool
@@ -72,6 +73,21 @@ class Service:
 
     async def _ocr(self, tid: str, raw: RawView) -> RawView:
         return await recognize(self.session(), tid, raw)
+
+    async def _infer(self, tid: str, target: str, query: LocalInput) -> Packet:
+        task = self.pool.get(tid)
+        task.grant.check()
+        model = task.spec.provider if query.role == "planner" else task.spec.decision
+        if (
+            target != task.spec.target
+            or not model
+            or model.kind != "apple"
+            or task.spec.live_preview
+        ):
+            raise TargetLost("Unexpected model binding")
+        return await self.session().call_native(
+            tid, target, "infer", local_input=query.model_dump()
+        )
 
     async def open(self) -> None:
         await self.db.open()
@@ -156,7 +172,7 @@ class Service:
         if normalise(spec.goal) in CONTROLS:
             raise Fault("Choose an existing agent for a control command.")
         try:
-            task = Task(spec, self.control.changed)
+            task = Task(spec, self.control.changed, local=self._infer)
             task.replay = replay
         except (ProviderError, PrivacyBlocked):
             raise Fault("Check your model and privacy settings.") from None
@@ -218,6 +234,7 @@ class Service:
             t.replay = None
             t.draft.discard()
             t.last_verified = ""
+            t.last_write = None
             t.rechecking = False
             t.attempts.clear()
             pool.resume(t)

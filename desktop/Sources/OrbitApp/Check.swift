@@ -105,6 +105,8 @@ import SwiftUI
             try await render(windows.settings, "models", output)
             studio.preferences.provider = .openai
             try await render(windows.settings, "model-provider", output)
+            studio.preferences.provider = .apple
+            try await render(windows.settings, "model-apple", output)
             studio.preferences.provider = .mock
             studio.setting = .voice
             try await render(windows.settings, "voice", output)
@@ -239,6 +241,24 @@ import SwiftUI
             task.preview?["image"]?.string != nil
         else { throw UserIssue("Missing or unfiltered live preview.") }
         try await render(windows.workspace, "live-preview", output)
+        studio.preferences.shareImage = false
+        for _ in 0..<100 {
+            if studio.commandAgent?.state == .paused { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard studio.commandAgent?.state == .paused, studio.commandAgent?.preview == nil else {
+            throw UserIssue("Turning off images left a live observation in memory.")
+        }
+        studio.control(.resume, task.id)
+        for _ in 0..<120 {
+            if studio.commandAgent?.preview != nil { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard let textOnly = studio.commandAgent, textOnly.id == task.id,
+            textOnly.preview != nil, textOnly.preview?["image"] == nil
+        else {
+            throw UserIssue("Resumed live preview retained image access.")
+        }
         studio.control(.cancel, task.id)
         for _ in 0..<100 {
             if studio.commandAgent?.state.isTerminal == true { break }

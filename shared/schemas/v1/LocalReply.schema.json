@@ -1,0 +1,146 @@
+{
+  "$defs": {
+    "Decision": {
+      "additionalProperties": false,
+      "description": "Advisory output only. Neither approval nor evidence of completion.",
+      "properties": {
+        "intent": {
+          "enum": [
+            "read",
+            "interact",
+            "unclear"
+          ],
+          "title": "Intent",
+          "type": "string"
+        },
+        "likely_complete": {
+          "title": "Likely Complete",
+          "type": "boolean"
+        },
+        "possibly_stale": {
+          "title": "Possibly Stale",
+          "type": "boolean"
+        },
+        "risk": {
+          "enum": [
+            "low",
+            "review",
+            "unknown"
+          ],
+          "title": "Risk",
+          "type": "string"
+        }
+      },
+      "required": [
+        "intent",
+        "likely_complete",
+        "possibly_stale",
+        "risk"
+      ],
+      "title": "Decision",
+      "type": "object"
+    },
+    "LocalStep": {
+      "additionalProperties": false,
+      "properties": {
+        "element": {
+          "maximum": 128,
+          "minimum": 0,
+          "title": "Element",
+          "type": "integer"
+        },
+        "entry": {
+          "maxLength": 4096,
+          "title": "Entry",
+          "type": "string"
+        },
+        "message": {
+          "maxLength": 1024,
+          "minLength": 1,
+          "title": "Message",
+          "type": "string"
+        },
+        "verb": {
+          "enum": [
+            "click",
+            "double_click",
+            "type",
+            "press",
+            "scroll",
+            "drag",
+            "select",
+            "navigate",
+            "open_application",
+            "focus_window",
+            "wait",
+            "read",
+            "extract",
+            "highlight",
+            "ask_user",
+            "finish"
+          ],
+          "title": "Verb",
+          "type": "string"
+        }
+      },
+      "required": [
+        "verb",
+        "element",
+        "entry",
+        "message"
+      ],
+      "title": "LocalStep",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "decision": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Decision"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "first_token_ms": {
+      "maximum": 60000,
+      "minimum": 0,
+      "title": "First Token Ms",
+      "type": "number"
+    },
+    "input_tokens": {
+      "maximum": 1000000,
+      "minimum": 1,
+      "title": "Input Tokens",
+      "type": "integer"
+    },
+    "output_tokens": {
+      "maximum": 1000000,
+      "minimum": 1,
+      "title": "Output Tokens",
+      "type": "integer"
+    },
+    "step": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/LocalStep"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    }
+  },
+  "required": [
+    "input_tokens",
+    "output_tokens",
+    "first_token_ms"
+  ],
+  "title": "LocalReply",
+  "type": "object"
+}

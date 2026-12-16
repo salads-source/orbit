@@ -28,10 +28,11 @@ _BUTTON = """previous => new Promise(resolve => {
 })"""
 
 
-async def press_toolbar(desk, *, release_tab: str | None = None) -> str:
+async def press_toolbar(desk, *, page=None, release_tab: str | None = None) -> str:
     """Use Chrome's action gesture and press the visible Assign or Take Over button."""
-    assert desk.context.browser and desk.page.url == "https://desk.orbit.invalid/"
-    await desk.page.bring_to_front()
+    selected = page or desk.page
+    assert desk.context.browser and selected.url.partition("?")[0] == "https://desk.orbit.invalid/"
+    await selected.bring_to_front()
     session = await desk.context.browser.new_browser_cdp_session()
 
     try:
@@ -59,7 +60,7 @@ async def press_toolbar(desk, *, release_tab: str | None = None) -> str:
                 info["targetId"]
                 for info in tabs["targetInfos"]
                 if info["type"] == "tab"
-                and info["url"] == desk.url
+                and info["url"] == selected.url
                 and (release_tab is None or info["targetId"] == release_tab)
             ]
             await session.send(

@@ -112,7 +112,7 @@ class Session:
                     },
                 }
             )
-            async with asyncio.timeout(12):
+            async with asyncio.timeout(45 if operation == "infer" else 12):
                 return await future
         finally:
             self.pending.pop(rid, None)

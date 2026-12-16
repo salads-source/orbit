@@ -57,7 +57,15 @@ The app spawns and supervises its own engine. Do not start a second engine on th
 
 ### Models and voice
 
-**Mock** understands the fixture search, `Read`, `Click <exact label>`, `Highlight <exact label>` and `Type "text" into <exact label>`. Exact scroll, focus, app and shortcut commands are parsed locally where supported. For general natural language choose a real planner in **Settings → Models**. Set the model ID and capabilities for the deployment you use. Start with a local Ollama instance if available. No models are started or fetched automatically.
+**Apple · On device** is an optional text planner on eligible Macs running macOS 26.4 or later with Apple Intelligence ready. The build needs a Swift 6.3+ compiler and the corresponding Foundation Models SDK. Choose it in **Settings → Models**, leave local-only mode on, and turn off images. No account, API key or separate model server is needed. Try these tasks on **Offline demo** from the command bar.
+
+- In **Guide**, ask `What item is listed in the editable table?`
+- In **Autonomous**, use `Search for London using the search box and button.` Set the magnifying glass check to `Results for London`.
+- Try the same query in **Background** on a Chrome tab assigned to the local fixture. Review the exact text and button before each change.
+
+This small on-device model can pick an incorrect control, request clarification or need an explicit completion check. Its search aid expects a unique field and button labelled Search. [Local model behavior and limits](docs/GATEWAY.md#apple-on-device) include the exact tests for this Mac.
+
+**Mock** understands the fixture search, `Read`, `Click <exact label>`, `Highlight <exact label>` and `Type "text" into <exact label>`. Exact scroll, focus, app and shortcut commands are parsed locally where supported. For broader natural language support choose a planner in **Settings → Models**. Set the model ID and capabilities for the deployment you use. Start with a local Ollama instance if available. No models are started or fetched automatically.
 
 Provider adapters support OpenAI, Anthropic, Gemini, OpenRouter, Ollama and compatible chat-completions servers. For a remote endpoint, review the destination, enable remote use explicitly, enter credentials via the native settings and confirm any category grants. Credentials are stored in Keychain. Use a single planner or configure an advisory decision model. Both destinations must be trusted. You can enter input and output prices for the selected models and set a combined estimated spending limit for new tasks. Providers report usage after a request, so an individual call can exceed that limit. [Provider notes](docs/GATEWAY.md) describe configuration and the offline transport tests.
 
@@ -85,6 +93,8 @@ Choose **Settings → Voice** to configure on-device speech. The default voice s
 | `make archive` | Build, test and ZIP the release at `build/Orbit-macOS-arm64.zip`, then test the archive |
 | `make test` | Python unit tests, extension tests, Swift tests |
 | `make test-integration` | Real temporary browser and IPC fixtures, interrupted workers, Swift-to-engine integration |
+| `make test-apple` | Opt-in, real Apple on-device planning and advisory tests on synthetic pages and assigned Chrome. Requires macOS 26.4+ and the available model. |
+| `make test-voice` | Opt-in, downloads a temporary verified 78 MB Whisper model. Synthesised speech, local transcription, Apple planner and assigned Chrome. No microphone. |
 | `make test-ui` | Rebuild debug app, open its synthetic UI harness and render its own windows in `build/ui-check/` |
 | `make fixture-desktop` | Build and run the self-contained native test fixture |
 | `make lint` / `make format` | Check or format Python, TypeScript and Swift |

@@ -114,7 +114,8 @@ public struct Receipt: Encodable, Sendable {
 }
 
 public struct NativeRequest: Codable, Sendable {
-    public enum Operation: String, Codable, Sendable { case observe, execute, close, ocr }
+    public enum Operation: String, Codable, Sendable { case observe, execute, close, ocr, infer }
+    public let localInput: LocalInput?
     public let requestId: String
     public let taskId: String
     public let target: String

@@ -11,7 +11,9 @@ from orbit.contracts import Action, Strict
 
 from .options import Options
 
-Kind = Literal["mock", "openai", "anthropic", "gemini", "openrouter", "ollama", "compatible"]
+Kind = Literal[
+    "mock", "apple", "openai", "anthropic", "gemini", "openrouter", "ollama", "compatible"
+]
 
 BASE_URLS = {
     "openai": "https://api.openai.com/v1",
@@ -70,12 +72,29 @@ class Provider(Strict):
 
     @property
     def remote(self) -> bool:
-        return self.kind != "mock" and urlsplit(self.base_url).hostname not in LOOPBACKS
+        return (
+            self.kind not in {"mock", "apple"} and urlsplit(self.base_url).hostname not in LOOPBACKS
+        )
 
     @model_validator(mode="after")
     def validate_destination(self) -> Self:
         if self.options and self.options.kind != self.kind:
             raise ValueError("Options must match the selected provider")
+        if self.kind == "apple":
+            if (
+                self.model
+                or self.endpoint
+                or self.api_key
+                or self.allow_remote
+                or self.vision
+                or self.options
+                or not self.structured
+                or not self.stream
+                or self.input_usd_per_million
+                or self.output_usd_per_million
+            ):
+                raise ValueError("Apple uses the on-device text model without an endpoint or key")
+            return self
         if self.kind == "mock":
             if self.endpoint or self.api_key:
                 raise ValueError("The offline mock has no endpoint or key")

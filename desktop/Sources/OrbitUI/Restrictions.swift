@@ -13,9 +13,26 @@ extension Preferences {
 }
 
 @MainActor extension Studio {
+    func revokeUnpublished(scope: String? = nil) {
+        for id in awaitingSnapshot {
+            guard let current = activeScopes[id] else { continue }
+            if scope == nil || current == scope || current.hasPrefix("display:")
+                || (current.hasPrefix("native:") && scope?.hasPrefix("http") == true)
+                || (current.hasPrefix("native:") && scope?.hasPrefix("display:") == true)
+            {
+                control(.revoke, id)
+            }
+        }
+    }
+
     /// Apply changes at the settings boundary, even when the original pane is gone.
     /// Withdrawals cover completed observations and in-flight task submissions.
     func enforceRestrictions(previous: Preferences) {
+        if (previous.shareImage && !preferences.shareImage)
+            || previous.categories != preferences.categories
+        {
+            updateLivePolicies()
+        }
         let sitesChanged = previous.sites != preferences.sites
         let excluded = preferences.excludedApps.subtracting(previous.excludedApps)
         let local = !previous.localOnly && preferences.localOnly
@@ -23,6 +40,7 @@ extension Preferences {
         guard sitesChanged || !excluded.isEmpty || local || revokeVisual else { return }
         policyRevision += 1
         guard connection == .online else { return }
+        revokeUnpublished()
         if sitesChanged || (!previous.excludesChrome && preferences.excludesChrome) {
             run { [self] in _ = try await client.call("end_learning", Empty(), as: Empty.self) }
         }

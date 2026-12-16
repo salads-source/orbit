@@ -5,6 +5,51 @@ import XCTest
 @testable import OrbitUI
 
 @MainActor final class PolicyTests: XCTestCase {
+    func testUnannouncedGrantSurvivesEarlierSnapshotThenExpires() async throws {
+        let studio = Studio(testDirectory: URL(fileURLWithPath: "/tmp"))
+        let start = Start(
+            goal: "Read", provider: Provider(kind: .apple), policy: Policy(shareImage: true))
+        studio.registerWorkspace("sample", scope: "demo", request: start)
+        studio.apply(Snapshot())
+        XCTAssertTrue(studio.awaitingSnapshot.contains("sample"))
+        XCTAssertEqual(studio.runPolicy["sample"], start.policy)
+        XCTAssertEqual(studio.localRoles["sample"], [.planner])
+        let completed = """
+            {"id":"sample","goal":"Read","mode":"dry_run","target":"demo","state":"COMPLETED",
+            "provider":"apple","summary":"Done","created_at":1,"updated_at":2,
+            "priority":5,"history":[],"metrics":{}}
+            """
+        let agent = try Wire.decode(Agent.self, Data(completed.utf8))
+        studio.apply(Snapshot(tasks: [agent]))
+        XCTAssertTrue(studio.awaitingSnapshot.isEmpty)
+        XCTAssertNil(studio.runPolicy["sample"])
+        XCTAssertNil(studio.localRoles["sample"])
+        // A fast terminal event can arrive before the start reply.
+        studio.registerWorkspace("sample", scope: "demo", request: start)
+        XCTAssertNil(studio.runPolicy["sample"])
+        XCTAssertNil(studio.localRoles["sample"])
+        XCTAssertEqual(studio.activeScopes["sample"], "demo")
+        studio.registerWorkspace("another", scope: "demo", request: start)
+        await studio.shutdown()
+        XCTAssertTrue(studio.awaitingSnapshot.isEmpty)
+        XCTAssertTrue(studio.runPolicy.isEmpty)
+        XCTAssertTrue(studio.activeScopes.isEmpty)
+        XCTAssertTrue(studio.localRoles.isEmpty)
+    }
+
+    func testPolicyEditsAtSettingsBoundary() {
+        let studio = Studio(testDirectory: URL(fileURLWithPath: "/tmp"))
+        let revision = studio.policyRevision
+        studio.preferences.shareImage = true
+        XCTAssertEqual(studio.policyRevision, revision)
+        studio.preferences.shareImage = false
+        XCTAssertEqual(studio.policyRevision, revision + 1)
+        studio.preferences.categories.remove("email")
+        XCTAssertEqual(studio.policyRevision, revision + 2)
+        studio.customPatterns = "Synthetic Marker"
+        XCTAssertEqual(studio.policyRevision, revision + 3)
+    }
+
     func testRestrictionChangeInvalidatesPendingGrantsAndResetsExternalConsent() throws {
         let studio = Studio(testDirectory: URL(fileURLWithPath: "/tmp"))
         let message = """

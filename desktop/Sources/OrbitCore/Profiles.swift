@@ -14,7 +14,7 @@ public struct Profile: Codable, Equatable, Sendable {
     public init() {}
 
     public func destination(_ kind: ProviderKind) -> String {
-        if !endpoint.isEmpty { return endpoint }
+        if !endpoint.isEmpty && kind != .apple && kind != .mock { return endpoint }
         switch kind {
         case .openai: return "https://api.openai.com/v1"
         case .anthropic: return "https://api.anthropic.com/v1"
@@ -23,11 +23,12 @@ public struct Profile: Codable, Equatable, Sendable {
         case .ollama: return "http://127.0.0.1:11434"
         case .compatible: return ""
         case .mock: return "Local mock"
+        case .apple: return "On this Mac"
         }
     }
 
     public func isLocal(_ kind: ProviderKind) -> Bool {
-        kind == .mock || Self.loopback(destination(kind))
+        kind == .mock || kind == .apple || Self.loopback(destination(kind))
     }
 
     private static func loopback(_ url: String) -> Bool {
@@ -58,6 +59,7 @@ public struct Profile: Codable, Equatable, Sendable {
 
     public func problem(kind: ProviderKind, localOnly: Bool) -> String? {
         if kind == .mock { return nil }
+        if kind == .apple { return OnDeviceModel.unavailable }
         if let issue = vendorProblem(kind: kind) { return issue }
         if model.isEmpty || model.count > 256 || model.contains(where: \.isWhitespace) {
             return "Enter a model identifier in Models."
@@ -79,6 +81,9 @@ public struct Profile: Codable, Equatable, Sendable {
     public func configuration(_ kind: ProviderKind, key: String?, localOnly: Bool) throws -> Provider {
         if kind == .mock { return .init() }
         if let message = problem(kind: kind, localOnly: localOnly) { throw UserIssue(message) }
+        if kind == .apple {
+            return Provider(kind: .apple, stream: true)
+        }
         if kind != .compatible && kind != .ollama && (key ?? "").isEmpty {
             throw UserIssue("Add a credential in Models before using \(kind.title).")
         }
