@@ -12,6 +12,7 @@ struct Metrics: View {
         case "model_ttft_ms": return "Model time to first token (ms)"
         case "estimated_usd", "estimated_cost_usd": return "Estimated cost (USD)"
         case "deduplicated": return "Duplicate observations dropped"
+        case "local_completions": return "Finished with a local check"
         case "privacy_ms": return "Privacy filtering (ms)"
         default:
             let words = key.replacingOccurrences(of: "_ms", with: " (ms)")

@@ -1,0 +1,66 @@
+{
+  "date_utc": "2026-12-16",
+  "machine": "Apple M5 Pro",
+  "macOS": "26.6.2",
+  "apple_guide_and_planner": [
+    {
+      "case": "testOnDeviceAnswerWithAdvisor",
+      "test_seconds": 3.589,
+      "llm_calls": 2,
+      "model_ms": 1433.1212076358497,
+      "model_ttft_ms": 1040.206958,
+      "combined_tokens": 2754,
+      "duplicates_blocked": 0
+    },
+    {
+      "case": "testOnDevicePlannerThroughSupervisor",
+      "test_seconds": 2.776,
+      "llm_calls": 2,
+      "model_ms": 2166.6262499056756,
+      "model_ttft_ms": 1602.921042,
+      "combined_tokens": 2103,
+      "duplicates_blocked": 1
+    },
+    {
+      "case": "testOnDeviceSearchThroughSupervisor",
+      "test_seconds": 3.435,
+      "llm_calls": 3,
+      "model_ms": 2814.374125096947,
+      "model_ttft_ms": 1895.643291,
+      "combined_tokens": 2411,
+      "duplicates_blocked": 0
+    },
+    {
+      "case": "testOnDeviceWorkflowRepairThroughSupervisor",
+      "test_seconds": 3.441,
+      "llm_calls": 3,
+      "model_ms": 2818.168292287737,
+      "model_ttft_ms": 1869.030874,
+      "combined_tokens": 2402,
+      "duplicates_blocked": 0
+    },
+    {
+      "case": "testSearchFinishesWithoutSharingNewResultWithPlanner",
+      "test_seconds": 2.475,
+      "llm_calls": 2,
+      "model_ms": 1917.0496235601604,
+      "model_ttft_ms": 1240.874375,
+      "combined_tokens": 1594,
+      "duplicates_blocked": 0
+    }
+  ],
+  "apple_chrome": [
+    {
+      "case": "testAppleBackgroundSearch",
+      "test_seconds": 6.686
+    }
+  ],
+  "whisper_apple_chrome": [
+    {
+      "case": "testSpeechToAssignedChrome",
+      "test_seconds": 9.072,
+      "transcript": "Search for London using the search box and button.",
+      "whisper_ms": 215.19925
+    }
+  ]
+}

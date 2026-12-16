@@ -14,6 +14,7 @@ struct CommandScope: Equatable {
     let address: String
     let draft: String
     let check: String
+    let finishOnMatch: Bool
     let followup: String?
     let settings: Preferences
     let labels: [String]
@@ -33,6 +34,7 @@ struct CommandScope: Equatable {
         address = studio.address
         draft = studio.draft
         check = studio.verifyText
+        finishOnMatch = studio.finishOnMatch && studio.offersEarlyCompletion
         followup = studio.followup
         settings = studio.preferences
         labels = studio.labels

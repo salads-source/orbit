@@ -69,11 +69,106 @@ async def test_checked_replay_versioning_and_stale_layout(library):
     await until(moved, State.PAUSED)
     assert moved.stats["invalidations"] == 1
     assert not moved.history and "changed" in moved.summary
-    await s.dispatch("cancel", {"id": moved.id})
+    assert moved.snapshot()["needs_instruction"]
+    with pytest.raises(Fault, match="instruction"):
+        await s.dispatch("resume", {"id": moved.id})
+    await s.dispatch("followup", {"id": moved.id, "goal": "Read the page"})
+    await until(moved, State.COMPLETED)
+    assert all(line.startswith("read") for line in moved.history)
     await s.dispatch("clear_workflows", {})
     assert (await s.dispatch("workflows", {})) == {"workflows": []}
     with pytest.raises(Fault):
         await s.dispatch("play_workflow", replay)
+
+
+@pytest.mark.integration
+async def test_repair_relearns_first_changed_step_without_storing_values(library):
+    s = library
+    request = {
+        "mode": "autonomous",
+        "goal": "Search for Willow",
+        "verify_text": "Results for Willow",
+    }
+    # A reviewed synthetic recipe with a stale role. Keep the original immutable.
+    recording = {
+        "version": 1,
+        "origin": "https://demo.orbit.invalid",
+        "steps": [
+            {
+                "action": "click",
+                "id": "submit",
+                "role": "old-role",
+                "bounds": {"x": 0.1, "y": 0.1, "width": 0.1, "height": 0.1},
+            }
+        ],
+    }
+    stale = await s.dispatch("save_workflow", {"name": "Lookup", "recording": recording})
+    play = {"request": request, "repair": True, "workflow_id": stale["id"]}
+    task = s.pool.get((await s.dispatch("play_workflow", play))["id"])
+    await until(task, State.COMPLETED)
+    assert task.stats["invalidations"] == task.stats["replans"] == 1
+    assert task.stats["cache_hits"] == 0 and task.draft.recipe()
+    assert len([entry for entry in task.history if entry.startswith("click")]) == 1
+    repaired = await s.dispatch("save_workflow", {"name": "Lookup", "task_id": task.id})
+    assert repaired["revision"] == 2
+    assert "Willow" not in str(await s.db.rows("SELECT * FROM workflows"))
+    fresh = {
+        "workflow_id": repaired["id"],
+        "arguments": {"input_1": "Maple"},
+        "request": {
+            "mode": "autonomous",
+            "goal": "Search for Willow",
+            "verify_text": "Results for Maple",
+        },
+        "repair": True,
+    }
+    cached = s.pool.get((await s.dispatch("play_workflow", fresh))["id"])
+    cached.planner = NoInference()
+    await until(cached, State.COMPLETED)
+    assert cached.stats["cache_hits"] == 3 and "replans" not in cached.stats
+
+
+@pytest.mark.integration
+async def test_partial_workflow_cannot_restart_using_repair_instruction(library):
+    s = library
+    source = s.pool.get(
+        (await s.dispatch("start", {"mode": "autonomous", "goal": "Search for Elm"}))["id"]
+    )
+    await until(source, State.COMPLETED)
+    recipe = source.draft.recipe().model_dump()
+    recipe["steps"][1]["role"] = "old-button"
+    stale = await s.dispatch("save_workflow", {"name": "Search", "recording": recipe})
+    request = {
+        "workflow_id": stale["id"],
+        "request": {"mode": "autonomous", "goal": "Search for Pine"},
+        "arguments": {"input_1": "Cedar"},
+        "repair": True,
+    }
+    task = s.pool.get((await s.dispatch("play_workflow", request))["id"])
+    task.planner = NoInference()
+    await until(task, State.PAUSED)
+    assert list(task.history) == ["type · VERIFIED"]
+    assert task.needs_instruction and "replans" not in task.stats
+    with pytest.raises(Fault, match="instruction"):
+        await s.dispatch("resume", {"id": task.id})
+
+
+async def test_privacy_change_cannot_turn_a_recipe_title_into_an_instruction(library):
+    from time import time
+
+    base = await one_step(library)
+    base["request"]["goal"] = "Scroll down"
+    with pytest.raises(Fault):
+        await library.dispatch(
+            "play_workflow", {**base, "request": {"goal": "Preview only"}, "repair": True}
+        )
+    result = await library.dispatch("play_workflow", {**base, "start_at": time() + 250})
+    task = library.pool.get(result["id"])
+    await until(task, State.WAITING_FOR_EVENT)
+    await library.dispatch("update_policy", {"id": task.id, "policy": {"hidden_ids": ["search"]}})
+    assert task.replay is None and task.needs_instruction
+    with pytest.raises(Fault, match="instruction"):
+        await library.dispatch("resume", {"id": task.id})
 
 
 async def test_recording_schema_rejects_text_and_non_scoped_targets(library):
@@ -128,6 +223,14 @@ async def test_trigger_invalid_time_or_read_only_preview(library):
         {"start_at": time() - 1},
         {"start_at": time() + 9000},
         {"when_visible": "   "},
+        {
+            "request": {
+                "mode": "autonomous",
+                "goal": "Read status",
+                "verify_text": "Ready",
+                "finish_on_match": True,
+            }
+        },
         {"request": {"goal": "Preview only"}, "when_visible": "A"},
     ):
         with pytest.raises(Fault):

@@ -92,6 +92,8 @@ class Runner:
 
     async def step(self, t: Task) -> None:
         t.grant.check()
+        if t.needs_instruction:
+            raise Denied("Review the target and give a new instruction.")
         trigger = t.replay if t.replay and t.replay.position == 0 else None
         if trigger and trigger.start_at and (remaining := trigger.start_at - time()) > 0:
             t.next_check = min(remaining, 60.0)
@@ -104,6 +106,19 @@ class Runner:
             frame = await self.observe(t, pending.action.observation_id if pending else None)
         if t.spec.live_preview:
             t.move(State.WAITING_FOR_EVENT, "Live preview on this Mac · no model calls or actions")
+            return
+        if (
+            t.spec.finish_on_match
+            and not t.replay
+            and t.last_write
+            and t.last_write.requirement_appeared
+            and t.last_write.signature == t.last_verified
+        ):
+            # The post-action and fresh views must agree. Do not send the
+            # result to either model for an avoidable final turn.
+            self.finish(t, frame, "New result text verified locally in two observations.")
+            if t.state == State.COMPLETED:
+                t.stats["local_completions"] = 1
             return
         if t.rechecking:
             # A previously verified step left an explicit local condition unsatisfied.
@@ -230,15 +245,25 @@ class Runner:
             try:
                 return t.replay.next(frame)
             except Invalidation:
-                repair = t.replay.repair
+                # An explicitly supplied fallback may replace the *first* step.
+                # A partial run requires a fresh instruction. Never restart a
+                # sequence after a write or treat a recipe label as a command.
+                repair = (
+                    t.replay.repair
+                    and t.replay.position == 0
+                    and not t.last_action
+                    and frame.view["origin"] == t.replay.recipe.origin
+                )
                 t.replay = None
-                t.draft.discard()
                 t.stats["invalidations"] = t.stats.get("invalidations", 0) + 1
                 if not repair:
+                    t.draft.discard()
+                    t.needs_instruction = True
                     raise Denied(
                         "Workflow changed. Review the layout and give a new instruction."
                     ) from None
-                t.history.append("Workflow no longer matches. Replanning from the current view.")
+                t.stats["replans"] = t.stats.get("replans", 0) + 1
+                t.history.append("Workflow changed. Using your recovery instruction.")
         local = command(t.goal, frame.view["observation_id"], t.spec.target)
         if local:
             return local

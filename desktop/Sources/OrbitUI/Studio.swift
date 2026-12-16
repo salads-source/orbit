@@ -98,7 +98,17 @@ public final class Studio {
     @ObservationIgnored private var reissues: [String: UUID] = [:]
     public var setting = Setting.general
     public var draft = ""
-    public var verifyText = ""
+    public var finishOnMatch = false
+    public var verifyText = "" {
+        didSet {
+            if verifyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                finishOnMatch = false
+            }
+        }
+    }
+    var offersEarlyCompletion: Bool {
+        mode != .dryRun && mode != .guide && !preferences.readOnly && followup == nil
+    }
     public var showVerification = false
     public var confirmRemote = false
     var pendingRemote: CommandScope?

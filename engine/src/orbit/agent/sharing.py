@@ -134,6 +134,7 @@ def bind_value(pool: Pool, p: BindValue) -> Packet:
     except PrivacyBlocked:
         raise Fault("Choose a permitted text field and a non-credential value.") from None
     t.replay = None
+    t.needs_instruction = False
     t.draft.discard()
     t.clear_proposal()
     t.buffer.clear()

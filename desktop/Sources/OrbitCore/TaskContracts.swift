@@ -96,6 +96,7 @@ public struct Start: Encodable, Sendable {
     public var allowVisualInput = false
     public var maxCostUsd: Double? = nil
     public var verifyText: String? = nil
+    public var finishOnMatch = false
     public var labels: [String] = ["PUBLIC"]
     public var externalLabels: [String] = ["PUBLIC"]
     public var decision: Provider?
@@ -174,6 +175,7 @@ public struct Confirmation: Codable, Sendable {
 
 public struct Agent: Codable, Sendable, Identifiable {
     public var reusable: Bool? = nil
+    public var needsInstruction: Bool? = nil
     public enum State: String, Codable, Sendable {
         case created = "CREATED", queued = "QUEUED", planning = "PLANNING", observing = "OBSERVING"
         case executing = "EXECUTING", verifying = "VERIFYING", waitingForUser = "WAITING_FOR_USER"

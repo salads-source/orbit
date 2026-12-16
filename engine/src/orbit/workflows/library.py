@@ -75,6 +75,10 @@ class Library:
         return {"id": identifier, "revision": await self.db.run(write)}
 
     async def load(self, p: PlayRecipe) -> Replay:
+        if p.request.finish_on_match:
+            raise Fault("A saved workflow must complete every step.")
+        if p.repair and p.request.mode in {"guide", "dry_run"}:
+            raise Fault("Workflow previews never run a recovery instruction.")
         if p.start_at is not None and not 0 < p.start_at - time() < p.request.ttl_seconds:
             raise Fault("Choose a future time before the task grant expires.")
         if p.when_visible is not None and not p.when_visible.strip():

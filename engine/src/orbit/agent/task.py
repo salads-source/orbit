@@ -66,6 +66,8 @@ class Task(Lifecycle):
         self.buffer = Buffer()
         self.draft = Draft()
         self.replay: Replay | None = None
+        # A recipe's human-readable name is never a fallback instruction.
+        self.needs_instruction = False
         self.backend: Backend
         self.proposal: Proposal | None = None
         self.approved = False
@@ -127,6 +129,7 @@ class Task(Lifecycle):
             "history": list(self.history),
             "confirmation": proposal,
             "rechecking": self.rechecking and self.state not in TERMINAL,
+            "needs_instruction": self.needs_instruction and self.state not in TERMINAL,
             "metrics": metrics,
             "preview": self.buffer.recent[-1].view if self.buffer.recent else None,
         }
@@ -151,6 +154,9 @@ class Task(Lifecycle):
         self.buffer.clear()
         self.clear_proposal()
         self.vault.clear()
+        if self.replay and self.state not in TERMINAL:
+            self.needs_instruction = True
+            self.summary = "Workflow stopped after a privacy change. Give a new instruction."
         self.replay = None
         self.draft.discard()
         self.attempts.clear()

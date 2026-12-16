@@ -549,6 +549,11 @@
       "title": "External Labels",
       "type": "array"
     },
+    "finish_on_match": {
+      "default": false,
+      "title": "Finish On Match",
+      "type": "boolean"
+    },
     "goal": {
       "maxLength": 4096,
       "minLength": 1,

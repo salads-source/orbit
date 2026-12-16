@@ -241,6 +241,8 @@ class Pool:
         self.changed()
 
     def resume(self, t: Task) -> None:
+        if t.needs_instruction:
+            raise Fault("This workflow stopped. Review the target and give a new instruction.")
         if self.stopped or t.grant.revoked or monotonic() >= t.grant.expires or t.uncertain:
             raise Fault(
                 "Grant ended or an action is uncertain. Check the target and start a new task."

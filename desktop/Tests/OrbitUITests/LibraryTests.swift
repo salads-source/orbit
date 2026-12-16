@@ -30,9 +30,27 @@ final class LibraryTests: XCTestCase {
             JSONSerialization.jsonObject(with: Wire.encode(selection)) as? [String: Any])
         XCTAssertEqual(payload["start_at"] as? Double, 135_612_540.0)
         XCTAssertEqual(payload["when_visible"] as? String, "Ready")
+        XCTAssertEqual(payload["repair"] as? Bool, false)
         let request = try XCTUnwrap(payload["request"] as? [String: Any])
         XCTAssertEqual(request["verify_text"] as? String, "Results for Aster")
         XCTAssertEqual((request["provider"] as? [String: Any])?["kind"] as? String, "mock")
+    }
+
+    func testWorkflowRecoveryRequiresAnExplicitLocalGoal() throws {
+        var playback = PlayWorkflow(
+            workflowId: "one", request: Start(goal: "Scroll down"), arguments: [:])
+        XCTAssertThrowsError(try playback.withRecovery("Read", using: .mock))
+        playback.request.mode = .background
+        playback.request.policy.shareImage = true
+        playback.request.decision = Provider(kind: .compatible, allowRemote: true)
+        XCTAssertThrowsError(try playback.withRecovery("  ", using: .mock))
+        XCTAssertThrowsError(try playback.withRecovery("Read", using: .openai))
+        XCTAssertFalse(playback.repair)
+        try playback.withRecovery(" Read the page ", using: .mock)
+        XCTAssertEqual(playback.request.goal, "Read the page")
+        XCTAssertTrue(playback.repair)
+        XCTAssertFalse(playback.request.policy.shareImage)
+        XCTAssertNil(playback.request.decision)
     }
 
     func testRecordingInputIsBounded() throws {

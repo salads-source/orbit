@@ -5,6 +5,24 @@ import XCTest
 @testable import OrbitUI
 
 @MainActor final class ConsentTests: XCTestCase {
+    func testLocalFinishIsAnExplicitPartOfTheCommand() {
+        let studio = Studio(testDirectory: URL(fileURLWithPath: "/tmp"))
+        studio.mode = .autonomous
+        studio.verifyText = "Results for Aurora"
+        let ordinary = CommandScope(studio)
+        XCTAssertFalse(ordinary.finishOnMatch)
+        studio.finishOnMatch = true
+        XCTAssertTrue(CommandScope(studio).finishOnMatch)
+        XCTAssertNotEqual(ordinary, CommandScope(studio))
+        studio.mode = .guide
+        XCTAssertFalse(CommandScope(studio).finishOnMatch)
+        studio.mode = .autonomous
+        studio.preferences.readOnly = true
+        XCTAssertFalse(CommandScope(studio).finishOnMatch)
+        studio.verifyText = ""
+        XCTAssertFalse(studio.finishOnMatch)
+    }
+
     func testRemoteConsentBoundToDataPolicyAndModel() {
         let app = Studio(testDirectory: URL(fileURLWithPath: "/tmp"))
         app.connection = .online

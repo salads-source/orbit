@@ -232,6 +232,7 @@ class Service:
             t.goal = t.filter.redact(p.goal)
             t.context.clear()
             t.replay = None
+            t.needs_instruction = False
             t.draft.discard()
             t.last_verified = ""
             t.last_write = None

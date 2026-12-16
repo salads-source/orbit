@@ -1,4 +1,5 @@
 import pytest
+from pydantic import ValidationError
 from test_loop import Fixture, until
 
 from orbit.agent.state import State
@@ -96,3 +97,81 @@ async def test_completion_evidence_must_survive_model_latency(
     assert ("Done" in str(t.snapshot()["preview"])) == (not change_while_planning)
     if change_while_planning:
         assert "unverified" in t.summary
+
+
+@pytest.mark.parametrize("variant", ["stable", "vanished", "preexisting", "editable", "echo"])
+async def test_local_postcondition_skips_inference_only_on_independent_evidence(pool, variant):
+    class Changing(Fixture):
+        post_views = 0
+
+        async def observe(self):
+            raw = await super().observe()
+            if self.writes:
+                self.post_views += 1
+            shown = variant == "preexisting" or (
+                self.writes and not (variant == "vanished" and self.post_views > 1)
+            )
+            if variant == "echo":
+                raw.elements.append(Element(id="entry", role="textbox", text="Field"))
+            if shown:
+                role = "textbox" if variant == "editable" else "status"
+                raw.elements.append(Element(id="result", role=role, text="Done"))
+            return raw
+
+    class Review(Repeater):
+        calls = 0
+
+        async def plan(self, goal, observation, history):
+            self.calls += 1
+            if history:
+                return Action(
+                    action="ask_user",
+                    observation_id=observation["observation_id"],
+                    expected_result="Need more evidence.",
+                )
+            if variant == "echo":
+                return Action(
+                    action="type",
+                    observation_id=observation["observation_id"],
+                    target=Target(type="element", id="entry"),
+                    value="Done",
+                    expected_result="Entry set.",
+                )
+            return await super().plan(goal, observation, history)
+
+    planner = Review()
+    t = Task(
+        Run(
+            goal="Save",
+            target="native:fixture",
+            mode="background",
+            verify_text="Done",
+            finish_on_match=True,
+        ),
+        pool.changed,
+        planner,
+    )
+    t.backend = Changing()
+    pool.submit(t)
+    await until(t, State.WAITING_FOR_USER)
+    pool.approve(t, t.proposal.nonce, True)
+    await until(t, State.COMPLETED if variant == "stable" else State.WAITING_FOR_USER)
+    assert t.backend.writes == 1
+    assert planner.calls == (1 if variant in {"stable", "vanished"} else 2)
+    assert t.stats.get("local_completions", 0) == (1 if variant == "stable" else 0)
+    if variant == "vanished":
+        assert "unverified" in t.summary and "Done" not in str(t.snapshot()["preview"])
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"mode": "autonomous"},
+        {"mode": "dry_run", "verify_text": "Done"},
+        {"mode": "guide", "verify_text": "Done"},
+        {"mode": "autonomous", "verify_text": "Done", "read_only": True},
+    ],
+)
+def test_early_completion_requires_explicit_write_and_text_check(options):
+    with pytest.raises(ValidationError):
+        Run(goal="Task", finish_on_match=True, **options)

@@ -20,9 +20,20 @@ The debug app expects this checkout and its virtual environment to stay in place
 4. Choose **Run offline demo**. The engine uses a fresh browser context for a real search of the synthetic page. The verified activity should end with **Results for Orbit**.
 5. Open **Agents** and select the run. Inspect **Activity**, **What Orbit sees** and **Performance**. Under **Diagnostics**, open **Action journal** for resource versions and verification outcomes.
 
+**Finish early** is optional for new writable tasks in Autonomous, Companion and Background modes. Enter a distinctive result such as `Results for Iris` in the final text check. Orbit looks for the text after a verified change, rejects pre-existing matches and common input echoes, then checks the same filtered view again. A stable match ends the task before calling either model again. A changing result stops for review. Text can be misleading on untrusted sites. This confirms visible text only. Leave the option off when a task has later steps or needs a model’s interpretation. A saved workflow always runs its full sequence.
+
 If required text arrives after the last verified action, use **Recheck required text** beside the waiting task. This observes the target again without replaying the action. Give a new instruction explicitly if you want more work.
 
 If you skipped setup, use **Settings → General → Show onboarding again**. **New Agent** starts on the offline demo. A new command can use the configured planner. Use **Preview target with offline mock** in the hand menu when you need a local preview regardless of planner choice.
+
+## Repair a workflow
+
+1. Choose a saved browser run in **Library → Workflows**. Check the origin, target and inputs. **Preview first step** never runs a recovery instruction.
+2. Open **Timing, verification and recovery**. Optionally enter the text you want to verify at the end of the task. Turn on **Replan if the first step no longer matches** and choose a local planner. Use Mock for supported deterministic tasks or Apple on a compatible Mac.
+3. Enter a complete recovery instruction such as “Search for Iris using the search box and button.” Include the required input values. Orbit keeps workflow arguments separate from the instruction. During this run the planner receives text only. Recording a sensitive field or entering a secret in a goal is unsafe.
+4. Matching steps still run without inference. If the very first reference, role or position is stale, Orbit can follow your recovery instruction within this task’s original permissions. Changes on a live site need your approval. Inspect the new result, then save the completed run under the original name to create another version where stable controls are available. The previous version remains unchanged.
+
+If a step already succeeded, a later mismatch requires a new instruction. Check which actions took effect before using **Follow up**. Orbit also discards the replay when its privacy policy changes. Neither case can restart a workflow from its name.
 
 ## Command bar and agents
 

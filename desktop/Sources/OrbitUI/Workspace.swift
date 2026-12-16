@@ -260,7 +260,13 @@ struct TaskActions: View {
     let task: Agent
     var body: some View {
         if !task.state.isTerminal {
-            if task.rechecking == true && (task.state == .paused || task.state == .waitingForUser) {
+            if task.needsInstruction == true {
+                IconButton("Give a new instruction", "arrow.turn.up.left") {
+                    studio.beginFollowup(task)
+                }
+                .disabled(!studio.canDispatch)
+            } else if task.rechecking == true && (task.state == .paused || task.state == .waitingForUser)
+            {
                 IconButton("Recheck required text", "arrow.clockwise") {
                     studio.control(.resume, task.id)
                 }

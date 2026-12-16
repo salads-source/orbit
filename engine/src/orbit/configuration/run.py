@@ -13,6 +13,7 @@ from orbit.providers import Provider
 class Run(Strict):
     goal: str = Field(min_length=1, max_length=4096, repr=False)
     verify_text: str | None = Field(default=None, min_length=1, max_length=256, repr=False)
+    finish_on_match: bool = False
     target: str = Field(
         default="demo",
         pattern=r"^(demo|web|chrome:[a-z0-9-]+|native:[A-Za-z0-9._-]+|display:(all|[1-9][0-9]{0,9}))$",
@@ -54,6 +55,10 @@ class Run(Strict):
             raise ValueError("Live preview is a local read-only Guide session without inference")
         if self.verify_text is not None and not self.verify_text.strip():
             raise ValueError("Empty verification condition")
+        if self.finish_on_match and (
+            self.mode in {"dry_run", "guide"} or self.read_only or not self.verify_text
+        ):
+            raise ValueError("Early completion requires a writable task and a local text check")
         if self.max_cost_usd is not None and any(
             p
             and p.kind not in {"mock", "apple"}

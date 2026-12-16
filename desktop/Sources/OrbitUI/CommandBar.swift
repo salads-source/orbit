@@ -92,6 +92,17 @@ public struct CommandBar: View {
                         TextField("Check for text in the final view", text: $studio.verifyText)
                             .textFieldStyle(.roundedBorder)
                             .help("Orbit checks the filtered final view locally. Up to 256 characters.")
+                        if studio.offersEarlyCompletion {
+                            Toggle("Finish early", isOn: $studio.finishOnMatch)
+                                .toggleStyle(.checkbox).fixedSize()
+                                .disabled(
+                                    studio.verifyText.trimmingCharacters(in: .whitespacesAndNewlines)
+                                        .isEmpty
+                                )
+                                .help(
+                                    "End the task without another model call if this text appears after a verified change and stays visible on a fresh check."
+                                )
+                        }
                         IconButton("Remove text check", "xmark.circle") {
                             studio.verifyText = ""
                             studio.showVerification = false

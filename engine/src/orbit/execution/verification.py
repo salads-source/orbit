@@ -61,10 +61,21 @@ class ActionVerifier:
                 target = number
             if len(changed) < 3 and old.get(control["id"]) != control["text"]:
                 changed.append(number)
+        # An edited field echoing the agent's own input is not independent
+        # evidence that the requested result appeared elsewhere.
+        echo = a.action in {"type", "select", "press"} and (
+            not a.target or self._expected in _literal(a.value or "")
+        )
+        appeared = (
+            bool(self._expected)
+            and not echo
+            and not self.matches(before)
+            and includes_text(after, self._expected, results_only=True)
+        )
         return WriteEvidence(
             action_identity(a),
             after.signature,
-            not self.matches(before) and self.matches(after),
+            appeared,
             target,
             tuple(changed),
         )
@@ -86,11 +97,26 @@ class ActionVerifier:
         return "VERIFIED" if self.matches(current) else "FAILED"
 
 
-def includes_text(frame: Frame, expected_text: str) -> bool:
+def includes_text(frame: Frame, expected_text: str, *, results_only: bool = False) -> bool:
     expected = _literal(expected_text)
     if not expected:
         return False
     for element in frame.view["elements"]:
+        if results_only and element["role"].casefold() in {
+            "input",
+            "textarea",
+            "textbox",
+            "searchbox",
+            "axtextfield",
+            "axtextarea",
+            "axsearchfield",
+            "combobox",
+            "spinbutton",
+            "axcombobox",
+            "select",
+            "password",
+        }:
+            continue
         text = _literal(element["text"])
         if REPLACEMENT not in text and expected in text:
             return True

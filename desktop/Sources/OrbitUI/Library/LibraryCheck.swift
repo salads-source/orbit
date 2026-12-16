@@ -45,8 +45,7 @@ import OrbitIPC
         spec.verifyText = "Results for Laurel"
         let playback = PlayWorkflow(
             workflowId: recipe.id, request: spec, arguments: ["input_1": "Laurel"], whenVisible: "Ready")
-        let replay = try await client.call("play_workflow", playback, as: WorkflowID.self)
-        registerWorkspace(replay.id, scope: "demo", request: spec)
+        let replay = try await playWorkflow(playback, scope: "demo")
         for _ in 0..<200 {
             if snapshot.tasks.first(where: { $0.id == replay.id })?.state.isTerminal == true { break }
             try await Task.sleep(for: .milliseconds(50))

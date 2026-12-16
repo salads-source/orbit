@@ -44,14 +44,6 @@ struct SaveWorkflow: Encodable, Sendable {
 }
 struct WorkflowID: Decodable, Sendable { let id: String }
 private struct LearnRequest: Encodable, Sendable { let bindingId: String; let policy: Policy }
-struct PlayWorkflow: Encodable, Sendable {
-    let workflowId: String
-    let request: Start
-    let arguments: [String: String]
-    var startAt: Double?
-    var whenVisible: String?
-}
-
 struct WorkflowPane: View {
     @Bindable var studio: Studio
     @State private var workflows: [WorkflowList.Workflow] = []
@@ -69,6 +61,9 @@ struct WorkflowPane: View {
     @State private var start = Date().addingTimeInterval(120)
     @State private var requiredText = ""
     @State private var completionText = ""
+    @State private var recover = false
+    @State private var instruction = ""
+    @State private var planner = ProviderKind.mock
     private var active: WorkflowList.Workflow? { workflows.first { $0.id == workflowID } }
     private var matching: [TabBinding] {
         studio.snapshot.bindings.filter { $0.origin == active?.origin }
@@ -99,6 +94,8 @@ struct WorkflowPane: View {
                 scheduled = false
                 requiredText = ""
                 completionText = ""
+                recover = false
+                instruction = ""
                 target = demo ? "demo" : ""
                 address = active?.origin ?? ""
             }
@@ -160,6 +157,7 @@ struct WorkflowPane: View {
             .onChange(of: studio.connection) { _, _ in refresh() }
             .onDisappear {
                 arguments = [:]; requiredText = ""; completionText = ""
+                recover = false; instruction = ""
             }
     }
 
@@ -188,7 +186,7 @@ struct WorkflowPane: View {
                     field.replacingOccurrences(of: "_", with: " ").capitalized,
                     text: Binding(get: { arguments[field] ?? "" }, set: { arguments[field] = $0 }))
             }
-            DisclosureGroup("Timing and verification") {
+            DisclosureGroup("Timing, verification and recovery") {
                 VStack(alignment: .leading, spacing: 9) {
                     Toggle("Start once at a chosen time", isOn: $scheduled)
                         .onChange(of: scheduled) { _, enabled in
@@ -206,6 +204,7 @@ struct WorkflowPane: View {
                     )
                     .font(.caption).foregroundStyle(.secondary).fixedSize(
                         horizontal: false, vertical: true)
+                    WorkflowRecovery(enabled: $recover, provider: $planner, instruction: $instruction)
                 }
                 .padding(.top, 8)
             }
@@ -214,6 +213,8 @@ struct WorkflowPane: View {
                 Button(scheduled || !requiredText.isEmpty ? "Queue workflow" : "Run workflow") {
                     play(w, preview: false)
                 }.buttonStyle(.borderedProminent)
+                    .disabled(
+                        recover && instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 if !demo {
                     Text("Live changes need approval.").font(.caption).foregroundStyle(.secondary)
                 }
@@ -301,6 +302,8 @@ struct WorkflowPane: View {
         let startAt = scheduled && !preview ? start.timeIntervalSince1970 : nil
         let condition = requiredText.trimmingCharacters(in: .whitespacesAndNewlines)
         let expected = completionText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let recovery = recover && !preview ? instruction : nil
+        let recoveryPlanner = planner
         submitting = true
         studio.run {
             defer { submitting = false }
@@ -320,6 +323,7 @@ struct WorkflowPane: View {
                 ttlSeconds: studio.preferences.ttlMinutes * 60)
             spec.maxSteps = studio.preferences.maxSteps
             spec.maxRetries = studio.preferences.maxRetries
+            spec.maxTokens = studio.preferences.maxTokens
             spec.labels = studio.labels
             if !preview {
                 guard condition.count <= 160, expected.count <= 256 else {
@@ -330,18 +334,15 @@ struct WorkflowPane: View {
             guard studio.canDispatch, cancel == studio.cancellationGeneration,
                 revision == studio.policyRevision
             else { throw CancellationError() }
-            let request = PlayWorkflow(
+            var request = PlayWorkflow(
                 workflowId: w.id, request: spec, arguments: values,
                 startAt: startAt,
                 whenVisible: preview || condition.isEmpty ? nil : condition)
-            let result = try await studio.client.call("play_workflow", request, as: WorkflowID.self)
-            if cancel != studio.cancellationGeneration || revision != studio.policyRevision {
-                try? await studio.client.control(.cancel, id: result.id)
-                return
-            }
+            if let recovery { try request.withRecovery(recovery, using: recoveryPlanner) }
+            _ = try await studio.playWorkflow(request, scope: scope)
             arguments = [:]
             requiredText = ""; completionText = ""; scheduled = false
-            studio.registerWorkspace(result.id, scope: scope, request: spec)
+            recover = false; instruction = ""
             studio.open(.agents)
         }
     }

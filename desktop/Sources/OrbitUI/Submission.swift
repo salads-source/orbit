@@ -361,7 +361,10 @@ extension Studio {
                 ttlSeconds: settings.ttlMinutes * 60)
             request.livePreview = livePreview
             if !local {
-                if !expected.isEmpty { request.verifyText = expected }
+                if !expected.isEmpty {
+                    request.verifyText = expected
+                    request.finishOnMatch = context.finishOnMatch
+                }
                 if display == nil {
                     request.labels = labels
                     request.externalLabels = externalLabels

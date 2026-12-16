@@ -37,8 +37,12 @@ class SearchFixture(FixtureModel):
         )
 
 
-@pytest.mark.parametrize("separate_window", [False, True], ids=["tab", "window"])
-async def test_multi_step_background_from_stream(tmp_path, separate_window):
+@pytest.mark.parametrize(
+    ("separate_window", "local_check"),
+    [(False, False), (True, False), (True, True)],
+    ids=["tab", "window", "window-local-completion"],
+)
+async def test_multi_step_background_from_stream(tmp_path, separate_window, local_check):
     model = SearchFixture(False)
     async with (
         asyncio.timeout(45),
@@ -58,6 +62,7 @@ async def test_multi_step_background_from_stream(tmp_path, separate_window):
             goal="Look up Aurora for test-owner@example.invalid",
             provider=config,
             verify_text="Results for Aurora",
+            finish_on_match=local_check,
         )
         if separate_window:
             other = await browser.window()
@@ -105,9 +110,15 @@ async def test_multi_step_background_from_stream(tmp_path, separate_window):
                     )
                 await asyncio.sleep(0.025)
         assert len(decisions) == 2 and not model.errors
-        assert [r[0] for r in model.requests] == ["action"] * 3
+        assert [r[0] for r in model.requests] == ["action"] * (2 if local_check else 3)
         assert task["history"] == ["type · VERIFIED", "click · VERIFIED"]
-        assert task["preview"] == model.requests[-1][1]["observation"]
+        if local_check:
+            assert task["metrics"]["local_completions"] == 1
+            assert task["metrics"]["llm_calls"] == 2
+            assert "Results for Aurora" in str(task["preview"])
+            assert all("Results for Aurora" not in str(r[1]["observation"]) for r in model.requests)
+        else:
+            assert task["preview"] == model.requests[-1][1]["observation"]
         assert await browser.page.locator("#results").inner_text() == "Results for Aurora"
         assert await focused() == original
         assert await other.evaluate("document.activeElement.id") == "search"
