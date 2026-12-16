@@ -1,0 +1,129 @@
+{
+  "$defs": {
+    "Target": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "type": {
+          "enum": [
+            "element",
+            "point",
+            "application"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "x": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "X"
+        },
+        "y": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Y"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "Target",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "action": {
+      "enum": [
+        "click",
+        "double_click",
+        "type",
+        "press",
+        "scroll",
+        "drag",
+        "select",
+        "navigate",
+        "open_application",
+        "focus_window",
+        "wait",
+        "read",
+        "extract",
+        "highlight",
+        "ask_user",
+        "finish"
+      ],
+      "title": "Action",
+      "type": "string"
+    },
+    "expected_result": {
+      "maxLength": 1024,
+      "minLength": 1,
+      "title": "Expected Result",
+      "type": "string"
+    },
+    "observation_id": {
+      "maxLength": 512,
+      "minLength": 1,
+      "title": "Observation Id",
+      "type": "string"
+    },
+    "target": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Target"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "value": {
+      "anyOf": [
+        {
+          "maxLength": 4096,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Value"
+    }
+  },
+  "required": [
+    "action",
+    "observation_id",
+    "expected_result"
+  ],
+  "title": "Action",
+  "type": "object"
+}

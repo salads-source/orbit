@@ -1,0 +1,50 @@
+[project]
+name = "orbit-engine"
+version = "0.1.0"
+description = "Local, policy-controlled computer use runtime for Orbit"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "httpx>=0.28.1,<1",
+    "regex>=2025.9.18",
+    "pydantic>=2.11,<3",
+    "pillow>=12,<14",
+    "playwright>=1.56,<2",
+]
+
+[project.scripts]
+orbit-engine = "orbit.main:main"
+
+[build-system]
+requires = ["uv_build>=0.9,<0.13"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "mypy>=1.18,<3",
+    "pytest>=8.4,<10",
+    "pytest-asyncio>=1.2,<2",
+    "ruff>=0.14,<1",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+pythonpath = ["src"]
+markers = ["integration: launches subprocesses or a real isolated browser"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E4","E7","E9","F","I","B","ASYNC","UP"]
+
+[tool.mypy]
+python_version = "3.12"
+check_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+
+[tool.uv.build-backend]
+module-name = "orbit"

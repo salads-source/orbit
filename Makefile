@@ -1,0 +1,59 @@
+SHELL := /bin/bash
+PY := engine/.venv/bin/python
+RUFF := engine/.venv/bin/ruff
+SWIFT := desktop/scripts/swift.sh
+PYDIRS := engine/src engine/tests engine/launch.py scripts benchmarks bridge
+.PHONY: bootstrap dev build test test-integration test-engine lint format demo benchmark package clean schemas
+
+bootstrap:
+	./scripts/bootstrap.sh
+
+dev: build
+	open build/Orbit.app
+
+build: schemas
+	npm --prefix extension run build
+	desktop/scripts/build-app.sh debug
+
+test-engine:
+	cd engine && .venv/bin/python -m pytest -q -m 'not integration'
+
+test: test-engine
+	npm --prefix extension test
+	$(SWIFT) test
+
+test-integration:
+	npm --prefix extension run build
+	cd engine && .venv/bin/python -m pytest -q -m integration
+	$(SWIFT) test -Xswiftc -DORBIT_ENGINE_TEST --filter EngineIntegrationTests
+
+lint:
+	$(RUFF) check $(PYDIRS)
+	$(RUFF) format --check $(PYDIRS)
+	cd engine && .venv/bin/mypy src
+	$(PY) -I scripts/schemas.py --check
+	npm --prefix extension run lint
+	cd desktop && xcrun swift-format lint --strict -r Sources Tests Package.swift
+
+format:
+	$(RUFF) check --fix $(PYDIRS)
+	$(RUFF) format $(PYDIRS)
+	npm --prefix extension run format
+	cd desktop && xcrun swift-format format -i -r Sources Tests Package.swift
+
+schemas:
+	$(PY) -I scripts/schemas.py
+
+demo:
+	$(PY) -I -u scripts/demo.py
+
+benchmark:
+	$(PY) -I benchmarks/run.py
+
+package:
+	npm --prefix extension run build
+	desktop/scripts/build-app.sh release
+
+clean:
+	$(SWIFT) package clean
+	$(PY) -I -c 'import shutil, pathlib; [shutil.rmtree(p) for p in map(pathlib.Path, ["build/Orbit.app", "extension/dist"]) if p.is_dir() and not p.is_symlink()]'

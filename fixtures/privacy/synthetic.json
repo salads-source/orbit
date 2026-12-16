@@ -1,0 +1,19 @@
+[
+  {"category":"email", "sample":"sample.person+fixture@example.invalid"},
+  {"category":"email", "sample":"user@exam\u200bple.invalid"},
+  {"category":"phone", "sample":"+65 8123 4567"},
+  {"category":"phone", "sample":"(555) 010-2999"},
+  {"category":"phone", "sample":"９１２３ ４５６７"},
+  {"category":"government", "sample":"S1234567X"},
+  {"category":"government", "sample":"M7654321Y"},
+  {"category":"government", "sample":"000-12-3456"},
+  {"category":"card", "sample":"4111 1111 1111 1111"},
+  {"category":"card", "sample":"4000-0000-0000-0002"},
+  {"category":"secret", "sample":"token=synthetic_fixture_marker"},
+  {"category":"secret", "sample":"Bearer TEST_FAKE_KEY"},
+  {"category":"secret", "sample":"sk-not-a-real-key"},
+  {"category":"password", "sample":"password: synthetic words"},
+  {"category":"financial", "sample":"SGD 13,450.50"},
+  {"category":"financial", "sample":"$15.90"},
+  {"category":"financial", "sample":"bank account: FICTION-ACCOUNT"}
+]

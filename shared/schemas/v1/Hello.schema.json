@@ -1,0 +1,21 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "token": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Token",
+      "type": "string"
+    },
+    "version": {
+      "const": 1,
+      "title": "Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "version",
+    "token"
+  ],
+  "title": "Hello",
+  "type": "object"
+}

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atlas · Orbit test desk</title>
+<style>
+:root { color-scheme: light dark; font: 16px/1.45 -apple-system,BlinkMacSystemFont,system-ui,sans-serif; --blue:#305eaa; --edge:#8791a344; }
+body {max-width: 860px; padding: 24px; margin:auto;}
+header,nav,form,.tools {display:flex; align-items:center; flex-wrap:wrap; gap:10px;}
+header {justify-content:space-between; padding-bottom:18px; border-bottom:1px solid var(--edge);}
+h1 {font-size: 24px; margin: 0;} h2 {font-size:18px;}
+a {color: inherit;} section{margin: 18px auto; padding:18px; border:1px solid var(--edge); border-radius:13px;}
+input,select,button,td {font:inherit; padding:7px 12px; border:1px solid var(--edge); border-radius:7px;}
+button {cursor:pointer;} button[type=submit]{background:var(--blue); color:white;}
+strong {color:#5477b7;} #results {margin-top:15px;} label{display:inline-block;margin:4px auto;}
+#secret {display:inline-block; padding:5px; background:#617cb82b;} .moved {margin-left:90px;}
+footer {margin-top:460px;}
+</style>
+</head>
+<body>
+<header><h1>Atlas <strong>·</strong> Test desk</h1><nav><a id="other" href="detail.html">Details</a><a id="popup" target="_blank" rel="noopener" href="detail.html">New tab</a><a id="download" download="sample.txt" href="sample.txt">Download sample</a></nav></header>
+<main>
+<section><form id="lookup" autocomplete="off">
+<input id="search" type="search" aria-label="Search" placeholder="Search the catalogue">
+<button id="submit" type="submit">Search</button>
+<select id="region" aria-label="Region"><option>Anywhere</option><option>Asia</option><option>Europe</option></select>
+</form><div id="results" role="status">Ready</div>
+</section>
+<section><h2>Inbox · Sample messages</h2>
+<p id="message">Your train itinerary is ready for review.</p>
+<div class="tools"><button id="mark">Mark as read</button><button id="refresh">Load messages</button><button id="dialog">Open a dialog</button></div>
+</section>
+<section><h2>Workshop · Editable table</h2><table>
+<thead><tr><th>Item</th><th>Quantity</th></tr></thead>
+<tbody><tr><td>Notebook</td><td id="quantity" role="textbox" aria-label="Quantity" contenteditable="true">2</td></tr></tbody></table>
+<div class="tools"><button id="add">Add to cart</button><span id="total" role="status">Cart empty</span><button id="order">Place simulated order</button></div></section>
+<section id="privacy"><h2>Synthetic data</h2>
+<div id="secret" role="note">RESTRICTED-CANARY-73</div>
+<button id="move">Move field</button><button id="remove">Remove field</button>
+<p id="synthetic">taylor@example.invalid · S1234567D · 4111 1111 1111 1111</p>
+<label>Password <input id="pw" type="password" value="DO-NOT-READ-TEST-ONLY" autocomplete="new-password"></label>
+</section>
+</main>
+<footer>End of sample page</footer>
+<script>
+const byId = id => document.getElementById(id);
+byId("lookup").addEventListener("submit", event => {event.preventDefault(); byId("results").textContent = "Results for " + byId("search").value;});
+byId("mark").onclick = () => byId("message").textContent = "Message read";
+byId("refresh").onclick = () => setTimeout(() => byId("message").textContent = "Two more sample messages", 180);
+byId("dialog").onclick = () => alert("Please review this simulated message.");
+let count = 0;
+byId("add").onclick = () => byId("total").textContent = "In cart: " + (++count);
+byId("order").onclick = () => byId("total").textContent = "Simulation only · order recorded";
+byId("move").onclick = () => byId("secret").classList.toggle("moved");
+byId("remove").onclick = () => byId("secret").remove();
+</script>
+</body>
+</html>

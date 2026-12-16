@@ -1,0 +1,176 @@
+{
+  "$defs": {
+    "Element": {
+      "additionalProperties": false,
+      "properties": {
+        "bounds": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rect"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "id": {
+          "maxLength": 512,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "role": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Role",
+          "type": "string"
+        },
+        "sensitive": {
+          "default": false,
+          "title": "Sensitive",
+          "type": "boolean"
+        },
+        "text": {
+          "maxLength": 16384,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "role",
+        "text"
+      ],
+      "title": "Element",
+      "type": "object"
+    },
+    "Rect": {
+      "additionalProperties": false,
+      "properties": {
+        "height": {
+          "minimum": 0,
+          "title": "Height",
+          "type": "number"
+        },
+        "width": {
+          "minimum": 0,
+          "title": "Width",
+          "type": "number"
+        },
+        "x": {
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "title": "Y",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "width",
+        "height"
+      ],
+      "title": "Rect",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "elements": {
+      "items": {
+        "$ref": "#/$defs/Element"
+      },
+      "maxItems": 2000,
+      "title": "Elements",
+      "type": "array"
+    },
+    "fingerprint": {
+      "maxLength": 512,
+      "minLength": 1,
+      "title": "Fingerprint",
+      "type": "string"
+    },
+    "generation": {
+      "minimum": 0,
+      "title": "Generation",
+      "type": "integer"
+    },
+    "height": {
+      "exclusiveMinimum": 0,
+      "maximum": 65536,
+      "title": "Height",
+      "type": "integer"
+    },
+    "image": {
+      "anyOf": [
+        {
+          "maxLength": 3000000,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Image"
+    },
+    "ocr": {
+      "items": {
+        "$ref": "#/$defs/Element"
+      },
+      "maxItems": 2000,
+      "title": "Ocr",
+      "type": "array"
+    },
+    "ocr_complete": {
+      "default": false,
+      "title": "Ocr Complete",
+      "type": "boolean"
+    },
+    "origin": {
+      "default": "",
+      "maxLength": 4096,
+      "title": "Origin",
+      "type": "string"
+    },
+    "scale": {
+      "default": 1,
+      "exclusiveMinimum": 0,
+      "maximum": 16,
+      "title": "Scale",
+      "type": "number"
+    },
+    "source": {
+      "maxLength": 512,
+      "minLength": 1,
+      "title": "Source",
+      "type": "string"
+    },
+    "target": {
+      "maxLength": 512,
+      "minLength": 1,
+      "title": "Target",
+      "type": "string"
+    },
+    "width": {
+      "exclusiveMinimum": 0,
+      "maximum": 65536,
+      "title": "Width",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "target",
+    "generation",
+    "fingerprint",
+    "width",
+    "height",
+    "elements",
+    "source"
+  ],
+  "title": "RawView",
+  "type": "object"
+}

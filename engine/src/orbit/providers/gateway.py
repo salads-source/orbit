@@ -1,0 +1,177 @@
+"""An asynchronous, single-destination model gateway with bounded HTTP parsing."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from time import perf_counter
+from typing import Any
+
+import httpx
+from pydantic import ValidationError
+
+from orbit.contracts import Action
+from orbit.privacy import PrivacyBlocked
+
+from .base import Capabilities, Decision, Provider, ProviderError, empty_metrics
+from .parsing import events, invalid, read_object
+from .requests import WireRequest, encode
+from .responses import Decoder, Tokens
+
+
+def _status(response: httpx.Response) -> None:
+    code = response.status_code
+    if code in {401, 403}:
+        raise ProviderError("The provider declined the configured credential", "authentication")
+    if code == 429:
+        raise ProviderError("The provider rate or spending limit was reached", "rate_limit")
+    if code >= 500:
+        raise ProviderError("The model service is unavailable", "unavailable")
+    if not 200 <= code < 300:
+        raise ProviderError("Check the provider URL, model and supported features")
+
+
+class Gateway:
+    def __init__(self, config: Provider, transport: httpx.AsyncBaseTransport | None = None):
+        self._config = config
+        self.metrics = empty_metrics()
+        self.capabilities = Capabilities(
+            vision=config.vision,
+            streaming=config.stream,
+            structured=config.structured,
+            local=not config.remote,
+        )
+        self._client = httpx.AsyncClient(
+            transport=transport,
+            trust_env=False,
+            follow_redirects=False,
+            headers={"Accept-Encoding": "identity"},
+            timeout=httpx.Timeout(30.0, connect=7.0, pool=2.0),
+            limits=httpx.Limits(max_connections=1, max_keepalive_connections=1),
+        )
+        self._busy = asyncio.Lock()
+
+    async def close(self) -> None:
+        await self._client.aclose()
+
+    async def plan(self, goal: str, observation: dict[str, Any], history: list[str]) -> Action:
+        result = await self._generate(Action, goal, observation, history)
+        if not isinstance(result, Action) or result.observation_id != observation["observation_id"]:
+            raise invalid()
+        return result
+
+    async def decide(self, goal: str, observation: dict[str, Any], history: list[str]) -> Decision:
+        result = await self._generate(Decision, goal, observation, history)
+        if not isinstance(result, Decision):
+            raise invalid()
+        return result
+
+    async def _preflight_ollama(self, request: WireRequest) -> None:
+        """The local Ollama daemon can proxy cloud models. Send only a model ID first."""
+        cfg = self._config
+        async with self._client.stream(
+            "POST",
+            cfg.base_url + "/api/show",
+            headers=request.headers,
+            json={"model": cfg.model},
+        ) as response:
+            _status(response)
+            info = await read_object(response)
+        if (info.get("remote_model") or info.get("remote_host")) and not cfg.allow_remote:
+            raise ProviderError("Ollama reports a cloud model. Choose a local model.", "privacy")
+        supported = info.get("capabilities")
+        if not isinstance(supported, list) or "completion" not in supported:
+            raise ProviderError("Ollama could not confirm text generation support")
+        if request.has_image and "vision" not in supported:
+            raise ProviderError("This Ollama model does not advertise vision support")
+
+    def _account(self, tokens: Tokens) -> None:
+        metrics, cfg = self.metrics, self._config
+        metrics["input_tokens"] += tokens.input
+        metrics["output_tokens"] += tokens.output
+        if (
+            cfg.input_usd_per_million is not None
+            and cfg.output_usd_per_million is not None
+            and metrics["input_tokens"] + metrics["output_tokens"] > 0
+        ):
+            metrics["estimated_cost_usd"] = (
+                metrics["input_tokens"] * cfg.input_usd_per_million
+                + metrics["output_tokens"] * cfg.output_usd_per_million
+            ) / 1e6
+
+    async def _generate(
+        self,
+        output: type[Action] | type[Decision],
+        goal: str,
+        observation: dict[str, Any],
+        history: list[str],
+    ) -> Action | Decision:
+        if self._client.is_closed:
+            raise ProviderError("The provider session is closed", "closed")
+        if self._busy.locked():
+            raise ProviderError("The task already has a model request in progress", "unavailable")
+        async with self._busy:
+            try:
+                async with asyncio.timeout(50):
+                    request = await asyncio.to_thread(
+                        encode, self._config, output, goal, observation, history
+                    )
+                    if self._config.kind == "ollama":
+                        await self._preflight_ollama(request)
+                    return await self._send(request, output)
+            except PrivacyBlocked:
+                raise ProviderError(
+                    "This preview cannot be shared with a model", "privacy"
+                ) from None
+            except (TimeoutError, httpx.TimeoutException):
+                raise ProviderError("The model request timed out", "timeout") from None
+            except (httpx.HTTPError, httpx.InvalidURL):
+                raise ProviderError(
+                    "Could not contact the configured provider", "connection"
+                ) from None
+            except (
+                ValueError,
+                TypeError,
+                KeyError,
+                IndexError,
+                AttributeError,
+                OverflowError,
+                ValidationError,
+            ):
+                raise invalid() from None
+            finally:
+                self._client.cookies.clear()
+
+    async def _send(
+        self, request: WireRequest, output: type[Action] | type[Decision]
+    ) -> Action | Decision:
+        decoder = Decoder(self._config.kind)
+        start = perf_counter()
+        self.metrics["llm_calls"] += 1
+        if request.has_image:
+            self.metrics["screenshots_transmitted"] += 1
+        self._client.cookies.clear()
+        try:
+            async with self._client.stream(
+                "POST",
+                self._config.base_url + request.path,
+                headers=request.headers,
+                json=request.body,
+            ) as response:
+                _status(response)
+                if self._config.stream:
+                    async for event in events(response, ndjson=self._config.kind == "ollama"):
+                        before = decoder.has_text
+                        decoder.event(event)
+                        if decoder.has_text and not before:
+                            self.metrics["model_ttft_ms"] += (perf_counter() - start) * 1000
+                else:
+                    decoder.body(await read_object(response))
+            result = decoder.finish()
+            # Ensure escaped lone surrogates and non-finite numbers cannot
+            # survive JSON parsing and later break the desktop control channel.
+            json.dumps(result, ensure_ascii=False, allow_nan=False).encode("utf-8")
+            return output.model_validate(result)
+        finally:
+            self._account(decoder.tokens)
+            self.metrics["model_ms"] += (perf_counter() - start) * 1000

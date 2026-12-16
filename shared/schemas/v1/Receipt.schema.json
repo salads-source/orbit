@@ -1,0 +1,25 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "detail": {
+      "maxLength": 2048,
+      "title": "Detail",
+      "type": "string"
+    },
+    "verified": {
+      "enum": [
+        "VERIFIED",
+        "FAILED",
+        "INCONCLUSIVE"
+      ],
+      "title": "Verified",
+      "type": "string"
+    }
+  },
+  "required": [
+    "verified",
+    "detail"
+  ],
+  "title": "Receipt",
+  "type": "object"
+}

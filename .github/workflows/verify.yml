@@ -1,0 +1,23 @@
+name: Orbit
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.12.17'
+      - run: make bootstrap
+      - run: make lint
+      - run: make test
+      - run: make test-integration
+      - run: make package

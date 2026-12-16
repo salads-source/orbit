@@ -1,0 +1,27 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "allow": {
+      "title": "Allow",
+      "type": "boolean"
+    },
+    "id": {
+      "maxLength": 512,
+      "minLength": 1,
+      "title": "Id",
+      "type": "string"
+    },
+    "nonce": {
+      "pattern": "^[a-f0-9]{48}$",
+      "title": "Nonce",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "nonce",
+    "allow"
+  ],
+  "title": "Approval",
+  "type": "object"
+}

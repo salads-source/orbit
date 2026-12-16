@@ -1,0 +1,342 @@
+"""Fresh Playwright workspace per agent. No profile import or foreground input."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from contextlib import suppress
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+from playwright.async_api import (
+    Browser,
+    BrowserContext,
+    CDPSession,
+    Dialog,
+    Download,
+    Error,
+    Frame,
+    Page,
+    Playwright,
+    Route,
+    WebSocketRoute,
+    async_playwright,
+)
+
+from orbit.contracts import Action, RawView, Receipt, Stale, TargetLost
+
+from .wire import CAPABILITIES, DEMO, web_origin
+
+_PAGE_FUNCTION = Path(__file__).with_name("page.js").read_text("utf-8")
+_FIXTURES = Path(__file__).resolve().parents[4] / "fixtures" / "browser"
+_FILES = {"index.html": "text/html", "detail.html": "text/html", "sample.txt": "text/plain"}
+_JSON = dict[str, Any]
+
+
+class PlaywrightBackend:
+    """The page is immutable. Popups, dialogs and human input end the lease."""
+
+    capabilities = CAPABILITIES
+
+    def __init__(self, target: str, url: str, headless: bool, capture_image: bool = False) -> None:
+        self.target = target
+        self._demo = url == "demo"
+        self._url = DEMO + "/" if self._demo else url
+        self._origin = web_origin(self._url)
+        self._headless = headless
+        self.capture_image = capture_image
+        self._playwright: Playwright | None = None
+        self._browser: Browser | None = None
+        self._context: BrowserContext | None = None
+        self._page: Page | None = None
+        self._cdp: CDPSession | None = None
+        self._generation = 0
+        self._document: tuple[str, str] | None = None
+        self._world = "orbit-" + uuid4().hex
+        self._signal = "orbit_" + uuid4().hex
+        self._lock = asyncio.Lock()
+        self._lost = False
+        self._closed = False
+        self._reason = "The workspace is closed."
+        self.on_lost: Callable[[], None] | None = None
+
+    def _invalidate(self, reason: str) -> None:
+        if not self._lost and not self._closed:
+            self._reason = reason
+            self._lost = True
+            if self.on_lost:
+                self.on_lost()
+
+    def _check(self) -> None:
+        if self._lost or self._closed:
+            raise TargetLost(self._reason)
+
+    def _allowed(self, url: str) -> bool:
+        try:
+            return web_origin(url) == self._origin
+        except ValueError:
+            return False
+
+    async def _intercept(self, route: Route) -> None:
+        request = route.request
+        if self._lost or self._closed or not self._allowed(request.url):
+            if request.is_navigation_request():
+                self._invalidate("Navigation left the authorised website.")
+            await route.abort()
+        elif self._demo:
+            name = urlsplit(request.url).path.removeprefix("/") or "index.html"
+            if name not in _FILES:
+                await route.fulfill(status=404, body="No such fixture")
+                return
+            body = await asyncio.to_thread((_FIXTURES / name).read_bytes)
+            await route.fulfill(status=200, body=body, content_type=_FILES[name] + ";charset=utf-8")
+        else:
+            await route.continue_()
+
+    async def _socket(self, ws: WebSocketRoute) -> None:
+        # WebSockets are a separate network path outside request routing.
+        await ws.close()
+
+    async def _dialog(self, dialog: Dialog) -> None:
+        self._invalidate("A browser dialog needs your attention.")
+        with suppress(Error):
+            await dialog.dismiss()
+
+    async def _popup(self, page: Page) -> None:
+        self._invalidate("The website opened a different target.")
+        with suppress(Error):
+            await page.close()
+
+    async def _download(self, download: Download) -> None:
+        self._invalidate("Downloads require a separate explicit grant.")
+        with suppress(Error):
+            await download.cancel()
+
+    def _navigated(self, frame: Frame) -> None:
+        if self._page and frame == self._page.main_frame and not self._allowed(frame.url):
+            self._invalidate("Navigation left the authorised website.")
+
+    def _called(self, params: _JSON) -> None:
+        if params.get("name") == self._signal:
+            self._invalidate("You took control of this workspace. Reassign it to continue.")
+
+    async def _open(self) -> None:
+        self._check()
+        if self._cdp:
+            return
+        try:
+            self._playwright = await async_playwright().start()
+            self._browser = await self._playwright.chromium.launch(
+                headless=self._headless, chromium_sandbox=True
+            )
+            ctx = self._context = await self._browser.new_context(
+                accept_downloads=False,
+                service_workers="block",
+                viewport={"width": 1080, "height": 800},
+            )
+            await ctx.route("**/*", self._intercept)
+            await ctx.route_web_socket("**/*", self._socket)
+            page = self._page = await ctx.new_page()
+            page.set_default_timeout(6500)
+            page.on("popup", self._popup)
+            page.on("dialog", self._dialog)
+            page.on("download", self._download)
+            page.on("framenavigated", self._navigated)
+            page.on("close", lambda _: self._invalidate("The browser page closed."))
+            page.on("crash", lambda _: self._invalidate("The browser page stopped."))
+            self._browser.on(
+                "disconnected", lambda _: self._invalidate("The isolated browser exited.")
+            )
+            cdp = self._cdp = await ctx.new_cdp_session(page)
+            cdp.on("Runtime.bindingCalled", self._called)
+            await cdp.send("Runtime.enable")
+            await cdp.send(
+                "Runtime.addBinding", {"name": self._signal, "executionContextName": self._world}
+            )
+            await cdp.send("Page.enable")
+            response = await page.goto(self._url, wait_until="domcontentloaded")
+            self._check()
+            if response is None or not response.ok:
+                raise TargetLost("The website did not load successfully.")
+        except BaseException as exc:
+            await self.close()
+            if isinstance(exc, Error | OSError):
+                raise TargetLost("Cannot start the authorised Chromium workspace.") from None
+            raise
+
+    async def _call(self, method: str, params: _JSON | None = None) -> _JSON:
+        self._check()
+        if not self._cdp:
+            raise TargetLost("Browser is offline.")
+        try:
+            result = await self._cdp.send(method, params or {})
+        except Error:
+            self._check()
+            raise Stale("The document is changing.") from None
+        self._check()
+        return result
+
+    async def _frame(self) -> str:
+        frame = (await self._call("Page.getFrameTree"))["frameTree"]["frame"]
+        if not self._allowed(frame["url"]) or frame.get("unreachableUrl"):
+            self._invalidate("The browser left the original website.")
+            self._check()
+        key = frame["loaderId"], frame["url"]
+        if key != self._document:
+            self._generation += 1
+            self._document = key
+        return str(frame["id"])
+
+    async def _page_command(
+        self,
+        action: Action | None = None,
+        generation: int | None = None,
+        fingerprint: str | None = None,
+    ) -> _JSON:
+        frame_id = await self._frame()
+        if generation is not None and self._generation != generation:
+            raise Stale("Document navigation invalidated this plan.")
+        context = await self._call(
+            "Page.createIsolatedWorld", {"frameId": frame_id, "worldName": self._world}
+        )
+        value = {
+            "origin": self._origin,
+            "fixture": self._demo,
+            "signal": self._signal,
+            "action": action.model_dump() if action else None,
+            "fingerprint": fingerprint,
+        }
+        reply = await self._call(
+            "Runtime.callFunctionOn",
+            {
+                "executionContextId": context["executionContextId"],
+                "functionDeclaration": _PAGE_FUNCTION,
+                "arguments": [{"value": value}],
+                "returnByValue": True,
+                "awaitPromise": False,
+            },
+        )
+        raw = reply.get("result", {}).get("value")
+        if "exceptionDetails" in reply or not isinstance(raw, dict):
+            raise Stale("Cannot validate this document.")
+        if raw.get("code") == "lost":
+            self._invalidate("The original browser target was lost.")
+            self._check()
+        if raw.get("code") == "stale":
+            raise Stale("Page changed before dispatch.")
+        return raw
+
+    async def _observe(self, images: bool) -> RawView:
+        raw = await self._page_command()
+        framed = raw.pop("framed")
+        generation = self._generation
+        image = None
+        if images and not framed:
+            shot = await self._call(
+                "Page.captureScreenshot",
+                {"format": "png", "fromSurface": True, "captureBeyondViewport": False},
+            )
+            if len(shot["data"]) <= 1_000_000:
+                image = shot["data"]
+            # Never associate an image with newer or foreign semantics.
+            after = await self._page_command(generation=generation, fingerprint=raw["fingerprint"])
+            if after["framed"]:
+                raise Stale("The frame tree changed during capture.")
+        return RawView(
+            target=self.target,
+            source="playwright",
+            generation=generation,
+            origin=self._origin,
+            scale=1,
+            image=image,
+            **raw,
+        )
+
+    async def observe(self) -> RawView:
+        async with self._lock:
+            await self._open()
+            for _ in range(8):
+                try:
+                    return await self._observe(self.capture_image)
+                except Stale:
+                    await asyncio.sleep(0.06)
+            raise Stale("Waiting for the page to settle.")
+
+    async def execute(self, action: Action, generation: int, fingerprint: str) -> Receipt:
+        async with self._lock:
+            self._check()
+            if not self._cdp:
+                raise Stale("Observe this target first.")
+            if action.action not in self.capabilities or (
+                action.action == "navigate" and not self._allowed(action.value or "")
+            ):
+                return Receipt(
+                    verified="FAILED", detail="Unsupported browser operation or destination."
+                )
+            raw = await self._page_command(action, generation, fingerprint)
+            if raw.get("code") == "denied":
+                return Receipt(
+                    verified="FAILED", detail="Browser control or destination is restricted."
+                )
+            if raw.get("highlight"):
+                await self._call("DOM.enable")
+                await self._call("Overlay.enable")
+                await self._call(
+                    "Overlay.highlightRect",
+                    {
+                        **raw["highlight"],
+                        "color": {"r": 49, "g": 122, "b": 220, "a": 0.18},
+                        "outlineColor": {"r": 49, "g": 122, "b": 220, "a": 1},
+                    },
+                )
+                try:
+                    await asyncio.sleep(0.65)
+                finally:
+                    await self._call("Overlay.hideHighlight")
+                return Receipt(verified="VERIFIED", detail="Highlighted the assigned element.")
+            if raw.get("verified"):
+                return Receipt(
+                    verified="VERIFIED", detail="Browser state matched the requested operation."
+                )
+            if raw.get("accepted"):
+                for _ in range(10):
+                    await asyncio.sleep(0.08)
+                    try:
+                        after = await self._observe(False)
+                    except Stale:
+                        continue
+                    if action.action == "navigate":
+                        if (
+                            self._document
+                            and self._document[1] == action.value
+                            and self._generation > generation
+                        ):
+                            return Receipt(verified="VERIFIED", detail="The requested page loaded.")
+                    elif after.generation != generation or after.fingerprint != fingerprint:
+                        return Receipt(
+                            verified="VERIFIED",
+                            detail="The assigned page changed after the action.",
+                        )
+            return Receipt(
+                verified="INCONCLUSIVE",
+                detail="Browser effect is uncertain. Inspect before retrying.",
+            )
+
+    async def close(self) -> None:
+        self._closed = True
+        context, self._context = self._context, None
+        browser, self._browser = self._browser, None
+        driver, self._playwright = self._playwright, None
+        self._page = None
+        self._cdp = None
+        if context:
+            with suppress(Error):
+                await context.close()
+        if browser:
+            with suppress(Error):
+                await browser.close()
+        if driver:
+            with suppress(Error):
+                await driver.stop()

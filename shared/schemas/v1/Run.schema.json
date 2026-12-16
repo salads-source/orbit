@@ -1,0 +1,329 @@
+{
+  "$defs": {
+    "Policy": {
+      "additionalProperties": false,
+      "properties": {
+        "allowed_origins": {
+          "items": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 64,
+          "title": "Allowed Origins",
+          "type": "array"
+        },
+        "allowed_sources": {
+          "items": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 32,
+          "title": "Allowed Sources",
+          "type": "array"
+        },
+        "allowed_targets": {
+          "items": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 64,
+          "title": "Allowed Targets",
+          "type": "array"
+        },
+        "categories": {
+          "items": {
+            "enum": [
+              "email",
+              "phone",
+              "government",
+              "card",
+              "password",
+              "secret",
+              "financial"
+            ],
+            "type": "string"
+          },
+          "maxItems": 7,
+          "title": "Categories",
+          "type": "array"
+        },
+        "excluded_targets": {
+          "items": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 128,
+          "title": "Excluded Targets",
+          "type": "array"
+        },
+        "hidden_ids": {
+          "items": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 256,
+          "title": "Hidden Ids",
+          "type": "array"
+        },
+        "masks": {
+          "items": {
+            "$ref": "#/$defs/Rect"
+          },
+          "maxItems": 128,
+          "title": "Masks",
+          "type": "array"
+        },
+        "patterns": {
+          "items": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 16,
+          "title": "Patterns",
+          "type": "array"
+        },
+        "share_image": {
+          "default": false,
+          "title": "Share Image",
+          "type": "boolean"
+        }
+      },
+      "title": "Policy",
+      "type": "object"
+    },
+    "Provider": {
+      "additionalProperties": false,
+      "description": "Only the desktop client may select a provider and destination.\n\nThe key is excluded from serialisation and repr. A key from one task must\nnever be reused for a different destination selected by another task.",
+      "properties": {
+        "allow_remote": {
+          "default": false,
+          "title": "Allow Remote",
+          "type": "boolean"
+        },
+        "api_key": {
+          "anyOf": [
+            {
+              "format": "password",
+              "type": "string",
+              "writeOnly": true
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Api Key"
+        },
+        "endpoint": {
+          "default": "",
+          "maxLength": 1024,
+          "title": "Endpoint",
+          "type": "string"
+        },
+        "input_usd_per_million": {
+          "anyOf": [
+            {
+              "maximum": 1000000.0,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Input Usd Per Million"
+        },
+        "kind": {
+          "default": "mock",
+          "enum": [
+            "mock",
+            "openai",
+            "anthropic",
+            "gemini",
+            "openrouter",
+            "ollama",
+            "compatible"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "model": {
+          "default": "",
+          "maxLength": 256,
+          "title": "Model",
+          "type": "string"
+        },
+        "output_usd_per_million": {
+          "anyOf": [
+            {
+              "maximum": 1000000.0,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Output Usd Per Million"
+        },
+        "stream": {
+          "default": true,
+          "title": "Stream",
+          "type": "boolean"
+        },
+        "structured": {
+          "default": true,
+          "title": "Structured",
+          "type": "boolean"
+        },
+        "vision": {
+          "default": false,
+          "title": "Vision",
+          "type": "boolean"
+        }
+      },
+      "title": "Provider",
+      "type": "object"
+    },
+    "Rect": {
+      "additionalProperties": false,
+      "properties": {
+        "height": {
+          "minimum": 0,
+          "title": "Height",
+          "type": "number"
+        },
+        "width": {
+          "minimum": 0,
+          "title": "Width",
+          "type": "number"
+        },
+        "x": {
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "title": "Y",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "width",
+        "height"
+      ],
+      "title": "Rect",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "decision": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Provider"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "goal": {
+      "maxLength": 4096,
+      "minLength": 1,
+      "title": "Goal",
+      "type": "string"
+    },
+    "headless": {
+      "default": true,
+      "title": "Headless",
+      "type": "boolean"
+    },
+    "max_retries": {
+      "default": 2,
+      "maximum": 5,
+      "minimum": 0,
+      "title": "Max Retries",
+      "type": "integer"
+    },
+    "max_steps": {
+      "default": 24,
+      "maximum": 100,
+      "minimum": 1,
+      "title": "Max Steps",
+      "type": "integer"
+    },
+    "max_tokens": {
+      "default": 100000,
+      "maximum": 2000000,
+      "minimum": 1,
+      "title": "Max Tokens",
+      "type": "integer"
+    },
+    "mode": {
+      "default": "dry_run",
+      "enum": [
+        "dry_run",
+        "guide",
+        "background",
+        "companion",
+        "autonomous"
+      ],
+      "title": "Mode",
+      "type": "string"
+    },
+    "policy": {
+      "$ref": "#/$defs/Policy"
+    },
+    "priority": {
+      "default": 5,
+      "maximum": 9,
+      "minimum": 0,
+      "title": "Priority",
+      "type": "integer"
+    },
+    "provider": {
+      "$ref": "#/$defs/Provider"
+    },
+    "read_only": {
+      "default": false,
+      "title": "Read Only",
+      "type": "boolean"
+    },
+    "target": {
+      "default": "demo",
+      "maxLength": 256,
+      "pattern": "^(demo|web|chrome:[a-z0-9-]+|native:[A-Za-z0-9._-]+)$",
+      "title": "Target",
+      "type": "string"
+    },
+    "ttl_seconds": {
+      "default": 900,
+      "maximum": 86400,
+      "minimum": 1,
+      "title": "Ttl Seconds",
+      "type": "integer"
+    },
+    "url": {
+      "default": "",
+      "maxLength": 2048,
+      "title": "Url",
+      "type": "string"
+    }
+  },
+  "required": [
+    "goal"
+  ],
+  "title": "Run",
+  "type": "object"
+}

@@ -1,0 +1,16 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "binding_id": {
+      "maxLength": 512,
+      "minLength": 1,
+      "title": "Binding Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "binding_id"
+  ],
+  "title": "Unassign",
+  "type": "object"
+}
