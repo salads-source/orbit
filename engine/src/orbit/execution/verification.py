@@ -14,6 +14,29 @@ def _literal(text: str) -> str:
     return " ".join(text.split()).casefold()
 
 
+def has_content(text: str) -> bool:
+    return any(ch.isalnum() for ch in text.casefold().replace(REPLACEMENT, ""))
+
+
+def readable(frame: Frame, element: str | None = None) -> bool:
+    return any(
+        has_content(e["text"]) for e in frame.view["elements"] if not element or e["id"] == element
+    )
+
+
+def has_answer(text: str) -> bool:
+    """A status acknowledgement is not a user-facing answer."""
+    return has_content(text) and _literal(text).rstrip(".!") not in {
+        "ok",
+        "done",
+        "finished",
+        "complete",
+        "completed",
+        "task complete",
+        "task completed",
+    }
+
+
 def action_identity(action: Action) -> str:
     # The model can reword its forecast or receive a fresh observation ID.
     # Neither makes an otherwise identical write a new user instruction.

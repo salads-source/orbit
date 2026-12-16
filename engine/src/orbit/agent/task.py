@@ -14,7 +14,7 @@ from orbit.execution.permission import PermissionEvaluator, Proposal
 from orbit.execution.verification import ActionVerifier, WriteEvidence
 from orbit.observation.buffer import Buffer
 from orbit.planner.budget import Budget
-from orbit.planner.local import requests_preview
+from orbit.planner.local import asks_about_view, requests_preview
 from orbit.privacy import FlowPolicy, PlaceholderVault, PrivacyFilter
 from orbit.providers import ModelProvider, Provider, create_provider
 from orbit.providers.apple import LocalChannel
@@ -52,6 +52,7 @@ class Task(Lifecycle):
         self.flow = FlowPolicy(spec.labels, spec.external_labels)
         self.filter = PrivacyFilter(spec.policy, allowed_labels=self.flow.labels)
         self.vault = PlaceholderVault(self.id, self.filter)
+        self.answer_requested = asks_about_view(spec.goal)
         self.preview_only = spec.mode == "dry_run" or requests_preview(spec.goal)
         self.goal = self.filter.redact(spec.goal)
         self.spec = self.spec.model_copy(update={"goal": self.goal})

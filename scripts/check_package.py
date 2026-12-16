@@ -22,6 +22,7 @@ async def browser_check(root: Path, runtime: Path, python: Path) -> None:
     from chrome_toolbar import press_toolbar
     from orbit.browser import BrowserHub
     from test_browser_extension import chrome
+    from test_chrome_answers import check_first_turn_answer
     from test_process import child
 
     async with asyncio.timeout(55), child(engine=runtime / "engine", python=python) as client:
@@ -81,6 +82,8 @@ async def browser_check(root: Path, runtime: Path, python: Path) -> None:
             ):
                 raise RuntimeError("Release could not verify the assigned window")
     print("Relocated engine, exported MV3, native bridge and background window check passed")
+    await check_first_turn_answer(root, "background", runtime, python, second_window=True)
+    print("Packaged read-only answer passed with one loopback Responses stream and no input")
 
 
 def verify(bundle: Path) -> None:

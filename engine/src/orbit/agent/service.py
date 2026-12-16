@@ -28,7 +28,7 @@ from orbit.ipc.methods import (
     Unassign,
     UpdatePolicy,
 )
-from orbit.planner.local import CONTROLS, normalise, requests_preview
+from orbit.planner.local import CONTROLS, asks_about_view, normalise, requests_preview
 from orbit.privacy import PlaceholderVault, PrivacyBlocked
 from orbit.providers import ProviderError
 from orbit.providers.apple import LocalInput
@@ -233,6 +233,7 @@ class Service:
             pool.halt(t, interrupt=partial(self._interrupt, will_resume=True))
             # A follow-up can narrow, never silently broaden, this task's authority.
             t.preview_only |= requests_preview(p.goal)
+            t.answer_requested = asks_about_view(p.goal)
             t.goal = t.filter.redact(p.goal)
             t.context.clear()
             t.replay = None

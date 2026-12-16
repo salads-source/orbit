@@ -1,5 +1,11 @@
 # Models, observations and data sharing
 
+## Answers about the current view
+
+For a recognised question about visible text, the planner can return a structured `finish` with its answer in `value` on the first turn. Orbit schedules a local read under the original grant and resource version. It checks the target, generation, filtered content and any required text before presenting the answer. The new observation stays local. An unchanged page needs no second inference for a usable direct answer. A separate decision model, if enabled, still makes its own request.
+
+**read · VERIFIED** confirms the source. A **Model response** can still contain mistakes. Neither the model's expected result nor an acknowledgement is evidence of a completed change. A missing answer may require another planning turn within budget. A changed source invalidates the old answer. A fully hidden source supplies no read evidence. Dry run only previews a step. English intent recognition is limited, so choose Guide for a read-only grant.
+
 ## Choose a provider
 
 **Settings → Models** selects the planner and an optional advisory decision model. Each task gets separate adapters, HTTP state, privacy rules and accounting. The decision model can request fresh evidence or flag a risk. Only the execution engine can authorise a step and verify its result.

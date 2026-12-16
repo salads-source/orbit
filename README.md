@@ -54,7 +54,9 @@ The app spawns and supervises its own engine. Do not start a second engine on th
 4. For an actual change, run `make fixture-browser`, assign its disposable loopback page and choose **Background** with **Mock · Offline**. Try `Click Mark as read`, switch to another tab and approve the specific action in Orbit. Check **Message read** in the first tab.
 5. Use **Take over this tab** or **Release** in the popup to end the assignment. If a grant ends or a write cannot be verified, inspect the result and cancel that task. Reassign the tab if necessary, then start a fresh task for any work still needed.
 
-After upgrading a packaged build, choose **Chrome → Update registration** in Orbit, then reload the existing **Orbit · Assigned tabs** entry in `chrome://extensions`. Do not load a second copy. [Browser permissions and troubleshooting](docs/BROWSER.md).
+For a read-only trial with a configured model, try `Read this page and summarise it in one sentence. Do not click anything.` In **Agents → Activity**, look for **Model response** and **Read the result**. The read checks that the permitted source stayed the same. Review the answer against **What Orbit sees**. A remote model may charge for the request.
+
+Orbit 0.1.2 uses the unchanged 0.1.1 extension. After restarting Orbit, assign the intended tab again. If you moved the app or an update changed the extension files, choose **Chrome → Update registration** and reload the existing **Orbit · Assigned tabs** entry in `chrome://extensions`. [Browser permissions and troubleshooting](docs/BROWSER.md).
 
 [Browser setup, troubleshooting and demonstration recording](docs/BROWSER.md) cover host registration, temporary profiles, popup restrictions and real browser tests.
 
@@ -93,7 +95,7 @@ Choose **Settings → Voice** to configure on-device speech. The default voice s
 | `make whisper` | Build the optional pinned local transcription helper, then rebuild the app to include it |
 | `make package` | Compile a release app with a bundled Python engine and local ad-hoc signature at `build/Orbit.app` |
 | `make test-package-apple` | Opt-in after `make archive`. Run the extracted app with the real on-device model against the intercepted site. |
-| `make test-package` | Launch a relocated copy of the release against synthetic state, exercise extension export and verify signatures |
+| `make test-package` | Check the relocated app, signatures, extension export and a two-window read-only summary against a synthetic local Responses stream |
 | `make archive` | Build the release, extract and test `build/Orbit-macOS-arm64.zip`, then write and verify its SHA-256 checksum |
 | `make test` | Python unit tests, extension tests, Swift tests |
 | `make test-integration` | Real temporary browser and IPC fixtures, interrupted workers, Swift-to-engine integration |

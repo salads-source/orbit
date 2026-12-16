@@ -14,6 +14,16 @@ This checklist is the continuation point. A checked phase means its integration 
 - [x] 9 · File recovery, dependencies, workflow recording and deterministic replay
 - [x] 10 · Integration, visual QA, benchmark, packaging, docs and final acceptance
 
+## 0.1.2 · Read-only answers
+
+- [x] Reproduce a first-turn `finish.value` with the requested one-sentence summary in Background and Guide. The old engine reported unverified completion with no journal entries. Reproduced separately in packaged 0.1.1 with a local synthetic Responses stream.
+- [x] Recognise common current-view questions from the user instruction before redaction. Limit capabilities to reads, verify the same permitted text under the resource lock, and journal the read before showing the filtered answer. Keep write approvals, required text, grant checks, dry runs and workflow replay separate. See `planner/local.py`, `providers/requests.py`, `agent/loop.py` and `execution/verification.py`.
+- [x] Add focused tests for the OpenAI Responses stream, a stale generation, masked observations, permission loss, missing answers, user follow-ups and premature write claims in [test_answer_verification.py](engine/tests/test_answer_verification.py). Exercise assigned-tab isolation with a real disposable Chrome profile in [test_chrome_answers.py](engine/tests/test_chrome_answers.py).
+- [x] Run `make test test-integration` on Apple Silicon with Python 3.12.14. 387 Python unit tests, 63 Python integration tests, 9 TypeScript tests and 92 XCTest cases passed. An additional opt-in `testOnDeviceAnswerWithAdvisor` used Apple's actual on-device model to identify the fixture table item in Guide. `make lint` now checks all 104 Python source and test files with mypy. The offline uv lock check passed.
+- [x] Build the ad-hoc signed app and ZIP with `make archive`. The local walkthrough passed onboarding, the command panel, menu controls, masking, preview, file recovery, Chrome and workflow replay. Verify a streamed answer from the packaged runtime and repeat the browser check on the extracted ZIP. [check_package.py](scripts/check_package.py) now runs a second-window regression with an isolated engine, Chrome for Testing, the actual extension and native host, and a local server speaking the OpenAI Responses protocol. The summary completed with one request, one verified read, zero input events and unchanged foreground focus.
+
+The 0.1.1 Chrome extension is unchanged. A verified read establishes the source of an answer. Orbit cannot independently certify the meaning of a model's summary. No paid service or user content is needed for these tests.
+
 ## 0.1.1 · Chrome preview and recovery
 
 - [x] Respect the configured new-agent mode in **Use tab**. Default to Dry run when incompatible, clear old drafts and refuse stale assignments. See `OrbitUI/Studio.swift`, `BrowserSetup.swift` and `RestartTests.swift`.

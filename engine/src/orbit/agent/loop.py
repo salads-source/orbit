@@ -24,9 +24,9 @@ from orbit.execution.permission import (
     describe,
     restriction_reason,
 )
-from orbit.execution.verification import action_identity, includes_text
+from orbit.execution.verification import action_identity, has_answer, includes_text, readable
 from orbit.observation.buffer import Frame
-from orbit.planner.local import command
+from orbit.planner.local import command, needs_written_answer
 from orbit.privacy import Classified, PlaceholderVault, PrivacyBlocked, SanitizedObservation
 from orbit.storage.db import Store
 from orbit.workflows.recipe import Invalidation
@@ -79,9 +79,10 @@ class Runner:
             t.grant.check()
             if privacy is not t.filter or goal != t.goal:
                 raise Stale("This observation is no longer current.")
-            safe["available_actions"] = (
-                [] if t.spec.live_preview else sorted(capabilities(t.spec, t.backend.capabilities))
-            )
+            available = capabilities(t.spec, t.backend.capabilities)
+            if t.answer_requested and not t.replay:
+                available &= READ
+            safe["available_actions"] = [] if t.spec.live_preview else sorted(available)
             t.goal = filtered_goal
             previous = t.buffer.recent[-1] if t.buffer.recent else None
             frame = t.buffer.append(raw, safe, self.resources.versions[t.resource])
@@ -161,6 +162,8 @@ class Runner:
         with timing(t, "permission_ms"):
             t.grant.validate(action, frame.view, t.backend.capabilities)
             preview = t.spec.mode == "dry_run" or (t.preview_only and action.action not in READ)
+            if not preview and t.answer_requested and not t.replay and action.action not in READ:
+                raise Denied("A question about the current view cannot change the target.")
             description = describe(action, frame.view, t.spec.target, preview=preview)
             restriction = restriction_reason(action, frame.write_restrictions)
             if (
@@ -176,7 +179,19 @@ class Runner:
             t.move(State.WAITING_FOR_USER, t.filter.redact(action.value or action.expected_result))
             return
         if action.action == "finish":
-            note = t.filter.redact(action.value or "")[:1500]
+            note = t.filter.redact(action.value or "").strip()[:1500]
+            if t.answer_requested and not t.last_write and not t.replay:
+                if not has_answer(note):
+                    note = ""
+                if not t.last_verified:
+                    await self.verify_answer_read(t, frame, note)
+                    return
+                if not note and needs_written_answer(t.goal):
+                    t.move(
+                        State.WAITING_FOR_USER,
+                        "The model gave no answer. Review the visible text or ask a follow-up.",
+                    )
+                    return
             last = t.history[-1] if t.history else ""
             result = (
                 last.split(" · ", 2)[-1]
@@ -245,6 +260,28 @@ class Runner:
             raise Denied("No further progress. Give a different instruction.")
         t.attempts.append(key)
         await self.dispatch(t, frame, action, review=pending)
+
+    async def verify_answer_read(self, t: Task, frame: Frame, note: str) -> None:
+        """A first-turn answer still needs a real read. Never infer a completed write."""
+        if t.spec.mode == "dry_run":
+            t.move(
+                State.COMPLETED,
+                "Preview only · Read the permitted text and answer without changing the target.",
+            )
+            return
+        # Revalidate and journal a local read through the ordinary dispatch path.
+        # A missing answer can use the next planning turn within the same budget.
+        await self.dispatch(
+            t,
+            frame,
+            Action(
+                action="read",
+                observation_id=frame.view["observation_id"],
+                expected_result="The same permitted text is still visible.",
+            ),
+            review=None,
+            read_answer=note or None,
+        )
 
     @staticmethod
     def finish(t: Task, current: Frame, summary: str) -> None:
@@ -315,10 +352,22 @@ class Runner:
                 a = await t.planner.plan(t.goal, frame.view, context)
         return a
 
-    async def dispatch(self, t: Task, frame: Frame, a: Action, *, review: Proposal | None) -> None:
+    async def dispatch(
+        self,
+        t: Task,
+        frame: Frame,
+        a: Action,
+        *,
+        review: Proposal | None,
+        read_answer: str | None = None,
+    ) -> None:
         write = a.action not in READ
         if t.spec.mode == "dry_run" or (t.preview_only and write):
             raise Denied("Preview only. Start a new task to execute an action.")
+        if write and t.answer_requested and not t.replay:
+            raise Denied("A question about the current view cannot change the target.")
+        if read_answer is not None and (a.action != "read" or not t.answer_requested or t.replay):
+            raise Denied("Answer verification requires a local read.")
         if t.grant.review(a) and (
             not review
             or review.action != a
@@ -340,6 +389,17 @@ class Runner:
             t.grant.validate(a, current.view, t.backend.capabilities)
             if restriction := restriction_reason(a, current.write_restrictions):
                 raise Denied(restriction)
+            if (
+                t.answer_requested
+                and not t.replay
+                and a.action in {"read", "extract"}
+                and not readable(current, a.target.id if a.target else None)
+            ):
+                t.move(
+                    State.WAITING_FOR_USER,
+                    "No readable text in the permitted view. Check What Orbit sees before trying again.",
+                )
+                return
             if review and review.expired:
                 raise Stale("Approval expired during revalidation")
             with timing(t, "dispatch_ms"):
@@ -455,7 +515,11 @@ class Runner:
                 )
                 t.history[-1] += f" · {text[:384]}"
             t.retries = 0
-            if not t.replay and command(t.goal, a.observation_id, t.spec.target):
+            if read_answer is not None:
+                t.grant.check()
+                t.stats["local_answer_reads"] = t.stats.get("local_answer_reads", 0) + 1
+                self.finish(t, post, f"Model response · {t.filter.redact(read_answer)}")
+            elif not t.replay and command(t.goal, a.observation_id, t.spec.target):
                 self.finish(t, post, t.history[-1])
             else:
                 t.move(State.QUEUED, "Step verified")

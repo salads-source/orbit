@@ -142,6 +142,7 @@ def bind_value(pool: Pool, p: BindValue) -> Packet:
     t.history.clear()
     t.context.clear()
     t.attempts.clear()
+    t.answer_requested = False
     t.goal = f'Type "{token}" into {e["id"]}'
     t.last_verified = ""
     t.rechecking = False

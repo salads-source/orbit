@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from orbit.contracts import Action
+from orbit.planner.local import asks_about_view
 from orbit.privacy import PrivacyBlocked, SanitizedObservation
 
 from .base import Decision, Provider, ProviderError
@@ -37,9 +38,13 @@ _PLANNER = (
     "For read or extract, select a visible element when possible. For ask_user, put the "
     "question in expected_result. Describe the expected observable effect, never internal "
     "reasoning. Ask if a step is ambiguous or blocked. Propose finish only with observed "
-    "evidence of the completed goal. If nothing has run, first use read to verify the "
-    "evidence. For questions, guidance or extraction, put a concise user-facing answer "
-    "in the value of finish. Do not repeat a failed submission."
+    "evidence of the completed goal. For questions, guidance or extraction, put the actual "
+    "concise answer in the value of finish. Do not repeat a failed submission."
+)
+_ANSWER = (
+    " This is a question about the permitted view. If the visible text is sufficient, "
+    "return finish immediately with the answer in value. Orbit will check the source locally. "
+    "If evidence is missing, ask_user. Never invent content or claim to perform a change."
 )
 _DECISION = (
     "Estimate intent, completion, possible staleness and risk for the current goal. "
@@ -95,6 +100,13 @@ def encode(
     )
     schema = _schema(output)
     system = _COMMON + (_PLANNER if output is Action else _DECISION)
+    if output is Action:
+        if asks_about_view(instruction) and any(
+            e.get("text") for e in snapshot.get("elements", [])
+        ):
+            system += _ANSWER
+        else:
+            system += " If nothing has run, first use read to verify the evidence."
     if not config.structured or config.kind == "ollama":
         system += " Required JSON schema: " + json.dumps(schema, separators=(",", ":"))
     name = output.__name__.lower()
