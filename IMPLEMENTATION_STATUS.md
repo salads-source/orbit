@@ -12,7 +12,7 @@ This checklist is the continuation point. A checked phase means its integration 
 - [x] 7 · Local voice, interruption and shortcuts
 - [x] 8 · Scheduler, independent contexts, reservations, version and information flow
 - [x] 9 · File recovery, dependencies, workflow recording and deterministic replay
-- [ ] 10 · Integration, visual QA, benchmark, packaging, docs and final acceptance
+- [x] 10 · Integration, visual QA, benchmark, packaging, docs and final acceptance
 
 ## What has been verified
 
@@ -53,6 +53,24 @@ This checklist is the continuation point. A checked phase means its integration 
 - Browser pages must be supported and same-origin. Cross-origin frames, protected Chrome pages and general canvas-only interaction are unsupported. New-tab and download tools are reviewed popup actions. The isolated browser blocks third-party requests and starts with empty storage. [Browser limits](docs/BROWSER.md#limits-and-troubleshooting).
 - Workflow triggers are single-use, in-session and grant-limited. File instructions use a limited local grammar. Labels and invalidation apply to managed data and resources. No arbitrary application serialisation, global undo, unattended daemon, speculative writes or automatic cloud routing.
 - The app targets macOS 14+, tested here on macOS 26.6.2 only. Apple inference requires the newer framework and an available on-device model. Cloud endpoints, paid billing, production login flows and other OS releases are unverified. The build uses a separate Playwright browser cache, no bundled model weights, no Developer ID and no notarisation.
+
+## Local verification record
+
+Ran on macOS 26.6.2 arm64 on 17 December 2026 Singapore time. These are local results from the checkout and the synthetic tests. The packaged tests ran with a temporary profile, an empty workspace and a standard macOS executable search path.
+
+| Command | Result |
+| --- | --- |
+| `make bootstrap` | Passed on a clean export in a temporary path containing spaces. The same export passed lint, demo, debug app assembly and clean. |
+| `make format lint` | Passed Ruff, mypy, schema drift checks, TypeScript, Prettier and strict swift-format. |
+| `make test` | 343 Python unit tests, 9 TypeScript tests and 81 Swift tests passed. |
+| `make test-integration` | AppKit fixture self-test, 55 pytest cases and 5 Swift integration tests passed. Includes a stopped interpreter, an assigned Chrome window and in-memory speech synthesis. |
+| `make test-profiles test-ui demo` | One Swift test rendered all six HTTP settings configurations in both appearances. The native walkthrough and the offline search passed. |
+| `make test-apple` | 6 Swift tests passed using the actual on-device model. The synthetic inbox, Guide, workflow repair, two search variants and the background Chrome run needed no remote provider. |
+| `make test-voice-files test-voice` | 2 Swift tests passed using Whisper.cpp with temporary verified tiny.en weights and system-generated speech. |
+| `make benchmark` | All 19 timed isolated searches verified their results. [Method, timings and raw samples](BENCHMARKS.md). |
+| `make archive test-package test-package-apple` | Ad-hoc signing, ZIP validation and SHA-256 check passed. Ran the copied app and extracted ZIP, registered and removed a temporary host, operated an assigned tab while a second window stayed focused, ran the native walkthrough and verified signatures after exit. The extracted ZIP also completed the optional Apple search. |
+
+The listed suites cover 398 Python, 9 TypeScript and 95 XCTest cases. This count excludes the separate AppKit and release walkthroughs and earlier development reruns. The signed local release is in `build/Orbit.app`. Its archive and checksum are alongside it in `build/`. These are ignored build outputs. Use [the build guide](README.md#build-and-verification) to reproduce them.
 
 ## Implementation history
 
@@ -136,4 +154,4 @@ Real native messaging host process with temporary profile and registered synthet
 - [File dictation integration](desktop/Tests/OrbitUITests/FileDictationIntegrationTests.swift) transcribed a synthetic “Rename morning to evening.” with temporary tiny.en weights. The test removed terminal punctuation during review, checked neither file changed before approval, verified rename and verified full undo. A separate fresh voice-to-Chrome run also passed.
 - Replaced direct page selection in the [onboarding test](desktop/Sources/OrbitApp/Check.swift) with real in-app button events. The first accessibility-tree approach hit a framework conversion error. The harness now uses test-only SwiftUI button bounds, validates visibility and delivers only local AppKit events. Verified Back, Continue, Open, preview with no actions, the offline demo and Skip. This does not test VoiceOver itself.
 - The final walkthrough now invokes the real menu-bar items for New Agent, Settings, Pause All and Stop Live Previews, checks the preview indicator, and resumes from a fresh text-only observation. The Settings and command windows opened, the preview paused and released its data, and no inference occurred. All standard tests and the optional Voice, Apple and provider layout checks passed. The relocated ZIP passed the native and Chrome walkthroughs and used Apple inference locally.
-- Fixed a potential [speech playback](desktop/Sources/OrbitAudio/Speaker.swift) race. A cancelled response's delayed completion can no longer clear the interruption control for its replacement. Two [silent tests](desktop/Tests/OrbitAudioTests/SpeakerTests.swift) passed. An [AVFoundation integration](desktop/Tests/OrbitAudioTests/SpeechEngineIntegrationTests.swift) rendered real speech to memory, detected voice in the resampled PCM, received completion and interrupted a second utterance. No sound device or microphone was needed. The complete suite and packaged walkthrough are being repeated after this change.
+- Fixed a potential [speech playback](desktop/Sources/OrbitAudio/Speaker.swift) race. A cancelled response's delayed completion can no longer clear the interruption control for its replacement. Two [silent tests](desktop/Tests/OrbitAudioTests/SpeakerTests.swift) passed. An [AVFoundation integration](desktop/Tests/OrbitAudioTests/SpeechEngineIntegrationTests.swift) rendered real speech to memory, detected voice in the resampled PCM, received completion and interrupted a second utterance. No sound device or microphone was needed. The complete suite and clean export passed again. See the local verification record above for the scope of the release checks.
