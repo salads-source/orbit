@@ -1,0 +1,65 @@
+import AppKit
+import OrbitCore
+import OrbitUI
+
+@MainActor extension OrbitApp {
+    func useStatusMenu(_ title: String) throws {
+        guard studio.isTesting, let item = statusItem, let menu = item.menu, menu.delegate === self
+        else {
+            throw UserIssue("Orbit status menu unavailable.")
+        }
+        menuNeedsUpdate(menu)
+        guard let command = menu.item(withTitle: title), command.target === self,
+            command.isEnabled, command.action != nil
+        else {
+            throw UserIssue("Status command is unavailable (\(title)).")
+        }
+        menu.performActionForItem(at: menu.index(of: command))
+    }
+
+    /// Dispatch events inside this one test window. Nothing is posted to Quartz.
+    func press(_ identifier: String, in window: NSWindow) throws {
+        guard studio.isTesting, window === windows.onboarding, window.isVisible,
+            window.attachedSheet == nil, let root = window.contentView
+        else {
+            throw UserIssue("Setup window is unavailable.")
+        }
+        guard let bounds = studio.setupBounds[identifier], !bounds.isEmpty,
+            bounds.height < 60, bounds.width < 280
+        else {
+            throw UserIssue("Setup control measurement unavailable (\(identifier)).")
+        }
+        let point = NSPoint(x: bounds.midX, y: window.frame.height - bounds.midY)
+        guard root.convert(root.bounds, to: nil).contains(point) else {
+            throw UserIssue("Setup control is clipped (\(identifier)).")
+        }
+        func event(_ type: NSEvent.EventType) throws -> NSEvent {
+            guard
+                let mouse = NSEvent.mouseEvent(
+                    with: type, location: point,
+                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
+                    pressure: type == .leftMouseDown ? 1 : 0)
+            else {
+                throw UserIssue("Cannot create an in-window pointer event.")
+            }
+            return mouse
+        }
+        // SwiftUI's global space includes the title bar. AppKit measures
+        // event positions from the lower-left of the window.
+        NSApp.postEvent(try event(.leftMouseDown), atStart: false)
+        NSApp.postEvent(try event(.leftMouseUp), atStart: false)
+    }
+
+    func inspectCommand(_ window: NSWindow) throws {
+        guard let root = window.contentView else { throw UserIssue("Command bar unavailable") }
+        let label = Brand.name + " command bar"
+        guard window.accessibilityTitle() == label || root.accessibilityLabel() == label,
+            window.firstResponder is NSTextView
+        else {
+            throw UserIssue("The floating command bar has no accessible title or text focus.")
+        }
+        print("Command window accessibility title and instruction keyboard focus verified.")
+    }
+
+}

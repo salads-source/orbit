@@ -77,7 +77,7 @@ Choose **Settings → Voice** to configure on-device speech. The default voice s
 - Choose **Choose displays…** for a local read-only view of selected application windows on one or all displays. Other windows are excluded. Use the assigned-tab integration for browsers.
 - Use **Privacy** for the actual filtered observation, manual black rectangles and persistent element restrictions. Images start off. Disabling local-only inference can disclose permitted content to a remote model. See [PRIVACY.md](PRIVACY.md).
 - In **Library → Sharing**, grant categories to new tasks or review one selected transfer to a paused recipient. A private field entry authorises a short-lived local substitution. Do not enter passwords or API keys there.
-- Use **Library → Files** to review a single change in a chosen folder. Make a checkpoint before subsequent changes. Undo checks the current files and private recovery versions. Clearing history discards eligible undo data. See [recovery](docs/RECOVERY.md).
+- In **Library → Files**, select a folder, then type or locally dictate `Rename notes.txt to reviewed.txt`. Choose **Fill fields**, check the paths and review the change. Make a checkpoint before subsequent changes. Undo checks the current files and private recovery versions. Clearing history discards eligible undo data. See [recovery](docs/RECOVERY.md).
 
 ![Privacy view showing blacked-out inputs in a synthetic fixture](docs/images/masked.png)
 
@@ -89,12 +89,15 @@ Choose **Settings → Voice** to configure on-device speech. The default voice s
 | `make dev` | Build and open that app |
 | `make whisper` | Build the optional pinned local transcription helper, then rebuild the app to include it |
 | `make package` | Compile a release app with a bundled Python engine and local ad-hoc signature at `build/Orbit.app` |
+| `make test-package-apple` | Opt-in after `make archive`. Run the extracted app with the real on-device model against the intercepted site. |
 | `make test-package` | Launch a relocated copy of the release against synthetic state, exercise extension export and verify signatures |
 | `make archive` | Build, test and ZIP the release at `build/Orbit-macOS-arm64.zip`, then test the archive |
 | `make test` | Python unit tests, extension tests, Swift tests |
 | `make test-integration` | Real temporary browser and IPC fixtures, interrupted workers, Swift-to-engine integration |
 | `make test-apple` | Opt-in, real Apple on-device planning and advisory tests on synthetic pages and assigned Chrome. Requires macOS 26.4+ and the available model. |
+| `make test-voice-files` | Opt-in, downloads temporary tiny.en weights. Exercises synthetic dictation, an approved scratch-file move and undo without a planner. |
 | `make test-voice` | Opt-in, downloads a temporary verified 78 MB Whisper model. Synthesised speech, local transcription, Apple planner and assigned Chrome. No microphone. |
+| `make test-profiles` | Render the six HTTP provider option panes at minimum width in light and dark mode. No network calls. |
 | `make test-ui` | Rebuild debug app, open its synthetic UI harness and render its own windows in `build/ui-check/` |
 | `make fixture-desktop` | Build and run the self-contained native test fixture |
 | `make lint` / `make format` | Check or format Python, TypeScript and Swift |

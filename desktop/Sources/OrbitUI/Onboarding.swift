@@ -1,6 +1,19 @@
 import OrbitCore
 import SwiftUI
 
+private extension View {
+    @ViewBuilder func setupControl(_ name: String, studio: Studio) -> some View {
+        if studio.isTesting {
+            self.accessibilityIdentifier(name)
+                .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { bounds in
+                    studio.setupBounds[name] = bounds
+                }
+        } else {
+            self.accessibilityIdentifier(name)
+        }
+    }
+}
+
 public struct Onboarding: View {
     @Bindable var studio: Studio
     public init(_ studio: Studio) { self.studio = studio }
@@ -36,14 +49,18 @@ public struct Onboarding: View {
             }
             Divider()
             HStack {
-                if index > 0 { Button("Back") { studio.setupStep -= 1 } }
+                if index > 0 {
+                    Button("Back") { studio.setupStep -= 1 }.setupControl("setup.back", studio: studio)
+                }
                 if index < pages.count - 1 {
                     Button("Skip setup") { finish() }.buttonStyle(.borderless)
+                        .setupControl("setup.skip", studio: studio)
                 }
                 Spacer()
                 Button(index == pages.count - 1 ? "Open " + Brand.name : "Continue") {
                     if index == pages.count - 1 { finish() } else { studio.setupStep += 1 }
                 }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    .setupControl("setup.continue", studio: studio)
             }
         }
         .padding(30)
@@ -112,16 +129,18 @@ public struct Onboarding: View {
             )
             .fixedSize(horizontal: false, vertical: true)
             HStack {
-                Button("Preview steps") { studio.submit(demo: true) }
+                Button("Preview first step") { studio.submit(demo: true) }
+                    .setupControl("setup.preview", studio: studio)
                 Button("Run offline demo", systemImage: "play.fill") {
                     studio.submit(demo: true, executeDemo: true)
                 }.buttonStyle(.borderedProminent)
+                    .setupControl("setup.run", studio: studio)
             }.disabled(!studio.canDispatch || demo?.active == true)
             if let demo {
                 StatusLabel(state: demo.state)
                 Text(demo.summary).textSelection(.enabled)
                 ForEach(Array(demo.history.enumerated()), id: \.offset) { item in
-                    Text(item.element).font(.callout).foregroundStyle(.secondary)
+                    ActionLabel(event: item.element)
                 }
             }
         }

@@ -32,7 +32,9 @@ Choose **Apple · On device** for either model role. Use a compatible Mac with A
 - The model selects from permitted operations on numbered controls. The engine maps the choice back to the original observation and repeats the same approval and state checks as for other providers. Advisory classification cannot grant permission. On-device usage comes from the system tokenizer over transcript entries. It adds zero estimated API cost.
 - Try a Guide question, an explicitly named button or one simple form field. For an English “search” or “look up” request, a unique Search textbox and Search button let Orbit narrow the first step to entering a term copied literally from your instruction. It considers the button only after a verified field change. Unrecognised forms and ambiguous targets may need your help. Ask one thing at a time. The system model has limited reasoning capacity. Review live approvals, especially when a page contains malicious instructions.
 
-`make test-apple` exercises a table question with the advisory model, an inbox change, a multi-step search and an assigned Chrome window. `make test-voice` adds an optional [synthetic speech run](WHISPER.md). Check for XCTest skips when the model is unavailable. Regular CI never requires Apple Intelligence.
+![Verified search in the extracted app with the on-device model](images/apple-search.png)
+
+`make test-apple` exercises a table question with the advisory model, an inbox change, ordinary and early completion, replanning a stale workflow and an assigned Chrome window. Run `make test-package-apple` after `make archive` to exercise inference in the extracted app. `make test-voice` adds an optional [synthetic speech run](WHISPER.md). Check for XCTest skips when the model is unavailable. Regular CI never requires Apple Intelligence.
 
 ## Provider options and pricing
 

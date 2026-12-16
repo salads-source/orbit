@@ -10,7 +10,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let testDirectory: URL?
     lazy var windows = Windows(studio: studio)
     lazy var shortcuts = Shortcuts(studio: studio)
-    private var statusItem: NSStatusItem?
+    private(set) var statusItem: NSStatusItem?
     private var quitting = false
 
     override init() {

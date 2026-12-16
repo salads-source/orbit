@@ -19,6 +19,7 @@ let package = Package(
             name: "OrbitWhisperTests",
             dependencies: ["OrbitWhisper", "OrbitCore", "SpeechFixtureSupport"]),
         .target(name: "OrbitKeychain", dependencies: ["OrbitCore"]),
+        .testTarget(name: "OrbitKeychainTests", dependencies: ["OrbitKeychain", "OrbitCore"]),
         .target(name: "OrbitCapture", dependencies: ["OrbitCore", "OrbitPrivacy"]),
         .target(name: "OrbitPrivacy", dependencies: ["OrbitCore"]),
         .target(name: "OrbitAccessibility", dependencies: ["OrbitCore", "OrbitCapture"]),

@@ -26,7 +26,7 @@ public struct Workspace: View {
                     PrivacyDashboard(studio: studio)
                 case .browser:
                     BrowserSetup(studio: studio)
-                case .library: LibraryPane(studio: studio)
+                case .library: LibraryPane(studio: studio).id(studio.librarySession)
                 case .diagnostics:
                     Diagnostics(studio: studio)
                 }

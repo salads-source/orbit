@@ -34,14 +34,31 @@ import SwiftUI
             }
             try await render(windows.onboarding, "welcome", output)
             for step in 1...7 {
-                studio.setupStep = step
+                try press("setup.continue", in: windows.onboarding)
                 try await settle()
+                guard studio.setupStep == step else {
+                    throw UserIssue("Setup did not advance to step \(step) (\(studio.setupStep)).")
+                }
+                if step == 1 {
+                    try press("setup.back", in: windows.onboarding)
+                    try await settle()
+                    guard studio.setupStep == 0 else { throw UserIssue("Setup did not go back.") }
+                    try press("setup.continue", in: windows.onboarding)
+                    try await settle()
+                }
                 if step == 4 { try await render(windows.onboarding, "permissions", output) }
             }
-            studio.preferences.onboarded = true
-            windows.show(.workspace)
+            try press("setup.continue", in: windows.onboarding)
+            try await settle()
+            guard studio.preferences.onboarded, windows.workspace.isVisible,
+                !windows.onboarding.isVisible,
+                studio.snapshot.tasks.isEmpty
+            else { throw UserIssue("Onboarding did not open a fresh workspace.") }
             try await render(windows.workspace, "empty", output)
-            windows.show(.command)
+            try useStatusMenu("New Agent")
+            guard windows.command.isVisible else {
+                throw UserIssue("New Agent did not open the command bar.")
+            }
             studio.preferences.sendDictation = true
             studio.testTranscript("Search for", final: false)
             guard studio.activeCommand == nil, studio.draft.isEmpty, !studio.launching else {
@@ -98,10 +115,45 @@ import SwiftUI
             studio.libraryTab = 2
             try await render(windows.workspace, "files", output)
             studio.libraryTab = 0
+            // Return to the last page to exercise the demo button after verifying
+            // that finishing initial setup itself never launches a task.
+            windows.show(.onboarding)
+            try await settle()
+            let beforePreview = studio.activeCommand
+            try press("setup.preview", in: windows.onboarding)
+            try await waitForTask(mode: .dryRun, after: beforePreview)
+            guard studio.demoID == studio.activeCommand, studio.commandAgent?.provider == "mock",
+                studio.commandAgent?.history.isEmpty == true
+            else {
+                throw UserIssue("The onboarding preview dispatched a change.")
+            }
+            try await settle()
+            let previous = studio.activeCommand
+            try press("setup.run", in: windows.onboarding)
+            try await waitForTask(mode: .autonomous, after: previous)
+            guard studio.demoID == studio.activeCommand, studio.commandAgent?.provider == "mock",
+                studio.commandAgent?.summary == "Results for Orbit"
+            else {
+                throw UserIssue("Onboarding demo failed.")
+            }
+            try await render(windows.onboarding, "onboarding-demo", output)
+            try press("setup.back", in: windows.onboarding)
+            try await settle()
+            try press("setup.skip", in: windows.onboarding)
+            try await settle()
+            guard !windows.onboarding.isVisible else { throw UserIssue("Skip setup failed.") }
+            print("Setup controls passed including Back, Continue, Open, preview, offline run and Skip.")
+            if CommandLine.arguments.contains("--check-local-planner") {
+                try await checkLocalPlanner(output)
+            }
             try await privacyCheck(output)
             try await liveCheck(output)
             studio.preferences.appearance = .light
-            studio.settings(.models)
+            try useStatusMenu("Settings…")
+            guard windows.settings.isVisible, studio.setting == .general else {
+                throw UserIssue("The menu did not open General settings.")
+            }
+            studio.setting = .models
             try await render(windows.settings, "models", output)
             studio.preferences.provider = .openai
             try await render(windows.settings, "model-provider", output)
@@ -149,18 +201,6 @@ import SwiftUI
         }
         try? FileManager.default.removeItem(at: temporary)
         exit(code)
-    }
-
-    // Query the app's own accessibility objects directly. This never examines other windows.
-    private func inspectCommand(_ window: NSWindow) throws {
-        guard let root = window.contentView else { throw UserIssue("Command bar unavailable") }
-        let label = Brand.name + " command bar"
-        guard window.accessibilityTitle() == label || root.accessibilityLabel() == label,
-            window.firstResponder is NSTextView
-        else {
-            throw UserIssue("The floating command bar has no accessible title or text focus.")
-        }
-        print("Command window accessibility title and instruction keyboard focus verified.")
     }
 
     private func privacyCheck(_ output: URL) async throws {
@@ -259,7 +299,26 @@ import SwiftUI
         else {
             throw UserIssue("Resumed live preview retained image access.")
         }
-        studio.control(.cancel, task.id)
+        try await settle()
+        guard statusItem?.button?.toolTip == Brand.name + " · Live preview running" else {
+            throw UserIssue("The menu bar did not indicate observation.")
+        }
+        try useStatusMenu("Pause All")
+        for _ in 0..<100 {
+            if studio.commandAgent?.state == .paused { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard studio.commandAgent?.state == .paused, studio.commandAgent?.preview == nil else {
+            throw UserIssue("Pause All failed to release the preview.")
+        }
+        studio.control(.resume, task.id)
+        for _ in 0..<120 {
+            if studio.commandAgent?.state == .waitingForEvent && studio.commandAgent?.preview != nil {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try useStatusMenu("Stop Live Previews")
         for _ in 0..<100 {
             if studio.commandAgent?.state.isTerminal == true { break }
             try await Task.sleep(for: .milliseconds(50))
@@ -270,16 +329,49 @@ import SwiftUI
             })
         else { throw UserIssue("Live preview was not cleared when cancelled.") }
         studio.preferences.provider = .mock
-        print("Live preview sampled twice without inference and released its observation.")
+        try await settle()
+        guard statusItem?.button?.toolTip == Brand.name else {
+            throw UserIssue("Live preview indicator did not clear.")
+        }
+        print("Menu bar controls and live preview passed without inference.")
     }
 
-    private func waitForTask(mode: Mode) async throws {
-        for _ in 0..<150 {
+    private func checkLocalPlanner(_ output: URL) async throws {
+        guard studio.isTesting, studio.target == "demo", studio.preferences.localOnly,
+            !studio.preferences.shareImage, studio.followup == nil
+        else { throw UserIssue("The on-device check needs a fresh text-only demo.") }
+        let previous = studio.activeCommand
+        studio.preferences.provider = .apple
+        defer { studio.preferences.provider = .mock }
+        studio.mode = .autonomous
+        studio.draft = "Look up Aurora in the catalogue using the search box and search button."
+        studio.verifyText = "Results for Aurora"
+        studio.finishOnMatch = true
+        studio.submit()
+        try await waitForTask(mode: .autonomous, after: previous, seconds: 60)
+        guard let result = studio.commandAgent, result.provider == "apple", result.target == "demo",
+            result.metrics["local_completions"]?.double == 1,
+            result.metrics["llm_calls"]?.double == 2,
+            result.history == ["type · VERIFIED", "click · VERIFIED"],
+            RenderedPreview(result)?.elements.contains(where: { $0.text == "Results for Aurora" })
+                == true
+        else { throw UserIssue("The on-device search could not be verified.") }
+        studio.page = .agents
+        try await render(windows.workspace, "apple-search", output)
+        print("On-device Apple planner, two verified actions and local completion passed.")
+    }
+
+    private func waitForTask(mode: Mode, after previous: String? = nil, seconds: Int = 15) async throws {
+        for _ in 0..<(seconds * 10) {
             if let issue = studio.problem { throw UserIssue(issue) }
-            if let task = studio.commandAgent, task.mode == mode, task.state == .paused {
+            if let task = studio.commandAgent, task.id != previous, task.mode == mode,
+                task.state == .paused
+            {
                 throw UserIssue("Task paused: " + task.summary)
             }
-            if let task = studio.commandAgent, task.mode == mode, task.state.isTerminal {
+            if let task = studio.commandAgent, task.id != previous, task.mode == mode,
+                task.state.isTerminal
+            {
                 guard task.state == .completed, task.preview != nil else {
                     throw UserIssue("Task failed: " + task.summary)
                 }
@@ -289,7 +381,7 @@ import SwiftUI
         }
         let current = studio.commandAgent?.state.rawValue ?? "none"
         throw UserIssue(
-            "No terminal task in 15 s (\(mode.rawValue), current \(current), connection \(studio.connection.rawValue), \(studio.status ?? "no status"))"
+            "No terminal task in \(seconds) s (\(mode.rawValue), current \(current), connection \(studio.connection.rawValue), \(studio.status ?? "no status"))"
         )
     }
 

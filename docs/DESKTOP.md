@@ -16,7 +16,7 @@ The debug app expects this checkout and its virtual environment to stay in place
 
 1. Leave **Mock · Offline** selected. Skip system permissions, credentials and Chrome if you just want to explore.
 2. Keep **Local-only models** on and images off.
-3. On the final onboarding page choose **Preview steps**. The dry run should propose typing into the synthetic search field.
+3. On the final onboarding page choose **Preview first step**. The dry run should propose typing into the synthetic search field.
 4. Choose **Run offline demo**. The engine uses a fresh browser context for a real search of the synthetic page. The verified activity should end with **Results for Orbit**.
 5. Open **Agents** and select the run. Inspect **Activity**, **What Orbit sees** and **Performance**. Under **Diagnostics**, open **Action journal** for resource versions and verification outcomes.
 
@@ -25,6 +25,8 @@ The debug app expects this checkout and its virtual environment to stay in place
 If required text arrives after the last verified action, use **Recheck required text** beside the waiting task. This observes the target again without replaying the action. Give a new instruction explicitly if you want more work.
 
 If you skipped setup, use **Settings → General → Show onboarding again**. **New Agent** starts on the offline demo. A new command can use the configured planner. Use **Preview target with offline mock** in the hand menu when you need a local preview regardless of planner choice.
+
+![Onboarding after a real offline demo in a synthetic workspace](images/onboarding-demo.png)
 
 ## Repair a workflow
 
@@ -109,7 +111,7 @@ make test-ui
 make fixture-desktop
 ```
 
-The integration suite uses scratch databases, a disposable Chrome profile and synthetic display pixels. It suspends one isolated test interpreter to exercise the 750 ms stop acknowledgement timeout and verifies a fresh launch. The UI smoke test builds the debug app and writes only its own rendered content to `build/ui-check/`. It checks onboarding, keyboard focus, a synthetic Return, display permission fallback, synthetic transcript handling, real isolated browser execution, local OCR, black pixels, semantic masking, workflow replay, reviewed file changes, preview retirement and two local Escape events. It never requests system access. The fixture self-test exercises AppKit controls in the fixture process.
+The integration suite uses scratch databases, a disposable Chrome profile and synthetic display pixels. It suspends one isolated test interpreter to exercise the 750 ms stop acknowledgement timeout and verifies a fresh launch. The UI smoke test drives the actual setup buttons with local AppKit events. It builds the debug app and writes only its own rendered content to `build/ui-check/`. It checks onboarding, keyboard focus, a synthetic Return, display permission fallback, synthetic transcript handling, real isolated browser execution, local OCR, black pixels, semantic masking, workflow replay, reviewed file changes, preview retirement and two local Escape events. It never requests system access. The fixture self-test exercises AppKit controls in the fixture process.
 
 The [AppKit integration test](../engine/tests/test_appkit.py) opens the actual fixture, reads its three permitted controls, enters a query, presses the button and verifies the displayed answer through the fixture's own [test API](../fixtures/desktop/FixtureAPI.swift). Only a test invocation with `--fixture-api` reads this private pipe. It has no system input privileges, caller-selected application path or access to other windows. A separate check covers the production cross-process Accessibility implementation.
 
@@ -120,6 +122,6 @@ Run the following manual checks on a Mac when you want to verify capabilities ga
 3. **Display capture.** Select **Choose displays…**, one display and only OrbitFixture. Use **Read** in Guide. Confirm the result contains only fixture text, and the optional image has black space outside eligible windows. Repeat with **All displays**. Add a region mask over the search field and repeat the preview. Move the fixture window. The previous selection should fail closed. Remove the test mask explicitly before reassigning a changed layout.
 4. **Voice and global stop.** Follow the local voice test above. Confirm partial text never starts work. Grant Input Monitoring. Start a second voice session, bring OrbitFixture forward and press Escape twice. Verify the microphone and any speech stop, agents stop and new commands remain blocked until **Allow new tasks**.
 5. **Keyboard and accessibility.** Switch General appearance through light, dark and system modes. Resize the windows and move the command bar between displays. With Full Keyboard Access and VoiceOver enabled, navigate the instruction field, mode, target, provider, verification and privacy controls. Confirm readable labels, Return submission, keyboard cancellation and disabled controls when the engine is offline.
-6. **Credential isolation.** With local-only mode still enabled, save a disposable test string in a test provider profile. Change the profile's base URL. The new destination requires separate credentials and approval. Remove the test item through Storage. Do not send a model request.
+6. **Credential isolation.** Use a disposable macOS login with a new login Keychain for this check. With local-only mode still enabled, save a disposable test string in a test provider profile. Change the profile's base URL. The new destination requires separate credentials and approval. Remove the test item through Storage. Do not send a model request.
 
 If the engine cannot launch, quit other copies first. Check the checkout location for debug builds, the signed bundle for release builds and owner-only permissions on `~/Library/Application Support/Orbit` and `/tmp/orbit-<uid>`. Rebuild the app after moving a debug checkout. Reconnect from the workspace after reviewing any interrupted external action. A reconnect does not replay old commands.

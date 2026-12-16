@@ -59,6 +59,7 @@ public enum Connection: String {
 @MainActor @Observable
 public final class Studio {
     let voice = VoiceController()
+    var fileVoice: FileCommandDraft?
     let speaker = Speaker()
     public var appleSpeechNetwork = false
     public var voiceTranscript = ""
@@ -93,6 +94,14 @@ public final class Studio {
         }
     }
     public var libraryTab = 0
+    var librarySession = UUID()
+    public func closedWorkspace() {
+        if fileVoice != nil { cancelVoice() }
+        // AppKit keeps this window alive for reopening from the menu bar.
+        // Retire any folder selection and ephemeral sharing or workflow inputs.
+        librarySession = UUID()
+        if page == .library { page = .agents }
+    }
     var diagnosticsTab = 0
     public var page = Destination.agents
     @ObservationIgnored private var reissues: [String: UUID] = [:]
@@ -134,6 +143,7 @@ public final class Studio {
     public var emergency = false
     public private(set) var awaitingStop = false
     public var launching = false
+    @ObservationIgnored public internal(set) var setupBounds = [String: CGRect]()
     public var setupStep = 0
     public var demoID: String?
     @ObservationIgnored let native = NativeCoordinator()
@@ -372,6 +382,7 @@ public final class Studio {
     }
 
     private func retireSession() {
+        closedWorkspace()
         awaitingSnapshot.removeAll()
         apply(.init())
         selected = nil

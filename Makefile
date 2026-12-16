@@ -33,11 +33,15 @@ test-apple:
 	$(SWIFT) test -Xswiftc -DORBIT_APPLE_MODEL_TEST --filter 'AppleModelTests|testAppleBackgroundSearch'
 
 # Explicit opt-in. Downloads tiny.en to a temporary folder and removes it after the test.
-.PHONY: test-voice
+.PHONY: test-voice test-voice-files
 test-voice:
 	test -x build/whisper/whisper-cli || $(MAKE) whisper
 	npm --prefix extension run build
 	$(SWIFT) test -Xswiftc -DORBIT_APPLE_MODEL_TEST -Xswiftc -DORBIT_WHISPER_SMOKE --filter testSpeechToAssignedChrome
+
+test-voice-files:
+	test -x build/whisper/whisper-cli || $(MAKE) whisper
+	$(SWIFT) test -Xswiftc -DORBIT_WHISPER_SMOKE --filter FileDictationIntegrationTests
 
 lint:
 	$(RUFF) check $(PYDIRS)
@@ -74,12 +78,15 @@ clean:
 	$(SWIFT) package clean
 	$(PY) -I -c 'import shutil, pathlib; [shutil.rmtree(p) for p in map(pathlib.Path, ["build/Orbit.app", "extension/dist"]) if p.is_dir() and not p.is_symlink()]'
 
-.PHONY: fixture-browser test-ui
+.PHONY: fixture-browser test-ui test-profiles
 fixture-browser:
 	PYTHONPATH=engine/src $(PY) -m orbit.browser.fixture
 
 test-ui:
 	desktop/scripts/test-ui.sh
+
+test-profiles:
+	$(SWIFT) test -Xswiftc -DORBIT_VENDOR_UI_TEST --filter testExpandedSettingsFitInLightAndDarkMode
 
 .PHONY: whisper fixture-desktop
 whisper:
@@ -88,9 +95,12 @@ whisper:
 fixture-desktop:
 	fixtures/desktop/build.sh --self-test
 
-.PHONY: test-package archive
+.PHONY: test-package test-package-apple archive
 test-package:
 	$(PY) -I -B scripts/check_package.py
+
+test-package-apple:
+	$(PY) -I -B scripts/check_package.py --archive --local-planner
 
 archive: package
 	/usr/bin/ditto -c -k --keepParent build/Orbit.app build/Orbit-macOS-arm64.zip

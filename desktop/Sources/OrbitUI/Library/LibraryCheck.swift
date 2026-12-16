@@ -61,17 +61,15 @@ import OrbitIPC
             at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         let batch = UUID().uuidString.lowercased()
         let path = TaskPath(folder: folder.path, taskId: batch)
-        func change(_ operation: FileOperation, source: String, destination: String) async throws {
-            let request = FileRequest(
-                folder: folder.path, task: batch, operation: operation, source: source,
-                destination: destination, text: "Synthetic notes")
+        func change(_ instruction: String) async throws {
+            let request = try FileInstruction(instruction).request(folder: folder.path, task: batch)
             let offer = try await client.call("file_prepare", request, as: Review.self)
             _ = try await client.call(
                 "file_commit", Reviewed(nonce: offer.nonce, allow: true), as: Empty.self)
         }
-        try await change(.create, source: "", destination: "notes.txt")
+        try await change("Create notes.txt with text Synthetic notes")
         _ = try await client.call("file_checkpoint", path, as: Empty.self)
-        try await change(.move, source: "notes.txt", destination: "archive.txt")
+        try await change("Move notes.txt to archive.txt")
         let before = try await client.call(
             "files_list", FolderRequest(folder: folder.path), as: Groups.self)
         guard let group = before.tasks.first, group.reversible, group.count == 2,

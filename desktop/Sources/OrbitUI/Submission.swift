@@ -233,7 +233,12 @@ extension Studio {
         if kind == .mock { return .init() }
         if kind == .apple {
             #if !ORBIT_APPLE_MODEL_TEST
-                if isTesting { throw UserIssue("Local model inference is disabled for fixture checks.") }
+                if isTesting
+                    && !(target == "demo" && CommandLine.arguments.contains("--ui-check")
+                        && CommandLine.arguments.contains("--check-local-planner"))
+                {
+                    throw UserIssue("Local model inference is disabled for fixture checks.")
+                }
             #endif
             guard !settings.shareImage else {
                 throw UserIssue(

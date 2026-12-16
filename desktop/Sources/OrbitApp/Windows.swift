@@ -11,10 +11,19 @@ import SwiftUI
     override func performClose(_ sender: Any?) { dismissal?(); orderOut(sender) }
 }
 
+@MainActor private final class DesktopWindow: NSWindow {
+    var closing: (() -> Void)?
+    override func close() {
+        closing?()
+        super.close()
+    }
+}
+
 @MainActor final class Windows {
     let studio: Studio
     lazy var workspace = window(
-        Brand.name, size: .init(width: 1070, height: 680), view: Workspace(studio))
+        Brand.name, size: .init(width: 1070, height: 680), view: Workspace(studio),
+        closing: { [weak self] in self?.studio.closedWorkspace() })
     lazy var onboarding = window(
         "Set up " + Brand.name, size: .init(width: 604, height: 602), view: Onboarding(studio))
     lazy var settings = window(
@@ -29,11 +38,15 @@ import SwiftUI
         observeSize()
     }
 
-    private func window<V: View>(_ title: String, size: CGSize, view: V) -> NSWindow {
-        let window = NSWindow(
+    private func window<V: View>(
+        _ title: String, size: CGSize, view: V,
+        closing: (() -> Void)? = nil
+    ) -> NSWindow {
+        let window = DesktopWindow(
             contentRect: CGRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered, defer: false)
+        window.closing = closing
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
         window.title = title

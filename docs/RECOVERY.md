@@ -2,6 +2,20 @@
 
 Orbit's file tools are explicit desktop controls. A planner cannot call them. The app asks for a folder, presents the exact operation and requires a separate decision before any change. Select the folder again after restarting.
 
+## Type or dictate a file change
+
+In **Library → Files**, choose a folder, then enter one instruction or click the microphone beside the instruction field. This microphone always uses on-device Apple Speech or your selected local Whisper model, even if you have allowed cloud speech for other commands. Enter these examples in the Files pane. The floating command bar controls separate agent tasks and may use a different provider.
+
+| Example | Drafted operation |
+| --- | --- |
+| `Move notes.txt to Archive/notes.txt` | Move within the selected folder |
+| `Rename "First draft.txt" to "Final draft.txt"` | Rename an existing file |
+| `Create notes.txt with text Meeting at noon` | Prepare a new UTF-8 text file |
+| `Replace notes.txt with text Meeting at one` | Replace all text and retain the previous file privately |
+| `Trash old.txt` | Move one file into Orbit Trash |
+
+Use English action words. Double-quote filenames that contain the word “to”. **Fill fields** or Return replaces the draft below the instruction. Check spelling, punctuation, paths and text. The local parser does not guess extensions or translate spoken punctuation. Use the manual fields for unusual names or longer text. Review the change, confirm the folder and select **Apply**. A spoken phrase alone cannot write a file. Switching away from Files or closing the workspace releases this folder selection.
+
 ## Try a reversible task
 
 Use a new, disposable test folder containing a UTF-8 file named `report.txt` and an empty directory named `Archive`.
@@ -45,5 +59,7 @@ Before a filesystem mutation, Orbit stages the necessary private data and commit
 Retention expires completed groups together based on their most recent update. Clearing history or resetting the app also removes eligible private versions and ends their undo capability. Unknown, changed or still-pending evidence can prevent cleanup. Neither operation traverses the selected work folder to erase user content.
 
 ## Automated verification
+
+`make test-voice-files` uses a system-generated utterance, Whisper.cpp and an authenticated engine to exercise a rename in a temporary folder. The test downloads pinned tiny.en weights and removes them on completion. It explicitly checks the expected words, reviews the relative names and approves only a fixed synthetic rename. It checks that the original file is untouched before approval and restored byte-for-byte after undo. This path does not access the microphone.
 
 Run `cd engine && .venv/bin/python -m pytest -q tests/test_recovery_files.py tests/test_recovery_crash.py`. These tests use synthetic files under temporary directories. They exercise version chains, checkpoints, dependent and independent reviews, changed destinations, directory swaps, private storage exclusion, size limits, link rejection, cancellation, retention, and actual child-process exits at journal and rename boundaries.

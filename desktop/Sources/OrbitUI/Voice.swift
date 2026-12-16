@@ -35,7 +35,7 @@ extension Studio {
     }
 
     private func listen(_ mode: VoiceMode) {
-        guard !isTesting, !emergency, !launching else { return }
+        guard !isTesting, !emergency, !launching, fileVoice == nil else { return }
         cancelVoice()
         present(.command)
         problem = nil
@@ -95,6 +95,8 @@ extension Studio {
     }
 
     public func cancelVoice() {
+        fileVoice?.partial = ""
+        fileVoice = nil
         continuousTask?.cancel()
         continuousTask = nil
         voice.cancel()

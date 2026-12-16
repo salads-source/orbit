@@ -61,6 +61,20 @@
       "test_seconds": 9.072,
       "transcript": "Search for London using the search box and button.",
       "whisper_ms": 215.19925
+    },
+    {
+      "case": "testSpeechToAssignedChrome",
+      "test_seconds": 8.492,
+      "transcript": "Search for London using the search box and button.",
+      "whisper_ms": 182.327083
+    }
+  ],
+  "whisper_files": [
+    {
+      "case": "testSyntheticDictationReviewAndUndo",
+      "test_seconds": 1.743,
+      "transcript": "Rename morning to evening.",
+      "whisper_ms": 175.867416
     }
   ]
 }

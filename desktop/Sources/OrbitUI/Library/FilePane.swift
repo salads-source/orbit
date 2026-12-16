@@ -79,7 +79,8 @@ struct FilePane: View {
                 "Choose one folder. Orbit keeps local recovery copies for reviewed changes. File names and contents stay out of model requests."
         )
         HStack {
-            Button("Choose folder…") { choose() }.disabled(studio.isTesting || busy)
+            Button("Choose folder…") { choose() }.disabled(
+                studio.isTesting || busy || studio.fileVoice != nil)
             if !folder.isEmpty {
                 Text(folder).lineLimit(1).truncationMode(.middle).font(.callout).textSelection(.enabled)
                 Spacer()
@@ -92,9 +93,15 @@ struct FilePane: View {
         }
         if !folder.isEmpty {
             Divider()
-            editor
+            FileCommandEditor(studio: studio, blocked: blocked) { instruction in
+                action = instruction.operation
+                source = instruction.source
+                destination = instruction.destination
+                content = instruction.text
+            }.id(folder)
+            editor.disabled(busy || studio.fileVoice != nil)
             Divider()
-            history
+            history.disabled(busy || studio.fileVoice != nil)
         }
         Color.clear.frame(height: 0)
             .onAppear {
@@ -107,7 +114,10 @@ struct FilePane: View {
                 refresh()
             }
             .onChange(of: studio.emergency) { _, emergency in
-                if emergency { proposal = nil; content = "" }
+                if emergency { setFolder("") }
+            }
+            .onChange(of: studio.preferences.readOnly) { _, locked in
+                if locked { setFolder("") }
             }
             .onDisappear { setFolder("") }
             .alert(
@@ -124,15 +134,22 @@ struct FilePane: View {
 
     @ViewBuilder private var editor: some View {
         HStack {
-            Picker("Action", selection: $action) {
+            Picker(
+                "Action",
+                selection: Binding(
+                    get: { action },
+                    set: { next in
+                        if action != next {
+                            action = next
+                            source = ""; destination = ""; content = ""
+                        }
+                    })
+            ) {
                 ForEach(FileOperation.allCases) { op in Text(op.label).tag(op) }
             }.frame(maxWidth: 300)
             Spacer()
             Text("Task " + batch.prefix(6)).font(.caption.monospaced()).foregroundStyle(.secondary)
             Button("Start new group") { batch = UUID().uuidString.lowercased() }.disabled(busy)
-        }
-        .onChange(of: action) { _, _ in
-            source = ""; destination = ""; content = ""
         }
         VStack(alignment: .leading, spacing: 10) {
             if action.needsSource {
@@ -164,7 +181,7 @@ struct FilePane: View {
                 Button("Review change…") { prepare() }
                     .buttonStyle(.borderedProminent)
                     .disabled(
-                        blocked || (action.needsSource && source.isEmpty)
+                        blocked || studio.fileVoice != nil || (action.needsSource && source.isEmpty)
                             || (action.needsDestination && destination.isEmpty)
                             || content.utf8.count > 1_048_576)
             }
@@ -215,6 +232,7 @@ struct FilePane: View {
     }
 
     private func choose() {
+        let session = studio.librarySession
         let panel = NSOpenPanel()
         panel.title = "Choose a folder for reviewed changes"
         panel.prompt = "Choose folder"
@@ -222,10 +240,14 @@ struct FilePane: View {
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         panel.begin { result in
+            guard studio.librarySession == session, studio.page == .library, studio.libraryTab == 2,
+                !studio.emergency
+            else { return }
             if result == .OK, let path = panel.url?.path { setFolder(path); refresh() }
         }
     }
     private func setFolder(_ value: String) {
+        if studio.fileVoice != nil { studio.cancelVoice() }
         batch = UUID().uuidString.lowercased()
         folder = value
         groups = []
@@ -254,11 +276,21 @@ struct FilePane: View {
     }
     private func presentPlan<P: Encodable & Sendable>(_ method: String, _ request: P) {
         let path = folder
+        let session = studio.librarySession
+        let cancellation = studio.cancellationGeneration
         busy = true
         studio.run {
             defer { busy = false }
             let reviewed = try await studio.client.call(method, request, as: Review.self)
-            guard !studio.emergency, folder == path else { return }
+            guard studio.canDispatch, !studio.preferences.readOnly, folder == path,
+                studio.librarySession == session, studio.cancellationGeneration == cancellation,
+                studio.page == .library, studio.libraryTab == 2
+            else {
+                _ = try? await studio.client.call(
+                    method == "undo_prepare" ? "undo_commit" : "file_commit",
+                    Reviewed(nonce: reviewed.nonce, allow: false), as: Empty.self)
+                return
+            }
             undo = method == "undo_prepare"
             proposal = reviewed
         }
@@ -273,10 +305,19 @@ struct FilePane: View {
     }
     private func commit(_ review: Review, _ allow: Bool) {
         let reverting = undo
-        let request = Reviewed(nonce: review.nonce, allow: allow && !blocked)
+        let approved = allow && !blocked
+        let session = studio.librarySession
+        let cancellation = studio.cancellationGeneration
+        let path = folder
         busy = true
         studio.run {
             defer { busy = false; refresh() }
+            let request = Reviewed(
+                nonce: review.nonce,
+                allow: approved && studio.canDispatch
+                    && !studio.preferences.readOnly && studio.librarySession == session
+                    && studio.page == .library && studio.libraryTab == 2
+                    && studio.cancellationGeneration == cancellation && !path.isEmpty && folder == path)
             _ = try await studio.client.call(
                 reverting ? "undo_commit" : "file_commit", request, as: Empty.self, timeout: .seconds(60)
             )

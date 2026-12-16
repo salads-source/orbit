@@ -20,4 +20,5 @@ jobs:
       - run: make lint
       - run: make test
       - run: make test-integration
-      - run: make package
+      - run: make test-ui test-profiles
+      - run: make package test-package

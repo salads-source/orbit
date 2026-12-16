@@ -104,6 +104,7 @@ def verify(bundle: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--archive", action="store_true")
+    parser.add_argument("--local-planner", action="store_true")
     args = parser.parse_args()
     verify(SOURCE)
     with tempfile.TemporaryDirectory(prefix="orbit-release-", dir="/private/tmp") as td:
@@ -117,7 +118,13 @@ def main() -> None:
         verify(app)
         runtime = app / "Contents/Resources/OrbitRuntime"
         python = runtime / "engine/.venv/bin/python"
-        environment = {**os.environ, "ORBIT_CHECK_ROOT": str(ROOT)}
+        environment = {
+            key: value
+            for key, value in os.environ.items()
+            if key
+            in {"HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "PLAYWRIGHT_BROWSERS_PATH"}
+        }
+        environment.update(ORBIT_CHECK_ROOT=str(ROOT), PATH="/usr/bin:/bin:/usr/sbin:/sbin")
         command = [
             python,
             "-I",
@@ -137,8 +144,11 @@ def main() -> None:
         if host.exists():
             raise RuntimeError("Registration cleanup failed")
         asyncio.run(browser_check(root, runtime, python))
+        check = [app / "Contents/MacOS/Orbit", "--ui-check", "-ApplePersistenceIgnoreState", "YES"]
+        if args.local_planner:
+            check.append("--check-local-planner")
         subprocess.run(
-            [app / "Contents/MacOS/Orbit", "--ui-check"],
+            check,
             check=True,
             env=environment,
             cwd=root,
