@@ -257,12 +257,15 @@ extension Studio {
 
     public func submit(
         allowRemote: Bool = false, demo: Bool = false, executeDemo: Bool = false,
-        localPreview: Bool = false
+        localPreview: Bool = false, livePreview: Bool = false
     ) {
-        let local = demo || localPreview
+        let local = demo || localPreview || livePreview
         let goal =
-            localPreview
-            ? "Read" : demo ? "Search for Orbit" : draft.trimmingCharacters(in: .whitespacesAndNewlines)
+            livePreview
+            ? "Live preview"
+            : localPreview
+                ? "Read"
+                : demo ? "Search for Orbit" : draft.trimmingCharacters(in: .whitespacesAndNewlines)
         if !local && controlPhrase(goal) { draft = ""; return }
         guard canDispatch, !goal.isEmpty else { return }
         if !local && followup == nil && target.hasPrefix("display:") && !remoteRecipients.isEmpty {
@@ -303,7 +306,7 @@ extension Studio {
         }
         let settings = preferences
         let target = demo ? "demo" : target
-        let mode = local ? (executeDemo ? Mode.autonomous : .dryRun) : mode
+        let mode = livePreview ? Mode.guide : local ? (executeDemo ? Mode.autonomous : .dryRun) : mode
         let url = target == "web" ? address : nil
         let expected = verifyText.trimmingCharacters(in: .whitespacesAndNewlines)
         if !local && expected.unicodeScalars.count > 256 {
@@ -321,12 +324,13 @@ extension Studio {
                 guard let chosen, target == "native:" + chosen.bundle, AXIsProcessTrusted() else {
                     throw UserIssue("Choose an application and allow Accessibility in Permissions.")
                 }
-                if mode == .background
+                if (mode == .background || livePreview)
                     && DisplaySafety.isBrowser(
                         chosen.bundle, registered: DisplaySafety.webHandlers)
                 {
                     throw UserIssue(
-                        "Assign a Chrome tab for background work. A browser window can switch tabs.")
+                        "Assign a Chrome tab for live previews and background work. A browser window can switch tabs."
+                    )
                 }
             }
             if target.hasPrefix("display:") {
@@ -342,8 +346,9 @@ extension Studio {
             var request = Start(
                 goal: goal, mode: mode, target: target, url: url, headless: settings.headless,
                 provider: selected, policy: policy,
-                readOnly: display != nil || (!demo && settings.readOnly),
+                readOnly: livePreview || display != nil || (!demo && settings.readOnly),
                 ttlSeconds: settings.ttlMinutes * 60)
+            request.livePreview = livePreview
             if !local {
                 if !expected.isEmpty { request.verifyText = expected }
                 if display == nil {
@@ -386,7 +391,7 @@ extension Studio {
                 displayTitles[id] = display.title
             }
             registerWorkspace(id, scope: scope, request: request)
-            if localPreview {
+            if localPreview || livePreview {
                 open(.privacy)
             } else if demo {
                 demoID = id

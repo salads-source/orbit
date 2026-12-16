@@ -591,3 +591,31 @@ async def test_chrome_partial_ax_is_bounded_and_excludes_hidden_text(installed: 
     assert roles["66"] == "range"
     assert "PRIVATE" not in observed.model_dump_json()
     assert any(entry.sensitive and not entry.text for entry in observed.elements)
+
+
+async def test_toolbar_assign_and_release(installed: Chrome):
+    from chrome_toolbar import press_toolbar
+
+    tab = await installed.selected()
+    changed = asyncio.Event()
+    installed.hub.on_change = changed.set
+    target = await press_toolbar(installed)
+    async with asyncio.timeout(6):
+        while not installed.hub.bindings:
+            changed.clear()
+            await changed.wait()
+    assert installed.hub.bindings[0]["tab_id"] == tab["tabId"]
+    browser_b = await installed.window()
+    await browser_b.bring_to_front()
+    await browser_b.locator("#search").fill("OTHER-ORBIT-FIXTURE")
+    backend = installed.hub.bind("chrome:" + installed.hub.bindings[0]["id"], "t", False)
+    observed = await backend.observe()
+    assert "OTHER-ORBIT-FIXTURE" not in observed.model_dump_json()
+    await press_toolbar(installed, release_tab=target)
+    async with asyncio.timeout(6):
+        while installed.hub.bindings:
+            changed.clear()
+            await changed.wait()
+    with pytest.raises(TargetLost):
+        await backend.observe()
+    await backend.close()

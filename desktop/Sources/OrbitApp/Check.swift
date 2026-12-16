@@ -99,6 +99,7 @@ import SwiftUI
             try await render(windows.workspace, "files", output)
             studio.libraryTab = 0
             try await privacyCheck(output)
+            try await liveCheck(output)
             studio.preferences.appearance = .light
             studio.settings(.models)
             try await render(windows.settings, "models", output)
@@ -134,7 +135,7 @@ import SwiftUI
             try await settle()
             guard !studio.emergency else { throw UserIssue("Unable to rearm") }
             print(
-                "Native UI check passed: onboarding, empty workspace, command bar, synthetic partial and final transcripts, Return key, local text check, workflow replay, reversible files, image and semantic masks, settings, two Escape presses and rearm."
+                "Native UI check passed: onboarding, empty workspace, command bar, synthetic partial and final transcripts, Return key, local text check, workflow replay, reversible files, image and semantic masks, live preview, settings, two Escape presses and rearm."
             )
             code = 0
         } catch {
@@ -214,6 +215,42 @@ import SwiftUI
 
     private func settle() async throws {
         try await Task.sleep(for: .milliseconds(250))
+    }
+
+    private func liveCheck(_ output: URL) async throws {
+        // A remote selection must not cause a preview to touch its profile or network.
+        studio.preferences.provider = .openai
+        studio.submit(livePreview: true)
+        for _ in 0..<220 {
+            if let live = studio.commandAgent, live.livePreview == true,
+                live.metrics["preview_samples"]?.double ?? 0 >= 2
+            {
+                break
+            }
+            if let issue = studio.problem { throw UserIssue(issue) }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard let task = studio.commandAgent, task.livePreview == true, task.mode == .guide,
+            task.state == .waitingForEvent, task.provider == "mock",
+            task.metrics["llm_calls"]?.double == 0,
+            task.metrics["preview_samples"]?.double ?? 0 >= 2,
+            let view = RenderedPreview(task),
+            !view.elements.contains(where: { ["search", "submit", "secret"].contains($0.id) }),
+            task.preview?["image"]?.string != nil
+        else { throw UserIssue("Missing or unfiltered live preview.") }
+        try await render(windows.workspace, "live-preview", output)
+        studio.control(.cancel, task.id)
+        for _ in 0..<100 {
+            if studio.commandAgent?.state.isTerminal == true { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard
+            studio.snapshot.tasks.contains(where: {
+                $0.id == task.id && $0.state.isTerminal && $0.preview == nil
+            })
+        else { throw UserIssue("Live preview was not cleared when cancelled.") }
+        studio.preferences.provider = .mock
+        print("Live preview sampled twice without inference and released its observation.")
     }
 
     private func waitForTask(mode: Mode) async throws {

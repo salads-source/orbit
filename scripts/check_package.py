@@ -19,6 +19,7 @@ ARCHIVE = ROOT / "build/Orbit-macOS-arm64.zip"
 async def browser_check(root: Path, runtime: Path, python: Path) -> None:
     """Reuse test clients only. All deployed components come from the relocated release."""
     sys.path[:0] = [str(ROOT / "engine/tests"), str(ROOT / "engine/src")]
+    from chrome_toolbar import press_toolbar
     from orbit.browser import BrowserHub
     from test_browser_extension import chrome
     from test_process import child
@@ -32,18 +33,11 @@ async def browser_check(root: Path, runtime: Path, python: Path) -> None:
             python=python,
         ) as browser:
             site = await browser.selected()
-            reply = await browser.send({"type": "assign", "site": site})
-            if not reply["connected"] or reply["message"]:
-                raise RuntimeError("The release extension could not attach its private test host")
+            await press_toolbar(browser)
             other = await browser.window()
             await other.bring_to_front()
             await other.locator("#search").fill("OTHER-WINDOW")
-            async with asyncio.timeout(6):
-                targets = (await client.call("snapshot"))["bindings"]
-                while not targets:
-                    event = json.loads(await client.r.readline())
-                    if event.get("method") == "event":
-                        targets = event["params"]["snapshot"]["bindings"]
+            targets = await client.wait_for_bindings()
             if len(targets) != 1 or targets[0]["tab_id"] != site["tabId"]:
                 raise RuntimeError("Unexpected release browser binding")
             task = await client.call(

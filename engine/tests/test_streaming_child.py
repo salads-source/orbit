@@ -26,6 +26,16 @@ class FixtureModel:
         self.requests = []
         self.errors = []
 
+    def action(self, view):
+        done = any(e["text"] == "Message read" for e in view["elements"])
+        mark = next(e for e in view["elements"] if e["text"] == "Mark as read")
+        return Action(
+            observation_id=view["observation_id"],
+            action="finish" if done else "click",
+            target=None if done else Target(type="element", id=mark["id"]),
+            expected_result="Message read",
+        )
+
     async def client(self, reader, writer):
         try:
             async with asyncio.timeout(12):
@@ -61,14 +71,7 @@ class FixtureModel:
                     )
                 else:
                     assert role == "action"
-                    done = any(e["text"] == "Message read" for e in view["elements"])
-                    mark = next(e for e in view["elements"] if e["text"] == "Mark as read")
-                    result = Action(
-                        observation_id=view["observation_id"],
-                        action="finish" if done else "click",
-                        target=None if done else Target(type="element", id=mark["id"]),
-                        expected_result="Message read",
-                    ).model_dump_json()
+                    result = self.action(view).model_dump_json()
                 writer.write(
                     b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
                     b"Connection: close\r\n\r\n"

@@ -72,8 +72,14 @@ struct AgentInspector: View {
                 if !task.state.isTerminal {
                     Text("Priority \(task.priority)").font(.caption).foregroundStyle(.secondary)
                     Spacer()
-                    Button("Follow up", systemImage: "arrow.turn.up.left") { studio.beginFollowup(task) }
+                    if task.livePreview == true {
+                        Button("Show live preview", systemImage: "eye") { studio.open(.privacy) }
+                    } else {
+                        Button("Follow up", systemImage: "arrow.turn.up.left") {
+                            studio.beginFollowup(task)
+                        }
                         .disabled(!studio.canDispatch)
+                    }
                 } else if task.target == "demo" && task.mode == .dryRun {
                     Button("Run offline demo", systemImage: "play") {
                         studio.submit(demo: true, executeDemo: true)

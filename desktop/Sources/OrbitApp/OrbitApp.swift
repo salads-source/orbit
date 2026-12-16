@@ -138,6 +138,22 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         icon.menu = menu
         statusItem = icon
+        observeActivity()
+    }
+
+    private func observeActivity() {
+        withObservationTracking {
+            let live = studio.active.contains { $0.livePreview == true }
+            let title = live ? Brand.name + " · Live preview running" : Brand.name
+            if statusItem?.button?.toolTip != title {
+                statusItem?.button?.image = NSImage(
+                    systemSymbolName: live ? "eye.circle.fill" : "circle.dotted.circle",
+                    accessibilityDescription: title)
+                statusItem?.button?.toolTip = title
+            }
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observeActivity() }
+        }
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -157,6 +173,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 "Active Tasks (\(studio.active.count))", #selector(showAgents), "", "square.stack.3d.up")
         )
         menu.addItem(item("Privacy Controls", #selector(openPrivacy), "", "hand.raised"))
+        if studio.active.contains(where: { $0.livePreview == true }) {
+            menu.addItem(item("Stop Live Previews", #selector(stopPreviews), "", "eye.slash"))
+        }
         menu.addItem(.separator())
         menu.addItem(item("Pause All", #selector(pause), "", "pause"))
         menu.addItem(item("Emergency Stop", #selector(stopAll), "", "stop.circle.fill"))
@@ -174,6 +193,11 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func newAgent() { studio.newAgent() }
     @objc private func openBar() { windows.show(.command) }
     @objc private func openPrivacy() { studio.open(.privacy) }
+    @objc private func stopPreviews() {
+        for task in studio.active where task.livePreview == true {
+            studio.control(.cancel, task.id)
+        }
+    }
     @objc private func pause() { studio.pauseAll() }
     @objc private func stopAll() { studio.emergencyStop() }
     @objc private func quit() { NSApplication.shared.terminate(nil) }

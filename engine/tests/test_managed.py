@@ -209,3 +209,37 @@ async def test_explicit_revocation_retires_content_before_or_after_completion(ap
     assert task.state == (State.COMPLETED if complete else State.CANCELLED)
     assert "Click Save" not in str(task.snapshot()) and "Save" not in str(task.snapshot())
     assert not task.snapshot()["reusable"]
+
+
+async def test_live_session_does_not_accept_plans_or_transfers(app):
+    t = Task(
+        Run(
+            goal="Live preview",
+            mode="guide",
+            target="native:fixture",
+            read_only=True,
+            live_preview=True,
+        ),
+        app.control.changed,
+    )
+    t.backend = Fixture()
+    app.pool.submit(t)
+    await until(t, State.WAITING_FOR_EVENT)
+    other = await ask(app)
+    await app.dispatch("pause", {"id": other.id})
+    with pytest.raises(Fault, match="Live previews"):
+        await app.dispatch(
+            "share",
+            {
+                "id": t.id,
+                "element_id": "button",
+                "recipient_id": other.id,
+                "observation_id": t.buffer.recent[-1].view["observation_id"],
+                "approved": True,
+            },
+        )
+    with pytest.raises(Fault, match="live preview"):
+        await app.dispatch("followup", {"id": t.id, "goal": "Click Save"})
+    assert not other.context and not t.backend.writes
+    await app.dispatch("followup", {"id": t.id, "goal": "Pause"})
+    assert t.state == State.PAUSED and not t.buffer.recent

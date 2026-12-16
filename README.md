@@ -28,6 +28,8 @@ Bootstrap installs project-local Python 3.12, syncs locked engine dependencies, 
 4. Try **Library → Workflows** to save a completed demo, enter a fresh search term and replay its verified controls. Use **Privacy** to hide a field and repeat a dry run.
 5. Stop a task from its row. The red stop control and double Escape inside Orbit stop all tasks. Global double Escape requires Input Monitoring. Resetting the stop latch does not restart cancelled work.
 
+**Live preview.** Select a target and open the hand menu in the command bar. Choose **Start live local preview** to inspect changes in **What Orbit sees**. No planner or decision model is used. The menu bar eye indicates an active preview. Stop it before starting work on the same Chrome assignment. Previewing a website can still load it over the network.
+
 The magnifying glass in the command bar adds an optional required result. For the search above enter `Results for Orbit`. Orbit checks the permitted text locally. If the text arrives late, choose **Recheck required text** to look again without repeating the action. In **Workflows → Timing and verification**, a one-time start time or visible-text condition can delay replay until the current task grant expires. Keep Orbit open while waiting.
 
 ![Completed search with three verified actions](docs/images/agents-light.png)

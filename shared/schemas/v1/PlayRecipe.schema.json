@@ -577,6 +577,11 @@
           "title": "Labels",
           "type": "array"
         },
+        "live_preview": {
+          "default": false,
+          "title": "Live Preview",
+          "type": "boolean"
+        },
         "max_cost_usd": {
           "anyOf": [
             {

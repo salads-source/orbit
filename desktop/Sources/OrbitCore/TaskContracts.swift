@@ -91,6 +91,7 @@ public struct Policy: Codable, Sendable, Equatable {
 }
 
 public struct Start: Encodable, Sendable {
+    public var livePreview = false
     public var allowVisualInput = false
     public var maxCostUsd: Double? = nil
     public var verifyText: String? = nil
@@ -200,6 +201,7 @@ public struct Agent: Codable, Sendable, Identifiable {
     public let preview: JSONValue?
     public let confirmation: Confirmation?
     public let rechecking: Bool?
+    public let livePreview: Bool?
     public let metrics: [String: JSONValue]
     public var active: Bool { !state.isTerminal && state != .paused }
 }

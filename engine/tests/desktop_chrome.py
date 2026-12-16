@@ -6,6 +6,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent / "src"), str(HERE)]
+from chrome_toolbar import press_toolbar  # noqa: E402
 from test_browser_extension import chrome  # noqa: E402
 
 from orbit.browser import BrowserHub  # noqa: E402
@@ -21,8 +22,7 @@ async def run(tmp: Path) -> None:
     # handles just the browser half of the normal test handshake.
     async with chrome(BrowserHub(), path, tmp / "Fresh Profile") as browser:
         target = await browser.selected()
-        reply = await browser.send({"type": "assign", "site": target})
-        assert reply["connected"] and not reply["message"], reply
+        await press_toolbar(browser)
         other = await browser.window()
         await other.bring_to_front()
         await other.locator("#search").fill("TAB-B-PRIVATE")

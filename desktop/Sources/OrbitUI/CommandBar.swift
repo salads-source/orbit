@@ -214,6 +214,8 @@ public struct CommandBar: View {
             Menu {
                 Button("Preview target with offline mock") { studio.submit(localPreview: true) }
                     .disabled(!studio.canDispatch)
+                Button("Start live local preview") { studio.submit(livePreview: true) }
+                    .disabled(!studio.canDispatch)
                 Button("What Orbit sees") { studio.open(.privacy) }
                 Button("Privacy settings") { studio.settings(.privacy) }
             } label: {

@@ -101,6 +101,7 @@ class Task(Lifecycle):
             "id": self.id,
             "goal": self.goal,
             "mode": self.spec.mode,
+            "live_preview": self.spec.live_preview,
             "target": self.spec.target,
             "state": self.state,
             "provider": self.spec.provider.kind,

@@ -72,10 +72,16 @@ class Runner:
             t.grant.check()
             if privacy is not t.filter or goal != t.goal:
                 raise Stale("This observation is no longer current.")
-            safe["available_actions"] = sorted(capabilities(t.spec, t.backend.capabilities))
+            safe["available_actions"] = (
+                [] if t.spec.live_preview else sorted(capabilities(t.spec, t.backend.capabilities))
+            )
             t.goal = filtered_goal
             previous = t.buffer.recent[-1] if t.buffer.recent else None
             frame = t.buffer.append(raw, safe, self.resources.versions[t.resource])
+            if t.spec.live_preview:
+                t.stats["preview_samples"] = t.stats.get("preview_samples", 0) + 1
+                if previous is None or frame.signature != previous.signature:
+                    t.stats["preview_changes"] = t.stats.get("preview_changes", 0) + 1
         if (
             not previous
             or previous.signature != frame.signature
@@ -96,6 +102,9 @@ class Runner:
         t.clear_proposal()
         async with self.resources.reserve([t.resource], write=False):
             frame = await self.observe(t, pending.action.observation_id if pending else None)
+        if t.spec.live_preview:
+            t.move(State.WAITING_FOR_EVENT, "Live preview on this Mac · no model calls or actions")
+            return
         if t.rechecking:
             # A previously verified step left an explicit local condition unsatisfied.
             # Resume may inspect this binding, never repeat the step or call the planner.

@@ -42,6 +42,15 @@ class Client:
                     assert "error" not in reply, reply
                     return reply["result"]
 
+    async def wait_for_bindings(self):
+        async with asyncio.timeout(6):
+            targets = (await self.call("snapshot"))["bindings"]
+            while not targets:
+                event = json.loads(await self.r.readline())
+                if event.get("method") == "event":
+                    targets = event["params"]["snapshot"]["bindings"]
+            return targets
+
     async def close(self):
         self.w.close()
         await self.w.wait_closed()

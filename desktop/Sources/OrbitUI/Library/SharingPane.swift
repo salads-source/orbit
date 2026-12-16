@@ -50,7 +50,8 @@ struct SharingPane: View {
     private var task: Agent? { studio.snapshot.tasks.first { $0.id == source } }
     private var targets: [Agent] {
         studio.snapshot.tasks.filter {
-            $0.id != source && $0.state == .paused && !$0.target.hasPrefix("display:")
+            $0.id != source && $0.state == .paused && $0.livePreview != true
+                && !$0.target.hasPrefix("display:")
         }
     }
     private var elements: [Selection] {
@@ -184,7 +185,7 @@ struct SharingPane: View {
                 Text("Choose an agent with a preview").tag("")
                 ForEach(
                     studio.snapshot.tasks.filter {
-                        $0.preview != nil && !$0.target.hasPrefix("display:")
+                        $0.preview != nil && $0.livePreview != true && !$0.target.hasPrefix("display:")
                     }
                 ) { agent in
                     Text(title(agent)).tag(agent.id)

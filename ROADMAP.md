@@ -13,7 +13,7 @@ Implementation evidence and remaining acceptance checks are in [IMPLEMENTATION_S
 
 - Add reviewed application-specific adapters with stable document IDs, deterministic postconditions and rate limits. Start with local document and spreadsheet operations. Prefer supported APIs where they expose finer-grained semantics.
 - Support richer accessibility relationships and frame-aware browser references without widening a site's permissions. Verify complete flows through popups, navigations and downloads before permitting any extra scope.
-- Extend guidance annotations and continuous in-session observation using measurable resource limits. Keep the display preview restricted while testing layouts, occlusion and OCR uncertainty.
+- Extend guidance annotations and tune adaptive live sampling under load on older hardware. Keep the display preview restricted while testing layouts, occlusion and OCR uncertainty.
 - Provide resumable, explicitly reviewed workflow repairs after structural changes. Consider longer-lived triggers only with durable consent, expiry, revocation and a visible queue.
 
 ## Reliability and research

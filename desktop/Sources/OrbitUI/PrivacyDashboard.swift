@@ -117,6 +117,20 @@ struct PrivacyDashboard: View {
                 Divider()
                 if let task = studio.inspected {
                     AgentPicker(studio: studio)
+                    if task.livePreview == true && !task.state.isTerminal {
+                        HStack(spacing: 10) {
+                            Label(
+                                task.state == .paused ? "Preview paused" : "Live on this Mac",
+                                systemImage: task.state == .paused ? "pause.circle" : "eye"
+                            ).fontWeight(.medium)
+                            Text("No model calls or actions").foregroundStyle(.secondary)
+                            Spacer()
+                            TaskActions(studio: studio, task: task)
+                        }
+                        if task.state == .paused {
+                            Text(task.summary).foregroundStyle(.secondary)
+                        }
+                    }
                     PreviewPanel(studio: studio, task: task)
                 } else {
                     Text("What Orbit sees").font(.title3.weight(.semibold))
@@ -155,8 +169,10 @@ struct PreviewPanel: View {
                     GridRow {
                         Caption("Provider")
                         Text(
-                            studio.recipients[task.id]?.joined(separator: "\n") ?? ProviderKind(
-                                rawValue: task.provider)?.title ?? task.provider
+                            task.livePreview == true
+                                ? "None · local preview"
+                                : studio.recipients[task.id]?.joined(separator: "\n") ?? ProviderKind(
+                                    rawValue: task.provider)?.title ?? task.provider
                         )
                         .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     }

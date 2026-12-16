@@ -56,6 +56,8 @@ async def transfer(pool: Pool, p: Share) -> Packet:
     try:
         source.grant.check()
         recipient.grant.check()
+        if source.spec.live_preview or recipient.spec.live_preview:
+            raise Fault("Live previews are local to their task.")
         if any(t.spec.target.startswith("display:") for t in (source, recipient)):
             raise Fault("Display observations are local to their task.")
         _, e = selection(source, p)

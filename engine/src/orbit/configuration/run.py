@@ -31,6 +31,7 @@ class Run(Strict):
     max_tokens: int = Field(default=100000, ge=1, le=2000000)
     max_cost_usd: float | None = Field(default=None, gt=0, le=100000)
     read_only: bool = False
+    live_preview: bool = False
     allow_visual_input: bool = False
     labels: list[Label] = Field(default=["PUBLIC"], max_length=5)
     external_labels: list[Label] = Field(default=["PUBLIC"], max_length=5)
@@ -43,6 +44,14 @@ class Run(Strict):
     def check_scope(self) -> None:
         if not self.goal.strip():
             raise ValueError("Empty instruction")
+        if self.live_preview and (
+            not self.read_only
+            or self.mode != "guide"
+            or self.provider.kind != "mock"
+            or self.decision is not None
+            or self.verify_text is not None
+        ):
+            raise ValueError("Live preview is a local read-only Guide session without inference")
         if self.verify_text is not None and not self.verify_text.strip():
             raise ValueError("Empty verification condition")
         if self.max_cost_usd is not None and any(

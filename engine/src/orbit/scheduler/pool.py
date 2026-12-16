@@ -63,10 +63,11 @@ class Pool:
             t.event_timer = asyncio.get_running_loop().call_later(
                 t.next_check, self._check_event, t
             )
-        if t.state == State.WAITING_FOR_USER and t.proposal and not t.approved:
+        preview = t.spec.live_preview and t.state == State.WAITING_FOR_EVENT
+        if preview or (t.state == State.WAITING_FOR_USER and t.proposal and not t.approved):
             self._unwatch(t)
             self._watching[t.id] = asyncio.create_task(self._watch(t))
-        if t.state in TERMINAL or t.state in {State.WAITING_FOR_USER, State.PAUSED}:
+        if preview or t.state in TERMINAL or t.state in {State.WAITING_FOR_USER, State.PAUSED}:
             self._persist(t)
         self.wake()
 
@@ -80,30 +81,46 @@ class Pool:
         watch = self._watching.pop(t.id, None)
         if watch and watch is not asyncio.current_task():
             watch.cancel()
+            self._cleanup.add(watch)
+            watch.add_done_callback(self._cleanup.discard)
 
     async def _watch(self, t: Task) -> None:
-        """Invalidate a pending confirmation as soon as its local view changes.
+        """Track a local preview or invalidate a confirmation when its view changes.
 
         Each observer has at most one sample in flight. It slows down on
         repeated frames and never requests inference in the background.
         """
         proposal = t.proposal
-        if not proposal:
+        if not proposal and not t.spec.live_preview:
             return
+        state = State.WAITING_FOR_EVENT if t.spec.live_preview else State.WAITING_FOR_USER
         try:
-            while t.proposal is proposal and t.state == State.WAITING_FOR_USER:
+            while t.proposal is proposal and t.state == state:
                 await asyncio.sleep(t.buffer.next_delay)
-                if proposal.expired:
+                if proposal and proposal.expired:
                     self.halt(t, "Approval expired. Resume to inspect a new proposal.")
                     return
-                async with self._samples, self.runner.resources.reserve([t.resource], write=False):
-                    frame = await self.runner.observe(t, proposal.action.observation_id)
-                if proposal.signature != frame.signature or proposal.version != frame.version:
+                async with (
+                    self._samples,
+                    asyncio.timeout(15),
+                    self.runner.resources.reserve([t.resource], write=False),
+                ):
+                    frame = await self.runner.observe(
+                        t, proposal.action.observation_id if proposal else None
+                    )
+                if proposal and (
+                    proposal.signature != frame.signature or proposal.version != frame.version
+                ):
                     t.stats["conflicts"] += 1
                     self.halt(t, "The target changed. Resume to request a new proposal.")
                     return
         except asyncio.CancelledError:
             raise
+        except TargetLost:
+            t.grant.revoked = True
+            self.halt(t, "Target unavailable. Check permissions and reassign.")
+        except PrivacyBlocked:
+            self.halt(t, "Privacy check failed. Revalidate the masks and target.")
         except Exception:
             self.halt(t, "Cannot revalidate this target. Check permissions and resume.")
 

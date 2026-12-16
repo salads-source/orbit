@@ -126,6 +126,8 @@ class Service:
         return snap
 
     def _scope(self, spec: Run, replay: Replay | None) -> None:
+        if spec.live_preview and replay:
+            raise Fault("Live preview cannot run a workflow.")
         if spec.target.startswith(("native:", "display:")):
             if replay:
                 raise Fault("Choose a permitted browser target for this workflow.")
@@ -202,6 +204,8 @@ class Service:
             if control:
                 self.task_control(control, Ref(id=t.id))
                 return
+            if t.spec.live_preview:
+                raise Fault("Stop the live preview and create a task for this instruction.")
             if t.in_flight or t.uncertain:
                 raise Fault("Check the current action before changing instructions.")
             if not p.goal.strip():
