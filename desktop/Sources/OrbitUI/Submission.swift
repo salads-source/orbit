@@ -61,14 +61,26 @@ extension Studio {
             return displaySelection?.title ?? "Choose displays"
         }
         if id == "web" { return task?.preview?["origin"]?.string ?? "Isolated browser" }
-        if id.hasPrefix("chrome:") {
+        if id == "chrome" || id.hasPrefix("chrome:") {
             if let binding = snapshot.bindings.first(where: { $0.target == id }) {
                 return "\(binding.origin) · Tab \(binding.tabId)"
             }
-            return "Detached Chrome tab"
+            return task?.state.isTerminal == true ? "Chrome tab" : "Chrome · Assignment ended"
         }
         if id == nativeApp.map({ "native:" + $0 }), let nativeName { return nativeName }
         return String(id.dropFirst(id.hasPrefix("native:") ? 7 : 0))
+    }
+
+    func restartGuidance(for task: Agent) -> String {
+        guard task.target.hasPrefix("chrome:") else {
+            return "Check what changed before starting a new task. Request only the remaining work."
+        }
+        if snapshot.bindings.contains(where: { $0.target == task.target }) {
+            return
+                "Check the tab and cancel this task. Choose “Use tab” to start a new task for any remaining work."
+        }
+        return
+            "Check the tab for changes. Assign it again in the Orbit extension, then choose “Use tab” for a new task."
     }
 
     static func webOrigin(_ url: String) -> String? {
@@ -284,6 +296,10 @@ extension Studio {
                 : demo ? "Search for Orbit" : draft.trimmingCharacters(in: .whitespacesAndNewlines)
         if !local && controlPhrase(goal) { draft = ""; return }
         guard canDispatch, !goal.isEmpty else { return }
+        if !local && followupUnavailable {
+            problem = "This task can’t accept a follow-up. Check the target before starting a new task."
+            return
+        }
         if !local && followup == nil && target.hasPrefix("display:") && !remoteRecipients.isEmpty {
             problem = "Display observation requires a local planner and local decision model."
             return
@@ -310,7 +326,9 @@ extension Studio {
             launching = true
             run { [self] in
                 defer { launching = false }
-                guard context == CommandScope(self), !emergency else { throw CancellationError() }
+                guard context == CommandScope(self), !emergency, !followupUnavailable else {
+                    throw CancellationError()
+                }
                 let token = prepareReissue(id)
                 defer { finishReissue(id, token: token) }
                 try await client.followup(id: id, goal: goal)
@@ -449,7 +467,14 @@ extension Studio {
         runPolicy[id] = request.policy
     }
 
+    // Preserve an open draft if a grant ends. It must never silently become a new task.
+    var followupUnavailable: Bool {
+        guard let followup else { return false }
+        return snapshot.tasks.first(where: { $0.id == followup })?.canFollowUp != true
+    }
+
     func beginFollowup(_ task: Agent) {
+        guard snapshot.tasks.first(where: { $0.id == task.id })?.canFollowUp == true else { return }
         followup = task.id
         activeCommand = task.id
         draft = ""

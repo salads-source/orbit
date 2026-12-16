@@ -259,7 +259,7 @@ struct TaskActions: View {
     @Bindable var studio: Studio
     let task: Agent
     var body: some View {
-        if !task.state.isTerminal {
+        if task.canContinue {
             if task.needsInstruction == true {
                 IconButton("Give a new instruction", "arrow.turn.up.left") {
                     studio.beginFollowup(task)
@@ -277,6 +277,8 @@ struct TaskActions: View {
             } else {
                 IconButton("Pause agent", "pause.fill") { studio.control(.pause, task.id) }
             }
+        }
+        if !task.state.isTerminal {
             IconButton("Cancel agent", "stop.fill") { studio.control(.cancel, task.id) }
         }
     }

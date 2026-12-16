@@ -26,12 +26,15 @@ public struct CommandBar: View {
             HStack(spacing: 12) {
                 TextField(
                     studio.followup == nil
-                        ? "What would you like to do?" : "Give a follow-up instruction",
+                        ? "What would you like to do?"
+                        : studio.followupUnavailable
+                            ? "Follow-up unavailable" : "Give a follow-up instruction",
                     text: $studio.draft
                 )
                 .textFieldStyle(.plain)
                 .font(.system(size: 18, weight: .regular))
                 .accessibilityLabel("Instruction")
+                .disabled(studio.followupUnavailable)
                 .focused($focused)
                 .onAppear { focused = true }
                 .onSubmit { if !studio.microphoneActive { studio.submit() } }
@@ -43,7 +46,9 @@ public struct CommandBar: View {
                     studio.microphoneActive ? "stop.circle.fill" : "mic.fill",
                     color: studio.microphoneActive ? .red : Ink.accent
                 ) { studio.talk() }
-                .disabled(studio.emergency || studio.launching)
+                .disabled(
+                    studio.emergency || studio.launching
+                        || (studio.followupUnavailable && !studio.microphoneActive))
 
                 if studio.launching {
                     ProgressView().controlSize(.small)
@@ -55,7 +60,7 @@ public struct CommandBar: View {
                             .font(.system(size: 27)).foregroundStyle(Ink.accent)
                     }
                     .disabled(
-                        !studio.canDispatch || studio.microphoneActive
+                        !studio.canDispatch || studio.microphoneActive || studio.followupUnavailable
                             || studio.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     )
                     .buttonStyle(.plain).accessibilityLabel("Send instruction").help(
@@ -116,7 +121,9 @@ public struct CommandBar: View {
                     Text(studio.commandAgent?.goal ?? "Follow-up").lineLimit(1).foregroundStyle(
                         .secondary)
                     Spacer()
-                    Button("New task") { studio.newAgent() }.buttonStyle(.borderless)
+                    if studio.commandAgent?.requiresRestart != true {
+                        Button("New task") { studio.newAgent() }.buttonStyle(.borderless)
+                    }
                 }
             }
             if let task = studio.commandAgent {
@@ -133,6 +140,9 @@ public struct CommandBar: View {
                             studio.commandExpanded.toggle()
                         }
                     }
+                    if task.requiresRestart == true {
+                        NewTaskGuidance(studio: studio, task: task)
+                    }
                     if studio.commandExpanded {
                         ScrollView {
                             VStack(alignment: .leading, spacing: 8) {
@@ -144,7 +154,7 @@ public struct CommandBar: View {
                             }.frame(maxWidth: .infinity, alignment: .leading)
                         }.frame(maxHeight: 145)
                         HStack {
-                            if !task.state.isTerminal {
+                            if task.canFollowUp {
                                 Button("Follow up") { studio.beginFollowup(task) }
                             }
                             Button("Inspect agent") {

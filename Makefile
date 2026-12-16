@@ -86,7 +86,7 @@ test-ui:
 	desktop/scripts/test-ui.sh
 
 test-profiles:
-	$(SWIFT) test -Xswiftc -DORBIT_VENDOR_UI_TEST --filter testExpandedSettingsFitInLightAndDarkMode
+	$(SWIFT) test -Xswiftc -DORBIT_VENDOR_UI_TEST --filter 'testExpandedSettingsFitInLightAndDarkMode|testRestartGuidanceFitsInLightAndDarkMode'
 
 .PHONY: whisper fixture-desktop
 whisper:

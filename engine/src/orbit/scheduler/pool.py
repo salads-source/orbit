@@ -241,12 +241,12 @@ class Pool:
         self.changed()
 
     def resume(self, t: Task) -> None:
+        if self.stopped or t.requires_restart:
+            if t.uncertain:
+                raise Fault("Check the last action on the target before starting a new task.")
+            raise Fault("This task no longer has permission to run. Start a new task.")
         if t.needs_instruction:
-            raise Fault("This workflow stopped. Review the target and give a new instruction.")
-        if self.stopped or t.grant.revoked or monotonic() >= t.grant.expires or t.uncertain:
-            raise Fault(
-                "Grant ended or an action is uncertain. Check the target and start a new task."
-            )
+            raise Fault("Review the target and give a new instruction.")
         if t.state not in {State.PAUSED, State.WAITING_FOR_USER} or t.proposal and not t.approved:
             raise Fault("Task is already running or awaiting explicit approval.")
         self._unwatch(t)

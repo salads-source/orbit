@@ -35,6 +35,24 @@
           "maxLength": 16384,
           "title": "Text",
           "type": "string"
+        },
+        "write_restriction": {
+          "anyOf": [
+            {
+              "enum": [
+                "external_link",
+                "new_context",
+                "download",
+                "unsafe_form"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Write Restriction"
         }
       },
       "required": [

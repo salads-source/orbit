@@ -292,6 +292,73 @@ function orbitPage(command) {
       )
     );
   }
+  const baseTarget =
+    document.querySelector("base[target]")?.getAttribute("target") || "";
+  const scoped = (address) => {
+    try {
+      const url = new URL(address, document.baseURI);
+      return (
+        url.origin === command.origin &&
+        !url.username &&
+        !url.password &&
+        ["http:", "https:"].includes(url.protocol)
+      );
+    } catch {
+      return false;
+    }
+  };
+  // Account for clicks on descendants of links, submit buttons and labels.
+  // Addresses are local fingerprint inputs only. Never attach them to a row.
+  function destinations(el) {
+    const link = el.closest("a[href],area[href]");
+    const control =
+      el.closest("button,input,select,textarea") ||
+      el.closest("label")?.control ||
+      el;
+    const form =
+      control.form instanceof HTMLFormElement
+        ? control.form
+        : el.closest("form");
+    const attr = (name) => Element.prototype.getAttribute.call(form, name);
+    return {
+      form,
+      scope: {
+        href: link?.getAttribute("href"),
+        download: link?.hasAttribute("download"),
+        target: link && (link.getAttribute("target") || baseTarget),
+        // Enter can submit the form without a submitter. Both possible
+        // destinations must stay in scope, including for associated controls.
+        action: form && (attr("action") || location.href),
+        override: form && control.getAttribute("formaction"),
+        formTarget: form && (attr("target") || baseTarget),
+        submitTarget: form && control.getAttribute("formtarget"),
+      },
+    };
+  }
+  function writeRestriction(destination) {
+    const {
+      href,
+      download,
+      target,
+      action,
+      override,
+      formTarget,
+      submitTarget,
+    } = destination;
+    if (href != null) {
+      if (!scoped(href)) return "external_link";
+      if (download) return "download";
+      if (target && target.toLowerCase() !== "_self") return "new_context";
+    }
+    if (
+      action &&
+      (!scoped(action) ||
+        (override && !scoped(override)) ||
+        (formTarget && formTarget.toLowerCase() !== "_self") ||
+        submitTarget)
+    )
+      return "unsafe_form";
+  }
   const rows = [],
     counts = new Map(),
     controls = new Map();
@@ -357,20 +424,22 @@ function orbitPage(command) {
       item: { id: ref, role, text, bounds, sensitive: protect },
     });
   }
-  const revision = [];
+  const revision = [document.baseURI, baseTarget];
   for (const { el, serial, item } of rows) {
     if (counts.get(item.id) !== 1) {
       // Never persist an ambiguous identity across page loads or node reuse.
       item.id = "tmp_" + digest(state.nonce + serial);
     }
+    const destination = destinations(el).scope;
+    const restriction = writeRestriction(destination);
+    if (restriction) item.write_restriction = restriction;
     revision.push([
       serial,
       el.tagName,
       el.getAttribute("type"),
       el.hasAttribute("multiple"),
       el.hasAttribute("open"),
-      el.href,
-      el.form?.action,
+      destination,
       el.disabled,
       el.readOnly,
       el.getAttribute("aria-disabled"),
@@ -607,32 +676,8 @@ function orbitPage(command) {
   } = elements.find((e) => e.id === target.id).bounds;
   const topElement = document.elementFromPoint(x + w / 2, y + h / 2);
   if (!topElement || !el.contains(topElement)) return { code: "stale" };
-  const link = el.closest("a[href]");
-  const form = el.form || el.closest("form");
-  const scoped = (href) => {
-    const url = new URL(href, location.href);
-    return (
-      url.origin === command.origin &&
-      !url.username &&
-      !url.password &&
-      ["http:", "https:"].includes(url.protocol)
-    );
-  };
-  if (
-    link &&
-    (!scoped(link.href) ||
-      link.download ||
-      link.hasAttribute("download") ||
-      (link.target && link.target !== "_self"))
-  )
-    return denied;
-  if (
-    form &&
-    (!scoped(el.getAttribute("formaction") || form.action) ||
-      (form.target && form.target !== "_self") ||
-      el.getAttribute("formtarget"))
-  )
-    return denied;
+  const { form, scope: destination } = destinations(el);
+  if (writeRestriction(destination)) return denied;
   if (
     el.matches("input[type=file],input[type=hidden],input[type=password]") ||
     el

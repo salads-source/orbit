@@ -105,9 +105,10 @@ def bind_value(pool: Pool, p: BindValue) -> Packet:
     t = pool.get(p.id)
     if (
         t.state != State.WAITING_FOR_USER
-        or t.uncertain
+        or t.requires_restart
+        or t.preview_only
         or t.spec.read_only
-        or t.spec.mode in {"guide", "dry_run"}
+        or t.spec.mode == "guide"
     ):
         raise Fault("Choose an editable task waiting for your input.")
     try:

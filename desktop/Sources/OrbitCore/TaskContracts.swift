@@ -176,6 +176,9 @@ public struct Confirmation: Codable, Sendable {
 public struct Agent: Codable, Sendable, Identifiable {
     public var reusable: Bool? = nil
     public var needsInstruction: Bool? = nil
+    /// Older engines omit this field. An explicit restart requirement overrides
+    /// recheck and follow-up hints, but leaves cancellation available.
+    public var requiresRestart: Bool? = nil
     public enum State: String, Codable, Sendable {
         case created = "CREATED", queued = "QUEUED", planning = "PLANNING", observing = "OBSERVING"
         case executing = "EXECUTING", verifying = "VERIFYING", waitingForUser = "WAITING_FOR_USER"
@@ -206,5 +209,7 @@ public struct Agent: Codable, Sendable, Identifiable {
     public let rechecking: Bool?
     public let livePreview: Bool?
     public let metrics: [String: JSONValue]
-    public var active: Bool { !state.isTerminal && state != .paused }
+    public var canContinue: Bool { !state.isTerminal && requiresRestart != true }
+    public var canFollowUp: Bool { canContinue && livePreview != true }
+    public var active: Bool { canContinue && state != .paused }
 }

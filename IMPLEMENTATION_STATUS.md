@@ -14,6 +14,16 @@ This checklist is the continuation point. A checked phase means its integration 
 - [x] 9 · File recovery, dependencies, workflow recording and deterministic replay
 - [x] 10 · Integration, visual QA, benchmark, packaging, docs and final acceptance
 
+## 0.1.1 · Chrome preview and recovery
+
+- [x] Respect the configured new-agent mode in **Use tab**. Default to Dry run when incompatible, clear old drafts and refuse stale assignments. See `OrbitUI/Studio.swift`, `BrowserSetup.swift` and `RestartTests.swift`.
+- [x] Recognise common English proposal-only requests before redaction and block writes independently of planner output. Handle local restrictions on links, downloads and forms before asking for approval. Keep destinations and restriction metadata out of model input. Recheck at dispatch. See `planner/local.py`, `agent/loop.py`, `browser/page.js`, `observation/buffer.py` and `execution/permission.py`.
+- [x] Distinguish a grant that cannot resume from a blocked step that accepts another instruction. Retain cancellation and action evidence. Remove stale approval controls. See `agent/task.py`, `scheduler/pool.py` and `OrbitUI/Inspector.swift`.
+- [x] Local verification on macOS arm64 with Python 3.12.14. `make test test-integration` passed 364 Python unit, 61 Python integration, 9 TypeScript and 92 XCTest cases. The two additional `make test-profiles` render tests passed in both appearances, including a 946 × 590 point workspace and the command panel. `make lint`, the offline uv lock check and `make archive` passed. The packaged walkthrough verified the native UI, isolated extension export, real background-window control, signatures and checksum.
+- [x] `test_chrome_preview.py` used a temporary Chrome profile, local scripted streaming model and synthetic external link. No click went to the page. A different read instruction on the same assignment succeeded after a blocked write. `test_preview_intent.py` covers exact wording, follow-ups, stale approvals and denials. `test_link_restrictions.py` tests low-level checks in Chromium.
+
+Language recognition is conservative and incomplete. Use explicit Dry run or Guide for reliable restrictions. Redirects and page event handlers may still invalidate an assignment. No paid provider was used for these checks. The original detach cause cannot be recovered from a failed action and task status alone. Reload the existing extension after updating its files.
+
 ## What has been verified
 
 **Scope.** This is a local developer preview built and tested on one Apple Silicon Mac. “Passed” refers to the named fixture or local path. A verified browser effect confirms what changed in the authorised view. It cannot establish that an external service fulfilled a business transaction.

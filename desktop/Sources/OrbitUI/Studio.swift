@@ -166,7 +166,9 @@ public final class Studio {
         snapshot.tasks.first { $0.id == selected } ?? snapshot.tasks.first
     }
     public var commandAgent: Agent? { snapshot.tasks.first { $0.id == activeCommand } }
-    public var review: Agent? { snapshot.tasks.first { $0.id == reviewId && $0.confirmation != nil } }
+    public var review: Agent? {
+        snapshot.tasks.first { $0.id == reviewId && $0.canContinue && $0.confirmation != nil }
+    }
     public var config: EngineConfiguration
     @ObservationIgnored public var present: (Presentation) -> Void = { _ in }
     @ObservationIgnored let vault = Vault()
@@ -217,7 +219,11 @@ public final class Studio {
         setting = section
         present(.settings)
     }
-    public func newAgent() {
+    public func newAgent(for tab: TabBinding? = nil) {
+        if let tab, !snapshot.bindings.contains(tab) {
+            problem = "This Chrome assignment changed. Check the assigned tabs and choose again."
+            return
+        }
         cancelVoice()
         pendingRemote = nil
         confirmRemote = false
@@ -228,7 +234,7 @@ public final class Studio {
         followup = nil
         commandExpanded = false
         mode = preferences.startMode
-        target = "demo"
+        target = tab?.target ?? "demo"
         adjustMode()
         present(.command)
     }
@@ -295,8 +301,12 @@ public final class Studio {
     func apply(_ next: Snapshot) {
         speakCompleted(next)
         snapshot = next
+        if followupUnavailable, pendingRemote?.followup != nil {
+            pendingRemote = nil
+            confirmRemote = false
+        }
         for task in next.tasks {
-            if task.state.isTerminal {
+            if !task.canContinue {
                 native.halt(task.id, revoke: true, finishAnnotation: task.state == .completed)
             } else if task.state == .paused {
                 native.halt(task.id)
@@ -324,7 +334,7 @@ public final class Studio {
             reviewId = nil
             present(.dismissConfirmation)
             if let candidate = next.tasks.first(where: { task in
-                task.confirmation.map { !dismissed.contains($0.nonce) } ?? false
+                task.canContinue && (task.confirmation.map { !dismissed.contains($0.nonce) } ?? false)
             }), !emergency {
                 reviewId = candidate.id
                 present(.confirmation)
@@ -452,6 +462,10 @@ public final class Studio {
         reissues[id] = nil
         if action == .resume {
             guard !emergency else { return }
+            if let task = snapshot.tasks.first(where: { $0.id == id }), task.requiresRestart == true {
+                problem = restartGuidance(for: task)
+                return
+            }
             native.resume(id)
         } else {
             native.halt(id, revoke: action == .cancel || action == .revoke)
@@ -469,7 +483,8 @@ public final class Studio {
 
     public func decide(_ task: Agent, allow: Bool) {
         guard let confirmation = task.confirmation, canDispatch,
-            snapshot.tasks.first(where: { $0.id == task.id })?.confirmation?.nonce == confirmation.nonce
+            snapshot.tasks.first(where: { $0.id == task.id && $0.canContinue })?.confirmation?.nonce
+                == confirmation.nonce
         else { return }
         if task.id == reviewId { dismissReview() }
         if allow {

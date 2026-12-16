@@ -93,6 +93,8 @@ interface Element {
   bounds: Rect;
   text: string;
   sensitive: boolean;
+  write_restriction?:
+    "external_link" | "new_context" | "download" | "unsafe_form";
 }
 export interface Surface {
   width: number;

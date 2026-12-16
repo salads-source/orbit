@@ -168,14 +168,21 @@ struct ConnectionBar: View {
 struct Elapsed: View {
     let agent: Agent
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { time in
-            let end = agent.state.isTerminal ? agent.updatedAt : time.date.timeIntervalSince1970
-            let value = max(0, Int(end - agent.createdAt))
-            Text(String(format: "%d:%02d", value / 60, value % 60))
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .accessibilityLabel("\(value) seconds elapsed")
+        if agent.canContinue {
+            TimelineView(.periodic(from: .now, by: 1)) { time in
+                duration(through: time.date.timeIntervalSince1970)
+            }
+        } else {
+            duration(through: agent.updatedAt)
         }
+    }
+
+    private func duration(through end: TimeInterval) -> some View {
+        let value = max(0, Int(end - agent.createdAt))
+        return Text(String(format: "%d:%02d", value / 60, value % 60))
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+            .accessibilityLabel("\(value) seconds elapsed")
     }
 }
 

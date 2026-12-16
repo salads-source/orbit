@@ -7,7 +7,7 @@ from hashlib import sha256
 from time import time
 from typing import Any
 
-from orbit.contracts import RawView
+from orbit.contracts import RawView, WriteRestriction
 
 
 @dataclass(frozen=True, slots=True)
@@ -19,6 +19,7 @@ class Frame:
     view: dict[str, Any]
     observed_at: float
     changed_regions: tuple[dict[str, float], ...]
+    write_restrictions: dict[str, WriteRestriction]
 
     @staticmethod
     def digest(raw: RawView, view: dict[str, Any]) -> str:
@@ -59,6 +60,14 @@ class Buffer:
 
     def append(self, raw: RawView, view: dict[str, Any], version: int) -> Frame:
         old = self.recent[-1] if self.recent else None
+        # Keep policy metadata local and only for controls that survived filtering.
+        # It participates in the frame signature even when the label stays the same.
+        visible = {element["id"] for element in view["elements"]}
+        restrictions = {
+            e.id: e.write_restriction
+            for e in raw.elements
+            if e.write_restriction and e.id in visible
+        }
         frame = Frame(
             Frame.digest(raw, view),
             raw.generation,
@@ -67,6 +76,7 @@ class Buffer:
             view,
             time(),
             changes(old, view),
+            restrictions,
         )
         if old and old.signature == frame.signature:
             self.duplicates += 1

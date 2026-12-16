@@ -79,9 +79,7 @@ struct BrowserSetup: View {
                             }
                             Spacer()
                             Button("Use tab") {
-                                studio.newAgent()
-                                studio.selectTarget(binding.target)
-                                studio.mode = .background
+                                studio.newAgent(for: binding)
                             }.buttonStyle(.borderedProminent)
                             Button("Release") {
                                 studio.run {

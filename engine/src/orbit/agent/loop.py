@@ -16,7 +16,14 @@ from orbit.agent.state import State
 from orbit.agent.task import Task
 from orbit.concurrency.resources import Coordinator
 from orbit.contracts import Action, RawView, Receipt, ReviewedBackend, Stale, TargetLost
-from orbit.execution.permission import READ, Denied, Proposal, capabilities, describe
+from orbit.execution.permission import (
+    READ,
+    Denied,
+    Proposal,
+    capabilities,
+    describe,
+    restriction_reason,
+)
 from orbit.execution.verification import action_identity, includes_text
 from orbit.observation.buffer import Frame
 from orbit.planner.local import command
@@ -153,7 +160,9 @@ class Runner:
         t.grant.check()
         with timing(t, "permission_ms"):
             t.grant.validate(action, frame.view, t.backend.capabilities)
-            description = describe(action, frame.view, t.spec.target)
+            preview = t.spec.mode == "dry_run" or (t.preview_only and action.action not in READ)
+            description = describe(action, frame.view, t.spec.target, preview=preview)
+            restriction = restriction_reason(action, frame.write_restrictions)
             if (
                 action.value
                 and action.action not in READ
@@ -178,7 +187,10 @@ class Runner:
                 latest = await self.observe(t, action.observation_id)
             self.finish(t, latest, f"Model response · {note}" if note else result)
             return
-        if t.spec.mode == "dry_run":
+        if preview:
+            if restriction:
+                t.move(State.COMPLETED, f"Preview only · {description}. Blocked. {restriction}")
+                return
             effect = (
                 "Read only"
                 if action.action in READ
@@ -188,6 +200,15 @@ class Runner:
                 State.COMPLETED,
                 f"Preview only · {description}. {effect}. {t.filter.redact(action.expected_result)}",
             )
+            return
+        if restriction:
+            # A browser-scoped refusal is known before dispatch. Keep the tab and
+            # permit a different instruction, never approval or replay of this one.
+            t.needs_instruction = True
+            t.replay = None
+            t.draft.discard()
+            t.stats["blocked_actions"] = t.stats.get("blocked_actions", 0) + 1
+            t.move(State.WAITING_FOR_USER, f"Action blocked before execution. {restriction}")
             return
         identity = action_identity(action)
         if not t.replay and t.last_write:
@@ -296,6 +317,8 @@ class Runner:
 
     async def dispatch(self, t: Task, frame: Frame, a: Action, *, review: Proposal | None) -> None:
         write = a.action not in READ
+        if t.spec.mode == "dry_run" or (t.preview_only and write):
+            raise Denied("Preview only. Start a new task to execute an action.")
         if t.grant.review(a) and (
             not review
             or review.action != a
@@ -315,6 +338,8 @@ class Runner:
             if frame.signature != current.signature or frame.view != current.view:
                 raise Stale("The visible controls changed")
             t.grant.validate(a, current.view, t.backend.capabilities)
+            if restriction := restriction_reason(a, current.write_restrictions):
+                raise Denied(restriction)
             if review and review.expired:
                 raise Stale("Approval expired during revalidation")
             with timing(t, "dispatch_ms"):
@@ -405,6 +430,13 @@ class Runner:
             t.context.append(t.history[-1])
             if verdict != "VERIFIED":
                 t.uncertain = write
+                if verdict == "FAILED" and t.spec.target.startswith("chrome:") and write:
+                    # Never use page-supplied text or a backend error string as guidance.
+                    t.move(
+                        State.WAITING_FOR_USER,
+                        "Chrome rejected this action. Check the control and website before starting a new task.",
+                    )
+                    return
                 t.move(
                     State.WAITING_FOR_USER,
                     "Result unconfirmed. Check the target before taking further action.",

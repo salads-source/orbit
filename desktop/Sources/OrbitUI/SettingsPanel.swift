@@ -65,10 +65,12 @@ public struct SettingsPanel: View {
             Toggle("Start with floating command bar", isOn: $studio.preferences.showCommandOnLaunch)
             Toggle("Show companion annotations", isOn: $studio.preferences.companionOverlay)
             Picker("New agent mode", selection: $studio.preferences.startMode) {
-                ForEach([Mode.dryRun, .guide, .autonomous]) { mode in Text(mode.title).tag(mode) }
+                ForEach([Mode.dryRun, .guide, .autonomous, .background]) { mode in
+                    Text(mode.title).tag(mode)
+                }
             }
             Text(
-                "New agents start on the offline fixture. Select a specific tab or application to use Background or Companion."
+                "New agents start on the offline demo or an assigned Chrome tab when you choose “Use tab”. If the target doesn’t support your preferred mode, Orbit starts in Dry run."
             )
             .font(.callout).foregroundStyle(.secondary)
             Divider()

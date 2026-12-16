@@ -50,8 +50,11 @@ The app spawns and supervises its own engine. Do not start a second engine on th
 
 1. Open **Chrome** in Orbit and register the local host. This is a per-user setup. Use the extension folder shown in Orbit. The development build uses `extension/dist`. The packaged build exports a copy under Application Support during registration.
 2. In Chrome, open `chrome://extensions`, enable Developer mode and choose **Load unpacked**. Select that folder, pin Orbit, open a regular web page, then choose **Assign this tab**.
-3. Select the assignment and **Background** in Orbit. Use `make fixture-browser` to get a disposable loopback URL. On that fixture, try `Click Mark as read`, switch to another tab and approve the specific action in Orbit. Check **Message read** in the first tab. A model is unnecessary for this exact command.
-4. Use **Take over this tab** or **Release** in the popup to end the assignment. After a disconnect or unsupported navigation, inspect the target and assign it again.
+3. In **Orbit → Chrome**, choose **Use tab**. The command bar follows **Settings → General → New agent mode** and falls back to **Dry run** for incompatible modes. Choose **Guide** for read-only questions or **Dry run** to preview a single step.
+4. For an actual change, run `make fixture-browser`, assign its disposable loopback page and choose **Background** with **Mock · Offline**. Try `Click Mark as read`, switch to another tab and approve the specific action in Orbit. Check **Message read** in the first tab.
+5. Use **Take over this tab** or **Release** in the popup to end the assignment. If a grant ends or a write cannot be verified, inspect the result and cancel that task. Reassign the tab if necessary, then start a fresh task for any work still needed.
+
+After upgrading a packaged build, choose **Chrome → Update registration** in Orbit, then reload the existing **Orbit · Assigned tabs** entry in `chrome://extensions`. Do not load a second copy. [Browser permissions and troubleshooting](docs/BROWSER.md).
 
 [Browser setup, troubleshooting and demonstration recording](docs/BROWSER.md) cover host registration, temporary profiles, popup restrictions and real browser tests.
 

@@ -19,7 +19,7 @@ struct AgentInspector: View {
                     Button("Show journal") {
                         studio.diagnosticsTab = 1; studio.open(.diagnostics)
                     }
-                    if !task.state.isTerminal {
+                    if task.canContinue {
                         Divider()
                         Menu("Priority") {
                             ForEach(0..<10) { number in
@@ -53,7 +53,11 @@ struct AgentInspector: View {
                     Text(ProviderKind(rawValue: task.provider)?.title ?? task.provider)
                 }.foregroundStyle(.secondary).font(.callout)
             }
-            if task.confirmation != nil { ReviewBody(studio: studio, task: task) }
+            if task.requiresRestart == true {
+                NewTaskGuidance(studio: studio, task: task)
+            } else if task.confirmation != nil {
+                ReviewBody(studio: studio, task: task)
+            }
             Picker("Section", selection: $tab) {
                 Text("Activity").tag(0)
                 Text("What Orbit sees").tag(1)
@@ -69,7 +73,7 @@ struct AgentInspector: View {
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack {
-                if !task.state.isTerminal {
+                if task.canContinue {
                     Text("Priority \(task.priority)").font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     if task.livePreview == true {
@@ -80,7 +84,7 @@ struct AgentInspector: View {
                         }
                         .disabled(!studio.canDispatch)
                     }
-                } else if task.target == "demo" && task.mode == .dryRun {
+                } else if task.state.isTerminal && task.target == "demo" && task.mode == .dryRun {
                     Button("Run offline demo", systemImage: "play") {
                         studio.submit(demo: true, executeDemo: true)
                     }.buttonStyle(.borderedProminent).disabled(!studio.canDispatch)
@@ -89,6 +93,26 @@ struct AgentInspector: View {
         }
         .padding(Ink.margin)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+struct NewTaskGuidance: View {
+    @Bindable var studio: Studio
+    let task: Agent
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Label("This task can’t resume", systemImage: "exclamationmark.circle")
+                .font(.callout.weight(.semibold))
+            Text(studio.restartGuidance(for: task))
+                .font(.callout).fixedSize(horizontal: false, vertical: true)
+            if task.target.hasPrefix("chrome:") {
+                Button("View Chrome tabs") { studio.open(.browser) }
+            } else {
+                Button("New task") { studio.newAgent() }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12).background(Color.orange.opacity(0.085), in: RoundedRectangle(cornerRadius: 10))
     }
 }
 
@@ -127,6 +151,16 @@ struct ActionLabel: View {
         "wait": "Waited for a change", "read": "Read the result", "extract": "Extracted text",
         "highlight": "Highlighted the target",
     ]
+    private func title(_ parts: [String]) -> String {
+        guard parts.count >= 2, let name = Self.names[parts[0]] else { return event }
+        let verb = parts[0].replacingOccurrences(of: "_", with: " ").capitalized
+        switch parts[1] {
+        case "VERIFIED": return name
+        case "FAILED": return "\(verb) failed"
+        case "INCONCLUSIVE": return "\(verb) could not be verified"
+        default: return event
+        }
+    }
     var body: some View {
         let parts = event.components(separatedBy: " · ")
         let verified = parts.count >= 2 && parts[1] == "VERIFIED"
@@ -135,7 +169,7 @@ struct ActionLabel: View {
                 .foregroundStyle(verified ? Ink.accent : .orange)
                 .accessibilityLabel(verified ? "Verified" : "Needs attention")
             VStack(alignment: .leading, spacing: 3) {
-                Text(verified ? (Self.names[parts[0]] ?? event) : event).fontWeight(.medium)
+                Text(title(parts)).fontWeight(.medium)
                 if verified && parts.count > 2 {
                     Text(parts.dropFirst(2).joined(separator: " · "))
                         .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)

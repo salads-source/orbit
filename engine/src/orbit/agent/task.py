@@ -14,6 +14,7 @@ from orbit.execution.permission import PermissionEvaluator, Proposal
 from orbit.execution.verification import ActionVerifier, WriteEvidence
 from orbit.observation.buffer import Buffer
 from orbit.planner.budget import Budget
+from orbit.planner.local import requests_preview
 from orbit.privacy import FlowPolicy, PlaceholderVault, PrivacyFilter
 from orbit.providers import ModelProvider, Provider, create_provider
 from orbit.providers.apple import LocalChannel
@@ -51,6 +52,7 @@ class Task(Lifecycle):
         self.flow = FlowPolicy(spec.labels, spec.external_labels)
         self.filter = PrivacyFilter(spec.policy, allowed_labels=self.flow.labels)
         self.vault = PlaceholderVault(self.id, self.filter)
+        self.preview_only = spec.mode == "dry_run" or requests_preview(spec.goal)
         self.goal = self.filter.redact(spec.goal)
         self.spec = self.spec.model_copy(update={"goal": self.goal})
         self.grant.spec = self.spec
@@ -92,6 +94,10 @@ class Task(Lifecycle):
         self.closed = False
         self.final_metrics: dict[str, int | float] | None = None
 
+    @property
+    def requires_restart(self) -> bool:
+        return self.uncertain or self.grant.ended
+
     def snapshot(self) -> dict[str, Any]:
         proposal = None
         if self.proposal and self.state == State.WAITING_FOR_USER:
@@ -130,6 +136,8 @@ class Task(Lifecycle):
             "confirmation": proposal,
             "rechecking": self.rechecking and self.state not in TERMINAL,
             "needs_instruction": self.needs_instruction and self.state not in TERMINAL,
+            "requires_restart": self.state in {State.PAUSED, State.WAITING_FOR_USER}
+            and self.requires_restart,
             "metrics": metrics,
             "preview": self.buffer.recent[-1].view if self.buffer.recent else None,
         }

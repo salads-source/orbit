@@ -35,6 +35,7 @@ class Rect(Strict):
 
 
 Identity = Annotated[str, Field(min_length=1, max_length=512)]
+WriteRestriction = Literal["external_link", "new_context", "download", "unsafe_form"]
 
 
 class Element(Strict):
@@ -43,6 +44,8 @@ class Element(Strict):
     text: str = Field(max_length=16384)
     bounds: Rect | None = None
     sensitive: bool = False
+    # Browser-local policy evidence. Never transport the underlying href or form URL.
+    write_restriction: WriteRestriction | None = None
 
 
 class RawView(Strict):

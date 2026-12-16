@@ -130,6 +130,9 @@ struct PrivacyDashboard: View {
                         if task.state == .paused {
                             Text(task.summary).foregroundStyle(.secondary)
                         }
+                        if task.requiresRestart == true {
+                            NewTaskGuidance(studio: studio, task: task)
+                        }
                     }
                     PreviewPanel(studio: studio, task: task)
                 } else {

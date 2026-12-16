@@ -8,9 +8,22 @@ from typing import Any
 
 from orbit.browser.wire import web_origin
 from orbit.configuration.run import Run
-from orbit.contracts import Action, Stale
+from orbit.contracts import Action, Stale, WriteRestriction
 
 READ = frozenset({"wait", "read", "extract", "highlight", "finish", "ask_user"})
+_RESTRICTIONS: dict[WriteRestriction, str] = {
+    "external_link": "This link leaves the assigned website or has an unsupported address.",
+    "new_context": "This link targets another tab or window.",
+    "download": "This link starts a download. Use the extension’s Download control.",
+    "unsafe_form": "This form has a destination outside the current grant.",
+}
+
+
+def restriction_reason(a: Action, restrictions: dict[str, WriteRestriction]) -> str | None:
+    if a.action in READ or not a.target or not a.target.id:
+        return None
+    reason = restrictions.get(a.target.id)
+    return _RESTRICTIONS[reason] if reason else None
 
 
 class Denied(Exception):
@@ -66,10 +79,14 @@ class PermissionEvaluator:
         self._wall_deadline = time() + spec.ttl_seconds
         self.revoked = False
 
-    def check(self) -> None:
+    @property
+    def ended(self) -> bool:
         # Some system monotonic clocks pause in sleep. Check elapsed wall time
         # as well so a sleeping laptop cannot prolong a live task grant.
-        if self.revoked or monotonic() >= self.expires or time() >= self._wall_deadline:
+        return self.revoked or monotonic() >= self.expires or time() >= self._wall_deadline
+
+    def check(self) -> None:
+        if self.ended:
             raise Denied("Permission expired or revoked. Assign a new task.")
 
     def validate(self, a: Action, view: dict[str, Any], available: frozenset[str]) -> None:
@@ -187,16 +204,20 @@ class PermissionEvaluator:
         return self.spec.target != "demo" and action.action not in READ
 
 
-def describe(a: Action, view: dict[str, Any], target: str) -> str:
+def describe(a: Action, view: dict[str, Any], target: str, *, preview: bool = False) -> str:
     t = a.target
     loc = target
     if target == "demo":
         loc = "Offline demo"
+    elif target.startswith("chrome:") and preview:
+        loc = view.get("origin") or "Assigned Chrome tab"
     elif view.get("origin"):
         loc += f" · {view['origin']}"
     if t and t.type == "element":
         element = next(e for e in view["elements"] if e["id"] == t.id)
-        loc += f" · {element['role']} “{element['text'][:160]}” ({t.id})"
+        loc += f" · {element['role']} “{element['text'][:160]}”"
+        if not preview:
+            loc += f" ({t.id})"
     elif t and t.type == "point":
         loc += f" at ({t.x}, {t.y})"
     value = f" “{a.value}”" if a.value and a.action not in READ else ""

@@ -4,7 +4,6 @@ import asyncio
 import json
 from functools import partial
 from pathlib import Path
-from time import monotonic
 
 from orbit.agent.loop import Runner
 from orbit.agent.sharing import BindValue, Share, bind_value, transfer, withdraw
@@ -29,7 +28,7 @@ from orbit.ipc.methods import (
     Unassign,
     UpdatePolicy,
 )
-from orbit.planner.local import CONTROLS, normalise
+from orbit.planner.local import CONTROLS, normalise, requests_preview
 from orbit.privacy import PlaceholderVault, PrivacyBlocked
 from orbit.providers import ProviderError
 from orbit.providers.apple import LocalInput
@@ -194,9 +193,12 @@ class Service:
 
             def lost() -> None:
                 task.grant.revoked = True
-                self.pool.halt(
-                    task, "Target released, interrupted or outside its scope. Reassign to continue."
+                reason = (
+                    "Chrome assignment ended. Check the tab and assign it again for a new task."
+                    if isinstance(task.backend, ChromeBackend)
+                    else "Browser workspace unavailable. Start a new task."
                 )
+                self.pool.halt(task, reason)
 
             task.backend.on_lost = lost
         self.pool.submit(task)
@@ -226,9 +228,11 @@ class Service:
                 raise Fault("Check the current action before changing instructions.")
             if not p.goal.strip():
                 raise Fault("Empty instruction.")
-            if self.pool.stopped or t.grant.revoked or monotonic() >= t.grant.expires:
+            if self.pool.stopped or t.grant.ended:
                 raise Fault("This task no longer has permission to run.")
             pool.halt(t, interrupt=partial(self._interrupt, will_resume=True))
+            # A follow-up can narrow, never silently broaden, this task's authority.
+            t.preview_only |= requests_preview(p.goal)
             t.goal = t.filter.redact(p.goal)
             t.context.clear()
             t.replay = None

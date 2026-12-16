@@ -95,6 +95,7 @@ async def test_released_tab_pauses_only_bound_agent(linked):
     await host.send("released", binding_id=host.bid)
     await wait_for(t, State.PAUSED)
     assert t.grant.revoked and not t.proposal and not service.hub.bindings
+    assert t.snapshot()["requires_restart"] and "new task" in t.summary
     with pytest.raises(Fault):
         await service.dispatch("resume", {"id": t.id})
     assert not (await service.dispatch("journal", {}))["entries"]
