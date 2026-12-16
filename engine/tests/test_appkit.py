@@ -13,7 +13,7 @@ from test_loop import until
 from orbit.agent.state import State
 from orbit.agent.task import Task
 from orbit.configuration.run import Run
-from orbit.contracts import Action, RawView, Receipt, Target
+from orbit.contracts import Action, RawView, Receipt, Target, Verb
 from orbit.providers import MockProvider
 
 pytestmark = pytest.mark.integration
@@ -29,12 +29,13 @@ class AppKitFixture:
     capabilities = frozenset({"open_application", "type", "click", "read"})
 
     def __init__(self) -> None:
-        self.process = None
-        self.actions = []
+        self.process: asyncio.subprocess.Process | None = None
+        self.actions: list[Verb] = []
 
     async def request(self, **request) -> RawView:
         proc = self.process
         assert proc and proc.returncode is None
+        assert proc.stdin is not None and proc.stdout is not None
         async with asyncio.timeout(6):
             proc.stdin.write(json.dumps(request).encode() + b"\n")
             await proc.stdin.drain()
@@ -88,6 +89,7 @@ class AppKitFixture:
 
     async def close(self) -> None:
         if self.process and self.process.returncode is None:
+            assert self.process.stdin is not None
             self.process.stdin.close()
             try:
                 await asyncio.wait_for(self.process.wait(), timeout=3)
@@ -103,6 +105,7 @@ class SearchFixture(MockProvider):
         assert goal == "Open the test app and search for Nebula"
         controls = {e["id"]: e["text"] for e in observation["elements"]}
         assert observation["source"] == "application"
+        verb: Verb
         if not history:
             assert not controls
             verb, target, value = "open_application", Target(type="application", id=BUNDLE), None
@@ -157,8 +160,8 @@ async def test_open_and_operate_real_appkit_fixture(pool):
     await pool.drain()
     assert task.summary == "Results for Nebula"
     assert desk.actions == ["open_application", "type", "click"]
-    assert desk.process.returncode == 0
-    assert task.final_metrics["llm_calls"] == 0
+    assert desk.process is not None and desk.process.returncode == 0
+    assert task.final_metrics is not None and task.final_metrics["llm_calls"] == 0
     outcomes = await pool.runner.db.rows(
         "SELECT * FROM journal WHERE recovery='RESULT' ORDER BY seq"
     )

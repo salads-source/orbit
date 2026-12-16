@@ -180,12 +180,13 @@ async def test_recording_schema_rejects_text_and_non_scoped_targets(library):
         "bounds": {"x": 0.2, "y": 0.1, "width": 0.25, "height": 0.1},
     }
     recipe = {"origin": "https://example.invalid", "steps": [step], "version": 1}
-    for change in [
+    invalid_changes: list[dict[str, str | None]] = [
         {"id": "raw-field-name"},
         {"value": "PRIVATE"},
         {"action": "shell"},
         {"parameter": None},
-    ]:
+    ]
+    for change in invalid_changes:
         with pytest.raises(ValidationError):
             Recipe.model_validate({**recipe, "steps": [{**step, **change}]})
     with pytest.raises(ValidationError):

@@ -38,6 +38,7 @@ async def test_same_verified_effect_never_triggers_second_click(pool, postcondit
     t.backend = Counter()
     pool.submit(t)
     await until(t, State.WAITING_FOR_USER)
+    assert t.proposal is not None
     pool.approve(t, t.proposal.nonce, True)
     expected = State.COMPLETED if postcondition == "Done" else State.WAITING_FOR_USER
     await until(t, expected)
@@ -90,6 +91,7 @@ async def test_completion_evidence_must_survive_model_latency(
     t.backend = backend
     pool.submit(t)
     await until(t, State.WAITING_FOR_USER)
+    assert t.proposal is not None
     pool.approve(t, t.proposal.nonce, True)
     expected = State.WAITING_FOR_USER if change_while_planning else State.COMPLETED
     await until(t, expected)
@@ -154,6 +156,7 @@ async def test_local_postcondition_skips_inference_only_on_independent_evidence(
     t.backend = Changing()
     pool.submit(t)
     await until(t, State.WAITING_FOR_USER)
+    assert t.proposal is not None
     pool.approve(t, t.proposal.nonce, True)
     await until(t, State.COMPLETED if variant == "stable" else State.WAITING_FOR_USER)
     assert t.backend.writes == 1

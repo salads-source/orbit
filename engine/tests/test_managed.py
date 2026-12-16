@@ -9,6 +9,7 @@ from orbit.agent.task import Task
 from orbit.configuration.run import Run
 from orbit.contracts import Element, Receipt
 from orbit.ipc.control import Fault
+from orbit.privacy import Policy
 from orbit.storage.db import Store
 
 
@@ -175,7 +176,7 @@ async def test_disabling_detector_does_not_grant_local_access(app):
                 goal="Read",
                 mode="guide",
                 target="native:fixture",
-                policy={"categories": []},
+                policy=Policy(categories=[]),
                 labels=labels,
             ),
             app.control.changed,

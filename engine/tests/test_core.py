@@ -23,12 +23,13 @@ def test_lifecycle_and_arbitrary_actions():
     t.move(State.CANCELLED, "stop")
     with pytest.raises(RuntimeError):
         t.move(State.QUEUED, "invalid resurrection")
-    for spec in [
+    invalid_actions: list[dict[str, object]] = [
         {"action": "shell"},
         {"action": "click", "target": {"type": "point", "x": 1}},
         {"action": "type"},
         {"action": "finish", "command": "anything"},
-    ]:
+    ]
+    for spec in invalid_actions:
         with pytest.raises(ValidationError):
             Action.model_validate(spec | {"observation_id": "1", "expected_result": "ok"})
 

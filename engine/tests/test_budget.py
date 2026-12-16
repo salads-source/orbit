@@ -29,9 +29,10 @@ class Measured(MockProvider):
 
 def test_limit_requires_explicit_pair_of_prices():
     p = Provider(kind="ollama", model="test")
-    for role in ("provider", "decision"):
-        with pytest.raises(ValidationError):
-            Run(goal="Read", max_cost_usd=0.5, **{role: p})
+    with pytest.raises(ValidationError):
+        Run(goal="Read", max_cost_usd=0.5, provider=p)
+    with pytest.raises(ValidationError):
+        Run(goal="Read", max_cost_usd=0.5, decision=p)
     priced = p.model_copy(update={"input_usd_per_million": 0.0, "output_usd_per_million": 0.0})
     assert Run(goal="Read", max_cost_usd=0.001, provider=priced).max_cost_usd
 

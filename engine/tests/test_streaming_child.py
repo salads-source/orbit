@@ -23,8 +23,8 @@ class FixtureModel:
         self.hold_action = hold_action
         self.awaiting_stop = asyncio.Event()
         self.interrupted = asyncio.Event()
-        self.requests = []
-        self.errors = []
+        self.requests: list[tuple[str, dict[str, object]]] = []
+        self.errors: list[str] = []
 
     def action(self, view):
         done = any(e["text"] == "Message read" for e in view["elements"])

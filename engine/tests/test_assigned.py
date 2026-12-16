@@ -76,7 +76,8 @@ async def test_chrome_continuity(linked):
     await answer(host)
     await answer(host)
     request = Command.model_validate_json(await host.read())
-    assert request.op == "execute" and request.action.action == "click"
+    assert request.op == "execute"
+    assert request.action is not None and request.action.action == "click"
     assert request.fingerprint == "ready" and request.generation == 2
     assert request.binding_id == host.bid and request.task_id == t.id
     await host.reply(request, {"verified": "VERIFIED", "detail": "DO_NOT_LOG"})

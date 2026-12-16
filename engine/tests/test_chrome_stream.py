@@ -82,7 +82,7 @@ async def test_multi_step_background_from_stream(tmp_path, separate_window, loca
         original = await focused()
         assert original[0] != site["tabId"]
         assert (original[1] != site["windowId"]) == separate_window
-        decisions = []
+        decisions: list[str] = []
         async with asyncio.timeout(15):
             while True:
                 snapshot = await client.call("snapshot")

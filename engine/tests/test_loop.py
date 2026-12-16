@@ -206,6 +206,7 @@ async def test_resume_on_delayed_condition_only_rechecks_without_second_dispatch
     t.backend = Late()
     pool.submit(t)
     await until(t, State.WAITING_FOR_USER)
+    assert t.proposal is not None
     pool.approve(t, t.proposal.nonce, True)
     await until(t, State.WAITING_FOR_USER)
     assert t.snapshot()["rechecking"] and t.proposal is None

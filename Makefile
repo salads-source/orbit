@@ -46,7 +46,7 @@ test-voice-files:
 lint:
 	$(RUFF) check $(PYDIRS)
 	$(RUFF) format --check $(PYDIRS)
-	cd engine && .venv/bin/mypy src
+	cd engine && .venv/bin/mypy src tests
 	$(PY) -I scripts/schemas.py --check
 	$(PY) -I bridge/native_messaging/schemas.py --check
 	npm --prefix extension run lint

@@ -78,6 +78,7 @@ async def child(*, engine: Path = ROOT, python: str | Path = sys.executable):
         )
         client = Client(path, secrets.token_hex(32))
         try:
+            assert proc.stdin is not None
             proc.stdin.write((client.secret + "\n").encode())
             await client.open()
             yield client

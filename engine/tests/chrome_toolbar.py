@@ -69,7 +69,7 @@ async def press_toolbar(desk, *, page=None, release_tab: str | None = None) -> s
             )
             attach = await session.send("Target.attachToTarget", {"targetId": await popup})
             token = attach["sessionId"]
-            messages = asyncio.Queue(maxsize=4)
+            messages: asyncio.Queue[dict[str, object]] = asyncio.Queue(maxsize=4)
 
             def receive(event):
                 if event.get("sessionId") == token:

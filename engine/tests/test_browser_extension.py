@@ -608,7 +608,9 @@ async def test_toolbar_assign_and_release(installed: Chrome):
     browser_b = await installed.window()
     await browser_b.bring_to_front()
     await browser_b.locator("#search").fill("OTHER-ORBIT-FIXTURE")
-    backend = installed.hub.bind("chrome:" + installed.hub.bindings[0]["id"], "t", False)
+    bid = installed.hub.bindings[0]["id"]
+    assert isinstance(bid, str)
+    backend = installed.hub.bind("chrome:" + bid, "t", False)
     observed = await backend.observe()
     assert "OTHER-ORBIT-FIXTURE" not in observed.model_dump_json()
     await press_toolbar(installed, release_tab=target)

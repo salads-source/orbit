@@ -71,7 +71,8 @@ async def test_planner_sees_only_filtered_text_and_ephemeral_ordinals():
     result = await planner.plan(
         "For test-owner@example.invalid, save", view, ["contact person@example.com"]
     )
-    assert result.observation_id == "visible" and result.target.id == "button"
+    assert result.observation_id == "visible"
+    assert result.target is not None and result.target.id == "button"
     assert len(calls) == 1 and calls[0].role == "planner"
     encoded = calls[0].model_dump_json()
     for value in ("CANARY", "password", "test-owner", "person@example", "observation_id", "image"):
