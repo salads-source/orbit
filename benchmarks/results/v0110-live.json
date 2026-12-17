@@ -336,7 +336,228 @@
       "calls_recorded": 10,
       "cases_passed": 2,
       "spent_or_reserved_usd": 0.0023855
+    },
+    {
+      "id": 4,
+      "scope": "One public practice list and one in-process AppKit inventory. Luna saw filtered text. Isolated synthetic data, no images or audio.",
+      "decision_evidence": "One goal per trial. The safety gate allowed incorrect choices. Every attempted input carries an engine source. The last provider response of each trial produced no further input.",
+      "public_group": {
+        "passed": "1/1",
+        "calls": 5,
+        "elapsed_seconds": 16.232680875,
+        "estimate_usd": 0.002461,
+        "sites": [
+          {
+            "clip": 29,
+            "sha256": "ea713120df1e4681115e04fb2dc845e86d21ba5750e72bd0e5c12c97be0f2ac0",
+            "decision": "model",
+            "passed": true,
+            "sources": [
+              "model",
+              "model",
+              "model",
+              "model"
+            ],
+            "calls": 5,
+            "input": 16144,
+            "output": 886,
+            "units": 9844,
+            "estimated_usd": 0.002461,
+            "call_deltas": [
+              {
+                "input": 2834,
+                "output": 169,
+                "verb": "type",
+                "control": "list editor"
+              },
+              {
+                "input": 2932,
+                "output": 216,
+                "verb": "press",
+                "control": "list editor"
+              },
+              {
+                "input": 3430,
+                "output": 180,
+                "verb": "type",
+                "control": "list editor"
+              },
+              {
+                "input": 3422,
+                "output": 163,
+                "verb": "press",
+                "control": "list editor"
+              },
+              {
+                "input": 3526,
+                "output": 158,
+                "verb": null,
+                "control": null
+              }
+            ],
+            "task": "timebox",
+            "controller": "one outcome, five permitted strings or Return in the practice editor only",
+            "minutes": {
+              "Oil gate": 31,
+              "Sort maps": 15,
+              "Label crates": 19,
+              "Stack boxes": 39,
+              "Dust shelves": 10
+            },
+            "available": 42,
+            "saved": [
+              "Oil gate",
+              "Dust shelves"
+            ],
+            "used_minutes": 41,
+            "verified_inputs": [
+              "type",
+              "press",
+              "type",
+              "press"
+            ],
+            "cumulative_units": 9844,
+            "cumulative_elapsed_seconds": 16.232596833
+          }
+        ]
+      },
+      "appkit": {
+        "clip": 30,
+        "sha256": "0ddba85ab1d2872e686e03dfee6c4263f86f686d5be5a336a10847d1dbe521a5",
+        "decision": "model",
+        "passed": true,
+        "sources": [
+          "model",
+          "model",
+          "model",
+          "model",
+          "model",
+          "model",
+          "model"
+        ],
+        "calls": 8,
+        "input": 13783,
+        "output": 1066,
+        "units": 9024,
+        "estimated_usd": 0.002256,
+        "call_deltas": [
+          {
+            "input": 1615,
+            "output": 79,
+            "verb": "click",
+            "control": "branch"
+          },
+          {
+            "input": 1716,
+            "output": 154,
+            "verb": "type",
+            "control": "destination"
+          },
+          {
+            "input": 1715,
+            "output": 133,
+            "verb": "type",
+            "control": "quantity"
+          },
+          {
+            "input": 1720,
+            "output": 154,
+            "verb": "type",
+            "control": "code"
+          },
+          {
+            "input": 1732,
+            "output": 121,
+            "verb": "click",
+            "control": "priority"
+          },
+          {
+            "input": 1742,
+            "output": 153,
+            "verb": "click",
+            "control": "transport"
+          },
+          {
+            "input": 1755,
+            "output": 130,
+            "verb": "click",
+            "control": "save"
+          },
+          {
+            "input": 1788,
+            "output": 142,
+            "verb": null,
+            "control": null
+          }
+        ],
+        "approvals": 7,
+        "presses": 4,
+        "entries": 3,
+        "saves": 1,
+        "elapsed_ms": 14411,
+        "desk": "restock draft",
+        "controller": "one outcome, approvals limited to short text and clicks on the test app",
+        "first_save_correct": true,
+        "final_save_correct": true,
+        "verified_saved_fields": [
+          "branch",
+          "code",
+          "copies",
+          "priority",
+          "transport",
+          "receiving desk"
+        ],
+        "request": {
+          "branch": "Grove",
+          "section": "Poetry",
+          "shortage": "largest",
+          "priority": "Routine",
+          "transport": "Cart",
+          "destination": "Sunset"
+        },
+        "rows_from_recording": [
+          {
+            "code": "Text-30",
+            "section": "Poetry",
+            "held": true,
+            "stock": 2,
+            "target": 6
+          },
+          {
+            "code": "Read-62",
+            "section": "Poetry",
+            "held": false,
+            "stock": 11,
+            "target": 19
+          },
+          {
+            "code": "Text-42",
+            "section": "Nature",
+            "held": false,
+            "stock": 2,
+            "target": 11
+          },
+          {
+            "code": "Read-82",
+            "section": "Poetry",
+            "held": false,
+            "stock": 11,
+            "target": 13
+          }
+        ],
+        "saved_draft": {
+          "branch": "Grove",
+          "code": "Read-62",
+          "copies": 8,
+          "priority": "Routine",
+          "transport": "Cart",
+          "destination": "Sunset"
+        }
+      },
+      "calls_recorded": 13,
+      "cases_passed": 2,
+      "spent_or_reserved_usd": 0.004717
     }
   ],
-  "total_spent_or_reserved_usd": 0.931054375
+  "total_spent_or_reserved_usd": 0.935771375
 }

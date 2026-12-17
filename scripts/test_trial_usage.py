@@ -5,7 +5,7 @@ import json
 import unittest
 from decimal import Decimal
 
-from scripts.check_trial_usage import check_clip, load, price, reconcile
+from scripts.check_trial_usage import check_clip, check_outcome, load, price, reconcile
 
 
 class TrialUsageTests(unittest.TestCase):
@@ -78,3 +78,28 @@ class TrialUsageTests(unittest.TestCase):
         self.native["appkit"]["call_deltas"].pop()
         with self.assertRaisesRegex(ValueError, "Missing call records"):
             reconcile(self.ledger, self.manifest)
+
+    def test_a_pair_can_be_legal_but_waste_time(self):
+        site = self.ledger["runs"][3]["public_group"]["sites"][0]
+        check_outcome(site | {"saved": list(reversed(site["saved"]))})
+        for change in [
+            {"saved": ["Sort maps", "Label crates"], "used_minutes": 34},
+            {"saved": ["Sort maps", "Sort maps"], "used_minutes": 30},
+            {"available": 40},
+        ]:
+            with self.assertRaisesRegex(ValueError, "Time budget"):
+                check_outcome(site | change)
+
+    def test_right_arithmetic_for_an_ineligible_book_does_not_pass(self):
+        inventory = self.ledger["runs"][3]["appkit"]
+        for change in [
+            {"code": "Text-42", "copies": 9},
+            {"code": "Text-30", "copies": 4},
+            {"code": "Read-82", "copies": 2},
+            {"copies": 9},
+            {"branch": "Another"},
+        ]:
+            with self.assertRaisesRegex(ValueError, "Draft result"):
+                check_outcome(inventory | {"saved_draft": inventory["saved_draft"] | change})
+        with self.assertRaisesRegex(ValueError, "First save"):
+            check_outcome(inventory | {"first_save_correct": False})

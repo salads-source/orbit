@@ -33,6 +33,19 @@ The second run cost an estimated US$0.007425625 at the configured rates. The fir
 
 Both used in-process native controls and synthetic data. The times exclude Keychain approval. Inventory usage was 13,774 input and 1,111 output tokens. The PDF steps reported 704 combined tokens. Usage and proposals were checked against the recordings. This executable predates per-event proposal attribution. The running estimate through these two recordings is **US$0.931054375** including prior reserves.
 
+### Two goals with independently checked results
+
+Run 4 used real OpenAI Luna requests, one new instruction per trial and only filtered text. Every one of the 11 inputs carries the engine's `model` source. Each final provider response produced no further input. The developer harness approved operations within a limited set of safe controls. It allowed incorrect choices and did not prescribe a sequence.
+
+| Recording | What was checked | Calls | Seconds | Estimated US$ |
+| --- | --- | ---: | ---: | ---: |
+| 29 · [TodoMVC](https://todomvc.com/examples/react/dist/) | Luna chose Oil gate (31 min) and Dust shelves (10 min), typed each name and pressed Return twice in total. Four of ten distinct pairs fit within 42 minutes. Only this pair used 41. The two active rows matched the verified inputs. | 5 | 16.233 | 0.002461 |
+| 30 · Native inventory | On a fresh AppKit desk, Luna chose Grove, entered three values, selected Routine and Cart and saved once. Read-62 needed eight copies to reach 19. The other active Poetry title needed two. The nine-copy gap belonged to Nature. All six saved values matched on the first save. | 8 | 14.411 | 0.002256 |
+
+The times exclude Keychain approval. The browser was a fresh practice instance and the inventory an offscreen Mac test window in the same process. Neither test used the owner's accounts or an external app's Accessibility interface. These are two bounded trials. They do not measure general unattended reliability.
+
+The two results used 29,927 input tokens and 1,952 output tokens in total. All 13 calls reported usage, with zero screenshots sent and zero retries. Estimated cost was **US$0.004717** against a ceiling of US$0.039. The running estimate with earlier reservations is **US$0.935771375 of US$1**. The [run 4 evidence](benchmarks/results/v0110-live.json) includes per-call usage deltas, source tags, the five task durations and the four synthetic inventory rows transcribed from the recording. `make verify-trials` recomputes the optimum and independently checks the saved draft.
+
 ### Spoken desktop session
 
 The [generated speech harness](desktop/Tests/OrbitUITests/LiveSpeechJourneyTests.swift) exercised one Live session with a real local Whisper runtime, production routing, PDFKit, muted AVPlayer and temporary files. Test code spoke the commands and reviewed the file choice. The microphone was never opened. The 17 endpoint checks passed separately in each run. [Raw timing and match results](benchmarks/results/v0110-voice.json) include the failed run and each decode.

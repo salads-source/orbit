@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from decimal import ROUND_CEILING, Decimal
+from itertools import combinations
 from pathlib import Path
 
 RESULTS = Path(__file__).resolve().parents[1] / "benchmarks/results"
@@ -53,7 +54,42 @@ def price(item: dict, ledger: dict) -> Decimal:
     return units * unit
 
 
+def check_outcome(item: dict) -> None:
+    """Recompute a recorded result from the synthetic evidence, outside the agent."""
+    if "minutes" in item:
+        times = item["minutes"]
+        saved = item["saved"]
+        totals = [a + b for a, b in combinations(times.values(), 2)]
+        optimum = max((n for n in totals if n <= item["available"]), default=None)
+        solved = (
+            len(saved) == len(set(saved)) == 2
+            and all(name in times for name in saved)
+            and sum(times[name] for name in saved) == item["used_minutes"] == optimum
+        )
+        require(solved == item["passed"], "Time budget result differs")
+    if "rows_from_recording" in item:
+        request, saved = item["request"], item["saved_draft"]
+        order = {"largest": max, "smallest": min}[request["shortage"]]
+        gaps = {
+            row["code"]: row["target"] - row["stock"]
+            for row in item["rows_from_recording"]
+            if not row["held"] and row["section"] == request["section"]
+        }
+        solved = (
+            saved["code"] in gaps
+            and gaps[saved["code"]] == saved["copies"] == order(gaps.values())
+            and all(
+                request[k] == saved[k] for k in ("branch", "priority", "transport", "destination")
+            )
+        )
+        require(solved == item["final_save_correct"], "Draft result differs")
+        if item["saves"] == 1:
+            require(solved == item["first_save_correct"], "First save differs")
+        require(solved or not item["passed"], "Incorrect final draft reported as success")
+
+
 def check_clip(item: dict, media: dict) -> None:
+    check_outcome(item)
     require(item["passed"] is media["passed"], "Verdict changed")
     # A free-form description or the presence of a model name is insufficient.
     kind = item.get("decision")
@@ -83,6 +119,9 @@ def check_clip(item: dict, media: dict) -> None:
     else:
         events = item.get("attempts", len(item["verified_inputs"]))
         require(events >= len(item["verified_inputs"]), "More verified inputs than attempts")
+        if "call_deltas" in item and item["passed"]:
+            actions = [row["verb"] for row in item["call_deltas"] if row["verb"]]
+            require(actions == item["verified_inputs"], "Per-call proposals differ from inputs")
     require(
         kind in {"hybrid", "mixed", "restricted", "model"}
         and media["events"] == events

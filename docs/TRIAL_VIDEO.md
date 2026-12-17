@@ -14,12 +14,13 @@ The hashes let you detect changes since review. They cannot establish who chose 
 
 ## What counts as model choice?
 
-Use **All decision sources** in the gallery to separate the first 28 attempts.
+Use **All decision sources** in the gallery to separate the 30 attempts. For examples where the model could choose incorrectly, start with 29 and 30.
 
 | Label | Clips | Who chose the inputs |
 | --- | --- | --- |
 | Model choices | 06–10 | Luna could make wrong choices on the seeded local exercises. The grader checked the resulting records. The archive tag in 07 was fixed and 08 included a separate scripted question. |
 | Model choices | 27 | Luna chose the order, controls and field values on a shuffled AppKit inventory desk. The test checked the saved record. |
+| Model choices | 29–30 | One outcome per trial. Every input in the fresh public list and native inventory was logged as a model proposal. The test authorised a limited set of controls. |
 | Model + local controls | 28 | A driver supplied the requests and approvals. Luna answered a question and picked a passage. Local tools handled PDF navigation, marking, playback and file changes. |
 | Constrained model proposals | 01–04, 11–13, 17–19, 21–24 | Luna proposed actions. A test controller restricted acceptable targets, values or order. In 21 only the final slot had multiple permitted answers. |
 | Model for first key only | 20, 25 | One call to decide the opening direction. No key ran in 20. Local tracking handled the other nine keys in 25. |
@@ -27,7 +28,7 @@ Use **All decision sources** in the gallery to separate the first 28 attempts.
 | Test script | 15, 26 | Game-specific test code or a sequence of user requests and local responses controlled the test. |
 | Local tracking | 16 | Fixed opening key followed by Orbit’s local tracker. |
 
-These 28 recordings contain 116 input attempts and 26 verified checkpoints. None of these rows originally logged the source of the proposal. Attribution for those clips comes from the controller code, per-clip logs and usage reports. Input timestamps are recorded at dispatch and cannot independently establish that the receiving app accepted a change.
+These 30 recordings contain 127 input attempts and 26 verified checkpoints. Clips 01–28 lack a source on individual entries. Their attribution comes from controller code, per-clip logs and usage reports. All 11 inputs in 29–30 have individual source tags. Input timestamps are recorded at dispatch and cannot independently establish that the receiving app accepted a change.
 
 A paid call proves that the model was invoked. It says little about how much freedom it had. The strongest evidence comes from a single high-level goal where several controls can be used in different orders, wrong choices can actually run in a safe fixture, and an independent check grades the resulting state. In the public trials, test code vetoed proposals outside a narrow list of permitted controls. It never replaced a rejected model choice with the expected one. This is a narrower test of action selection.
 
@@ -81,7 +82,11 @@ The list test pins the exact document. Reloading or leaving it interrupts the ex
 
 The [inventory checker](../desktop/Tests/OrbitOpenAICheck/AppKitFreeInventoryCheck.swift) varies shortage rank independently of eligibility and compares the first and last save separately. The first native process was built before this extra check. Its result cannot establish first-save accuracy or coverage of those additional layouts.
 
-These two new challenges are developer tests. Neither is a recipe used by the agent. The public read-only preflight and the offline inventory rehearsal are separate from the paid run.
+**29 · Fit two jobs into a time budget** used a fresh public TodoMVC list and five live Luna calls. Of the ten pairs, only Oil gate (31 min) and Dust shelves (10 min) fit as much as 41 minutes into the 42-minute limit. Both rows matched the verified edits and Return presses.
+
+**30 · Shuffled inventory** used eight live Luna calls on new data. The first and only save showed Grove, Read-62, eight copies, Routine, Cart and Sunset. A held title and a larger shortage in another section were ineligible. This repeats the task family from 27 with new data and stronger evidence. Use the seventh timeline entry to inspect the save.
+
+The two recording names are `29-time-budget.mp4` and `30-shuffled-inventory.mp4`. The [run 4 ledger](../benchmarks/results/v0110-live.json) and the offline recheck cover both the results and the input sources. The public read-only preflight and the offline inventory rehearsal are separate from the paid run.
 
 ## Reproducing the input tests
 
