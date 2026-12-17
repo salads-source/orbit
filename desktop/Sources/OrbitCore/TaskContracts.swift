@@ -181,11 +181,44 @@ public struct TabBinding: Codable, Sendable, Identifiable, Equatable {
     public var target: String { "chrome:" + id }
 }
 
+/// Local audit metadata is separate from model output and grants. A reviewed
+/// action keeps its original source, even if reviewed by a test harness.
+public enum DecisionSource: String, Codable, Sendable {
+    case model, orderedModel = "ordered_model", apple, mock, command, cues
+    case startup, verifier, workflow, other
+
+    public var title: String {
+        switch self {
+        case .model: "Model planner"
+        case .orderedModel: "Model within a requested step"
+        case .apple: "On-device planner"
+        case .mock: "Offline mock"
+        case .command: "Local command"
+        case .cues: "Local visual tracking"
+        case .startup: "Workspace setup"
+        case .verifier: "Local verification"
+        case .workflow: "Saved workflow"
+        case .other: "Other planner"
+        }
+    }
+}
+
+public struct RecordedStep: Codable, Sendable {
+    public enum Outcome: String, Codable, Sendable {
+        case verified = "VERIFIED", failed = "FAILED", inconclusive = "INCONCLUSIVE"
+    }
+    public let verb: Action.Verb
+    public let outcome: Outcome
+    public let proposedBy: DecisionSource
+    public let reviewed: Bool
+}
+
 public struct Confirmation: Codable, Sendable {
     public let nonce: String
     public let description: String
     public let verb: Action.Verb
     public let expiresAt: Double
+    public var proposedBy: DecisionSource? = nil
     /// Additional clicks offered for just this control, bound to this proposal's nonce.
     public var routineNavigation: Int? = nil
 
@@ -198,6 +231,7 @@ public struct Confirmation: Codable, Sendable {
 }
 
 public struct Agent: Codable, Sendable, Identifiable {
+    public var decisions: [RecordedStep]? = nil
     /// Never infer eligibility from execution mode on an older engine.
     public var arrowEligible: Bool? = nil
     public var followingCues: Bool? = nil

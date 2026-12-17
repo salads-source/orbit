@@ -70,6 +70,8 @@ class Gateway:
         )
         self._busy = asyncio.Lock()
         self._landmark: Landmark | None = None
+        # Task-local metadata only. Set after validating a complete action.
+        self.last_plan_ordered = False
 
     async def close(self) -> None:
         self._landmark = None
@@ -190,6 +192,7 @@ class Gateway:
                 )
             if output is Action:
                 self._landmark = None
+                self.last_plan_ordered = request.step is not None
                 if request.grounding and isinstance(result, BrowserProposal):
                     step = result.executable()
                     if step.observation_id == observation["observation_id"]:

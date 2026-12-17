@@ -87,6 +87,9 @@ async def test_local_excerpt_reads_only_filtered_semantics_without_models_or_inp
     assert list(t.history) == ["read · VERIFIED · Save"]
     assert planner.calls == 0 and t.backend.writes == 0
     assert t.stats["local_text_reads"] == 1 and "CANARY" not in str(t.snapshot())
+    assert t.snapshot()["decisions"] == [
+        {"verb": "read", "outcome": "VERIFIED", "proposed_by": "command", "reviewed": False}
+    ]
 
 
 async def test_local_excerpt_refuses_when_all_text_hidden(pool):
@@ -203,6 +206,10 @@ async def test_openai_stream_verified_with_one_response_and_no_input(pool, goal,
     assert snapshot["metrics"]["combined_model_calls"] == 1
     assert snapshot["metrics"]["combined_tokens"] == 47
     assert snapshot["metrics"]["local_answer_reads"] == 1
+    # The planner wrote the answer. Orbit, not the model, initiated this read.
+    assert snapshot["decisions"] == [
+        {"verb": "read", "outcome": "VERIFIED", "proposed_by": "verifier", "reviewed": False}
+    ]
     assert t.summary == f"Model response · {ANSWER} [redacted]"
     assert list(t.history) == ["read · VERIFIED · Save"]
     assert not t.backend.writes

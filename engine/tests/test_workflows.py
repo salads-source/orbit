@@ -51,6 +51,11 @@ async def test_checked_replay_versioning_and_stale_layout(library):
     await until(playback, State.COMPLETED)
     assert playback.summary == "Results for Redwood"
     assert playback.stats["cache_hits"] == 3
+    for run, source in [(task, "mock"), (playback, "workflow")]:
+        decisions = run.snapshot()["decisions"]
+        assert [item["verb"] for item in decisions] == ["type", "click", "read"]
+        assert {item["proposed_by"] for item in decisions} == {source}
+        assert "Redwood" not in str(decisions) and "Alder" not in str(decisions)
     # Change the local fixture layout after the browser opens.
     moved = s.pool.get((await s.dispatch("play_workflow", replay))["id"])
     backend = moved.backend

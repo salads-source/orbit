@@ -287,6 +287,12 @@ async def _search(
             return
         assert task["state"] == "COMPLETED", task["summary"]
         assert task["history"] == HISTORY and task["preview"] == model.views[-1]
+        assert [step["verb"] for step in task["decisions"]] == ["type", "click"]
+        assert all(
+            step["reviewed"] and step["proposed_by"] in {"model", "ordered_model"}
+            for step in task["decisions"]
+        )
+        assert "Aurora" not in json.dumps(task["decisions"])
         assert len(approvals) == 2 and len(entries) == 4 and "Aurora" not in json.dumps(entries)
         assert entries[1]["action_id"] != entries[2]["action_id"]
         assert entries[1]["resulting_version"] == entries[2]["previous_version"]

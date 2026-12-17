@@ -39,6 +39,7 @@ from orbit.execution.permission import (
     describe,
     restriction_reason,
 )
+from orbit.execution.provenance import ProposedBy, RecordedStep
 from orbit.execution.verification import action_identity, has_answer, includes_text, readable
 from orbit.observation.buffer import Frame
 from orbit.observation.visual_wait import VisualWait, changed
@@ -48,6 +49,7 @@ from orbit.planner.local import command
 from orbit.privacy import Classified, PlaceholderVault, PrivacyBlocked, SanitizedObservation
 from orbit.providers.apple import AppleProvider
 from orbit.providers.gateway import Gateway
+from orbit.providers.mock import MockProvider
 from orbit.storage.db import Store
 from orbit.workflows.recipe import Invalidation
 
@@ -207,6 +209,11 @@ class Runner:
             t.stats.get("event_wait_ms", 0) + (monotonic() - wait.started) * 1000, 3
         )
         t.history.append(f"wait · {verdict}")
+        t.decisions.append(
+            RecordedStep(
+                verb="wait", outcome=verdict, proposed_by=wait.proposed_by, reviewed=wait.reviewed
+            )
+        )
         t.context.append(t.history[-1])
         if verdict != "VERIFIED":
             t.stats["visual_wait_timeouts"] = t.stats.get("visual_wait_timeouts", 0) + 1
@@ -318,6 +325,7 @@ class Runner:
             ):
                 raise Stale("Approval expired or the target changed")
             action = pending.action
+            proposed_by = pending.proposed_by
         else:
             t.move(State.PLANNING, "Choosing one step")
             if t.steps >= t.spec.max_steps:
@@ -326,6 +334,7 @@ class Runner:
             if t.launch_if_needed:
                 # Only the desktop can request this exact, initial launch.
                 # No planner sees or chooses an application to start.
+                proposed_by = ProposedBy.STARTUP
                 action = Action(
                     action="open_application",
                     observation_id=frame.view["observation_id"],
@@ -333,7 +342,7 @@ class Runner:
                     expected_result="The selected application opens a window.",
                 )
             else:
-                action = await self.plan(t, frame)
+                action, proposed_by = await self.plan(t, frame)
         t.grant.check()
         with timing(t, "permission_ms"):
             t.grant.validate(action, frame.view, t.backend.capabilities)
@@ -503,7 +512,12 @@ class Runner:
                     MAX_REPEATS - int(t.stats.get("routine_clicks", 0)), t.spec.max_steps - t.steps
                 )
             t.proposal = Proposal.issue(
-                action, frame.signature, frame.version, description, routine_navigation=offer
+                action,
+                frame.signature,
+                frame.version,
+                description,
+                routine_navigation=offer,
+                proposed_by=proposed_by,
             )
             t.move(
                 State.WAITING_FOR_USER,
@@ -516,7 +530,7 @@ class Runner:
         if t.attempts.count(key) >= 2:
             raise Denied("No further progress. Give a different instruction.")
         t.attempts.append(key)
-        await self.dispatch(t, frame, action, review=pending)
+        await self.dispatch(t, frame, action, review=pending, proposed_by=proposed_by)
 
     async def read_startup(self, t: Task, frame: Frame) -> None:
         """Prove a live workspace with a revalidated, filtered local read."""
@@ -553,6 +567,7 @@ class Runner:
                 expected_result="The assigned view contains permitted content.",
             ),
             review=None,
+            proposed_by=ProposedBy.STARTUP,
         )
 
     async def request_direction(self, t: Task, frame: Frame) -> None:
@@ -605,6 +620,7 @@ class Runner:
             ),
             review=None,
             read_answer=note or None,
+            proposed_by=ProposedBy.VERIFIER,
         )
 
     @staticmethod
@@ -685,11 +701,11 @@ class Runner:
             )
             t.move(State.WAITING_FOR_USER, message)
 
-    async def plan(self, t: Task, frame: Frame) -> Action:
+    async def plan(self, t: Task, frame: Frame) -> tuple[Action, ProposedBy]:
         if arrow := t.grant.arrow:
             if t.replay or arrow_key(t.goal) != arrow.key or not arrow.matches_view(frame.view):
                 raise Denied("This website changed. Give a new direction.")
-            return arrow.action(frame.view["observation_id"])
+            return arrow.action(frame.view["observation_id"]), arrow.proposed_by
         if t.scroll:
             # The client skipped remote consent for this turn. No provider,
             # decision model or saved recipe may be a fallback, even on error.
@@ -699,10 +715,10 @@ class Runner:
                 t.scroll.generation = frame.generation
             if t.scroll.generation != frame.generation:
                 raise Denied("The page changed during scrolling. Check it before continuing.")
-            return t.scroll.action(frame.view["observation_id"])
+            return t.scroll.action(frame.view["observation_id"]), ProposedBy.COMMAND
         if t.replay:
             try:
-                return t.replay.next(frame)
+                return t.replay.next(frame), ProposedBy.WORKFLOW
             except Invalidation:
                 # An explicitly supplied fallback may replace the *first* step.
                 # A partial run requires a fresh instruction. Never restart a
@@ -725,7 +741,7 @@ class Runner:
                 t.history.append("Workflow changed. Using your recovery instruction.")
         local = command(t.goal, frame.view["observation_id"], t.spec.target)
         if local:
-            return local
+            return local, ProposedBy.COMMAND
         t.grant.check()
         if t.spec.provider.remote or (t.spec.decision and t.spec.decision.remote):
             contents = [t.goal, *t.model_history()]
@@ -796,7 +812,14 @@ class Runner:
                     a = await t.planner.plan(t.goal, frame.view, context)
             t.grant.consider_scroll(a, low_risk=low_risk)
             t.grant.consider_navigation(a, frame, goal=t.goal, low_risk=low_risk)
-        return a
+        # Classify the actual adapter, not the provider selected in Settings.
+        if isinstance(t.planner, Gateway):
+            return a, ProposedBy.ORDERED_MODEL if t.planner.last_plan_ordered else ProposedBy.MODEL
+        if isinstance(t.planner, AppleProvider):
+            return a, ProposedBy.APPLE
+        if isinstance(t.planner, MockProvider):
+            return a, ProposedBy.MOCK
+        return a, ProposedBy.OTHER
 
     async def dispatch(
         self,
@@ -806,6 +829,7 @@ class Runner:
         *,
         review: Proposal | None,
         read_answer: str | None = None,
+        proposed_by: ProposedBy = ProposedBy.OTHER,
     ) -> None:
         write = a.action not in READ
         opening = t.launch_if_needed and a.action == "open_application"
@@ -884,7 +908,9 @@ class Runner:
                     raise Denied("Arrow controls expired before dispatch.")
                 if a.action == "wait":
                     if t.spec.policy.share_image and current.view.get("image") and not t.replay:
-                        t.visual_wait = VisualWait(t, current, action_id)
+                        t.visual_wait = VisualWait(
+                            t, current, action_id, proposed_by, review is not None
+                        )
                         t.next_check = t.visual_wait.delay()
                         t.stats["visual_waits"] = t.stats.get("visual_waits", 0) + 1
                         t.move(
@@ -1046,6 +1072,14 @@ class Runner:
                 )
             t.in_flight = False
             t.history.append(f"{a.action} · {verdict}")
+            t.decisions.append(
+                RecordedStep(
+                    verb=a.action,
+                    outcome=verdict,
+                    proposed_by=proposed_by,
+                    reviewed=review is not None,
+                )
+            )
             t.context.append(t.history[-1])
             if verdict != "VERIFIED":
                 t.uncertain = write

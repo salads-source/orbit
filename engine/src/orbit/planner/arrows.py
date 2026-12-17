@@ -8,6 +8,7 @@ from time import monotonic
 from typing import TYPE_CHECKING, Any
 
 from orbit.contracts import Action, IndicatorReceipt, Receipt
+from orbit.execution.provenance import ProposedBy
 from orbit.observation.buffer import Frame
 
 if TYPE_CHECKING:
@@ -91,6 +92,7 @@ class ArrowTurn:
     generation: int
     origin: str
     deadline: float
+    proposed_by: ProposedBy = ProposedBy.COMMAND
 
     @classmethod
     def issue(cls, task: Task, goal: str) -> ArrowTurn | None:

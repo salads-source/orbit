@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from PIL import Image, ImageChops
 
 from orbit.execution.permission import Denied
+from orbit.execution.provenance import ProposedBy
 from orbit.observation.buffer import Frame
 from orbit.privacy import PrivacyBlocked, SanitizedObservation
 
@@ -61,10 +62,19 @@ def _owners(t: Task) -> tuple[object, ...]:
 class VisualWait:
     """Retain one filtered baseline and the identities that authorized it, never raw pixels."""
 
-    def __init__(self, task: Task, frame: Frame, action_id: str):
+    def __init__(
+        self,
+        task: Task,
+        frame: Frame,
+        action_id: str,
+        proposed_by: ProposedBy = ProposedBy.OTHER,
+        reviewed: bool = False,
+    ):
         self.started = monotonic()
         self.deadline = min(self.started + WINDOW, task.grant.expires)
         self.action_id = action_id
+        self.proposed_by = proposed_by
+        self.reviewed = reviewed
         self.baseline = frame
         self.samples = 0
         self.resource = task.resource

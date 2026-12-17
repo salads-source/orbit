@@ -3,6 +3,25 @@ import OrbitCore
 import XCTest
 
 final class ContractsTests: XCTestCase {
+    func testDecisionSourcesAreLocalMetadataOnly() throws {
+        let message = """
+            {"tasks":[{"id":"a","goal":"Example","state":"WAITING_FOR_USER","mode":"background",
+            "target":"chrome:b","provider":"openai","summary":"Review","created_at":1,"updated_at":2,
+            "priority":5,"history":[],"metrics":{},
+            "decisions":[{"verb":"read","outcome":"VERIFIED","proposed_by":"startup","reviewed":false},
+            {"verb":"click","outcome":"INCONCLUSIVE","proposed_by":"ordered_model","reviewed":true}],
+            "confirmation":{"nonce":"n","verb":"type","expires_at":1000,"description":"Field","proposed_by":"model"}}],
+            "bindings":[],"browser_connected":true,"stopped":false,"max_concurrency":2}
+            """
+        let snapshot = try Wire.decode(Snapshot.self, Data(message.utf8))
+        let task = try XCTUnwrap(snapshot.tasks.first)
+        let steps = try XCTUnwrap(task.decisions)
+        XCTAssertEqual(steps.map(\.proposedBy), [.startup, .orderedModel])
+        XCTAssertEqual(steps.map(\.reviewed), [false, true])
+        XCTAssertEqual(steps.last?.outcome, .inconclusive)
+        XCTAssertEqual(task.confirmation?.proposedBy, .model)
+    }
+
     func testLocalDefaults() throws {
         let encoded = try Wire.encode(Start(goal: "Search for Orbit"))
         let obj = try JSONDecoder().decode(JSONValue.self, from: encoded)
@@ -28,6 +47,7 @@ final class ContractsTests: XCTestCase {
         let task = try XCTUnwrap(snapshot.tasks.first)
         XCTAssertEqual(snapshot.bindings.first?.target, task.target)
         XCTAssertEqual(task.state, .paused)
+        XCTAssertNil(task.decisions)
         XCTAssertFalse(task.active)
         XCTAssertEqual(task.preview?["observation_id"], .string("123"))
         XCTAssertEqual(task.metrics["retries"], .int(0))

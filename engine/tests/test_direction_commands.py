@@ -127,6 +127,8 @@ async def test_directions_are_one_gesture_per_ready_version(service: Service, si
         await send(service, task, "Move right.")
         assert task.awaiting_instruction, (task.state, task.summary, list(task.history))
         assert task.history[-1] == "press · VERIFIED"
+        assert task.decisions[0]["proposed_by"] == "startup"
+        assert task.decisions[-1]["proposed_by"] == "command"
         assert task.grant.arrow is None
         with pytest.raises(Fault):
             await service.dispatch(

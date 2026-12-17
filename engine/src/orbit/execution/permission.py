@@ -10,6 +10,7 @@ from orbit.browser.wire import web_origin
 from orbit.configuration.run import Run
 from orbit.contracts import READ, Action, Stale, WriteRestriction
 from orbit.execution.navigation import RoutineNavigation
+from orbit.execution.provenance import ProposedBy
 from orbit.observation.buffer import Frame
 from orbit.planner.arrows import ArrowTurn
 from orbit.planner.scroll import ScrollTurn
@@ -45,6 +46,7 @@ class Proposal:
     wall_deadline: float
     routine_navigation: int = 0
     allow_navigation: bool = False
+    proposed_by: ProposedBy = ProposedBy.OTHER
 
     @classmethod
     def issue(
@@ -55,6 +57,7 @@ class Proposal:
         description: str,
         *,
         routine_navigation: int = 0,
+        proposed_by: ProposedBy = ProposedBy.OTHER,
     ) -> Proposal:
         return cls(
             action,
@@ -65,6 +68,7 @@ class Proposal:
             monotonic() + 90,
             time() + 90,
             routine_navigation,
+            proposed_by=proposed_by,
         )
 
     @property

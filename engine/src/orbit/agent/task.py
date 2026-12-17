@@ -11,6 +11,7 @@ from orbit.agent.state import TERMINAL, Lifecycle, State
 from orbit.configuration.run import Run
 from orbit.contracts import Backend
 from orbit.execution.permission import PermissionEvaluator, Proposal
+from orbit.execution.provenance import RecordedStep
 from orbit.execution.requirements import RequiredEffects
 from orbit.execution.verification import ActionVerifier, WriteEvidence
 from orbit.observation.buffer import Buffer
@@ -108,6 +109,9 @@ class Task(Lifecycle):
         self.steps = 0
         self.retries = 0
         self.history: deque[str] = deque(maxlen=40)
+        # Unlike the model context, local metadata can span ready-workspace
+        # follow-ups. No arguments, IDs, account values or observations here.
+        self.decisions: deque[RecordedStep] = deque(maxlen=40)
         self.context: deque[str] = deque(maxlen=16)
         self.context_sources: set[str] = set()
         self.attempts: deque[tuple[str, str]] = deque(maxlen=6)
@@ -149,6 +153,7 @@ class Task(Lifecycle):
                 "nonce": self.proposal.nonce,
                 "description": self.proposal.description,
                 "verb": self.proposal.action.action,
+                "proposed_by": self.proposal.proposed_by,
                 "expires_at": self.proposal.wall_deadline,
             }
             if self.proposal.routine_navigation:
@@ -187,6 +192,7 @@ class Task(Lifecycle):
             "updated_at": self.updated_at,
             "priority": self.priority,
             "history": list(self.history),
+            "decisions": list(self.decisions),
             "confirmation": proposal,
             "rechecking": self.rechecking and self.state not in TERMINAL,
             "needs_instruction": self.needs_instruction and self.state not in TERMINAL,
