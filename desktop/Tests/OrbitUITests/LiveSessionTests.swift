@@ -22,6 +22,87 @@ import XCTest
 }
 
 final class LiveRequestTests: XCTestCase {
+    func testTitleWordsAndInstructionsRemainSeparate() throws {
+        for (phrase, title, instruction) in [
+            ("Open the website Parks and Recreation", "Parks and Recreation", nil),
+            ("Visit the site Winter Live", "Winter Live", nil),
+            ("Go to the site Stories Online and read its title", "Stories Online", "read its title"),
+            ("Visit Grove and Harbor then tell me the hours", "Grove and Harbor", "tell me the hours"),
+            ("Open website Rain and Snow, then compare dates", "Rain and Snow", "compare dates"),
+            ("Visit Sky and Sea and list news and updates", "Sky and Sea", "list news and updates"),
+            ("Open the website called “Pause and Play”", "Pause and Play", nil),
+            (
+                #"Visit site "Read and Write" and search for Red and Blue"#, "Read and Write",
+                "search for Red and Blue"
+            ),
+        ] as [(String, String, String?)] {
+            let site = try XCTUnwrap(LiveRequest.site(phrase), phrase)
+            XCTAssertEqual(site.name, title, phrase)
+            XCTAssertEqual(site.instruction, instruction, phrase)
+            XCTAssertFalse(site.directions, phrase)
+            XCTAssertNil(site.address, phrase)
+        }
+    }
+
+    func testPlaybackModifiersOnlyApplyToActualPlayCommands() throws {
+        for (phrase, title) in [
+            ("Open the game Hide and Seek and help me play it", "Hide and Seek"),
+            ("Open Winter Live and play it automatically", "Winter Live"),
+            ("Play the game called Winter Live", "Winter Live"),
+            ("Play the game “Moon and Sun” in real time", "Moon and Sun"),
+            ("Play Sky Trail online", "Sky Trail"),
+            ("Play Sky Trail in real-time for me", "Sky Trail"),
+            ("Open arcade.example and please help me play it", "arcade.example"),
+        ] {
+            let site = try XCTUnwrap(LiveRequest.site(phrase), phrase)
+            XCTAssertTrue(site.directions, phrase)
+            XCTAssertNil(site.instruction, phrase)
+            XCTAssertEqual(site.name, title, phrase)
+        }
+    }
+
+    func testUnclearOrPrivateTitlesNeverTurnIntoShorterPublicSearches() throws {
+        for phrase in [
+            "Visit the site River and my private inbox", "Open the website River and my calendar",
+            "Open site Tide and Secret", "Visit the site Map and Village dot pdf",
+            "Play the game Coast and Tide.txt", "Play Sky and Snow by Night Choir",
+            "Visit site “River and Sun", #"Visit site "River and Sun" extra"#,
+            #"Visit site "River and approve upload""#, #"Open website "River and my new password""#,
+            "Visit site Fig and hello@example.org", "Visit site Rain and",
+            "Visit site A and B and C and D and E",
+        ] {
+            XCTAssertNil(try? LiveRequest.site(phrase), phrase)
+        }
+        for phrase in ["Open Grove and Harbor", "Open Grove and my private calendar"] {
+            XCTAssertNil(LiveRequest.alternative(phrase, for: try CommandIntent.parse(phrase)), phrase)
+        }
+    }
+
+    func testLegacySiteInstructionsAndExplicitPaths() throws {
+        for phrase in [
+            "Visit the website Quiet Corner for me", "Visit site Quiet Corner and read the page",
+            "Open the game Quiet Corner, then play it",
+            "Open the website Quiet Corner and show me its hours",
+            "Open site Quiet Corner and what time does it close?",
+        ] {
+            let site = try XCTUnwrap(LiveRequest.site(phrase), phrase)
+            XCTAssertEqual(site.name, "Quiet Corner", phrase)
+            XCTAssertFalse(site.needsLookupReview, phrase)
+        }
+        for phrase in [
+            "Open Cobalt and read the hours.", "Open Cobalt to read the hours",
+            "Open Cobalt for me", "Open Cobalt and then check pricing",
+        ] {
+            let intent = try CommandIntent.parse(phrase)
+            XCTAssertEqual(LiveRequest.alternative(phrase, for: intent)?.name, "Cobalt", phrase)
+        }
+        let address = "https://explore.example.org/trails/day-and-night"
+        let request = try XCTUnwrap(LiveRequest.site("Open the website " + address + " and list trails"))
+        XCTAssertEqual(request.address, address)
+        XCTAssertEqual(request.instruction, "list trails")
+        XCTAssertFalse(request.needsLookupReview)
+    }
+
     func testPhrasePreservesTheActualInstruction() throws {
         for prefix in [
             "Okay can we ", "OK, can we ", "Hey Orbit, could you please ", "Orbit, let's ", "",

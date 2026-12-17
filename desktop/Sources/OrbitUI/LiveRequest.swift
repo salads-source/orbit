@@ -70,11 +70,79 @@ struct LiveRequest: Equatable {
             candidate.name == name, candidate.address == nil, candidate.instruction == nil,
             candidate.needsLookupReview, !candidate.directions
         else { return nil }
+        // The app parser treats any "and" as a separator. Don't offer a
+        // search for the first half of a possibly longer missing app name.
+        let suffix = text[prefix.upperBound...].dropFirst(name.count)
+        if suffix.range(of: #"^\s+and\s+(?!then\b)"#, options: options) != nil,
+            !startsInstruction(instruction ?? "")
+        {
+            return nil
+        }
         var result = Self(
             name: name, address: nil, instruction: instruction, directions: false,
             needsLookupReview: true)
         result.missingApp = true
         return result
+    }
+
+    private static func startsInstruction(_ text: String) -> Bool {
+        CommandIntent.isVoiceCommand(text)
+            || text.range(
+                of:
+                    #"^(?:please|just|help me|who|what|when|where|why|how|which|can|could|would|is|does|ask|answer|give|tell|report|copy|write|save|send|download|upload|remove|delete)\b"#,
+                options: options) != nil
+    }
+
+    /// A bare "and" can belong to the title. Keep scanning until a real
+    /// instruction starts and review the complete ambiguous name locally.
+    /// Quoting the title makes verb-like words inside it unambiguous.
+    private static func titleParts(_ text: String, playVerb: Bool, literal: Bool)
+        -> (name: String, instruction: String?, review: Bool)?
+    {
+        var start = text.startIndex
+        let quote: Character? =
+            switch text.first {
+            case "\"": "\""
+            case "“": "”"
+            default: nil
+            }
+        if let quote {
+            guard let end = text.dropFirst().firstIndex(of: quote) else { return nil }
+            start = text.index(after: end)
+        }
+        var review = false
+        var name = text
+        var instruction: String?
+        while let join = text.range(
+            of: #"(?:,\s*(?:(?:and then|and|then)\s+)?|\s+(?:and then|then|and)\s+)"#,
+            options: options, range: start..<text.endIndex)
+        {
+            let tail = String(text[join.upperBound...])
+            let head = String(text[..<join.lowerBound])
+            if quote == nil, text[join].trimmingCharacters(in: .whitespaces).lowercased() == "and",
+                head.utf8.count <= 70, !head.contains("."),
+                !startsInstruction(tail)
+            {
+                review = true
+                start = join.upperBound
+                continue
+            }
+            name = head
+            instruction = tail
+            break
+        }
+        if !literal || quote != nil {
+            name = name.replacingOccurrences(
+                of: playVerb
+                    ? #"(?: (?:online|for me|in real[ -]?time|live|automatically)){1,3}$"#
+                    : #" (?:for me|automatically)$"#,
+                with: "", options: options)
+        }
+        if let quote {
+            guard name.last == quote else { return nil }
+            name = String(name.dropFirst().dropLast())
+        }
+        return (name, instruction, review)
     }
 
     static func site(_ text: String) throws -> Self? {
@@ -88,27 +156,25 @@ struct LiveRequest: Equatable {
         else { return nil }
         let playVerb = body[first].lowercased().contains("play")
         var destination = String(body[first.upperBound...])
-        var instruction: String?
-        if let join = destination.range(
-            of: #"(?:,\s*(?:(?:and|then)\s+)?|\s+(?:and then|then|and)\s+)"#, options: options)
-        {
-            instruction = String(destination[join.upperBound...])
-            destination = String(destination[..<join.lowerBound])
-        }
+        let named = destination.range(
+            of: #"^(?:the )?(?:web ?site|site|online game|game)(?: for| called| named)?\s+"#,
+            options: options)
+        let literal =
+            named.map {
+                destination[$0].range(of: #"\b(?:called|named)\b"#, options: options) != nil
+            } ?? false
+        if let named { destination = String(destination[named.upperBound...]) }
+        guard let title = titleParts(destination, playVerb: playVerb, literal: literal)
+        else { return nil }
+        destination = title.name
+        let instruction = title.instruction
         let playClause =
             instruction?.range(
                 of:
                     #"^(?:(?:please|just)\s+)?(?:help me\s+)?play(?: it| this(?: game)?| the game)?(?: (?:for me|in real[ -]?time|live|automatically|by yourself)){0,2}$"#,
                 options: options) != nil
         let play = playVerb || playClause
-        let named = destination.range(
-            of: #"^(?:the )?(?:web ?site|site|online game|game)(?: for| called| named)?\s+"#,
-            options: options)
         guard play || named != nil || !body[first].lowercased().hasPrefix("open") else { return nil }
-        if let named { destination = String(destination[named.upperBound...]) }
-        destination = destination.replacingOccurrences(
-            of: #"(?: (?:online|for me|in real[ -]?time|live|automatically)){1,3}$"#,
-            with: "", options: options)
         if !destination.contains("://"), CommandIntent.containsFileReference(destination) {
             throw UserIssue(
                 "For a website, give the full HTTPS address. For a local file, name its format.")
@@ -122,14 +188,15 @@ struct LiveRequest: Equatable {
         {
             return nil
         }
-        if case .website(let url, _) = try? CommandIntent.parse("Open " + destination) {
+        if case .website(let url, nil) = try? CommandIntent.parse("Open " + destination) {
             guard play || named != nil else { return nil }
             return LiveRequest(
                 name: destination, address: url,
                 instruction: play ? nil : instruction, directions: play, needsLookupReview: false)
         }
         if destination.range(
-            of: #"^(?:this|that|the|my|our|next|first|previous|last)\b"#, options: options) != nil
+            of: #"^(?:this|that|the|my|our|next|first|previous|last|and)\b|\band$"#, options: options)
+            != nil
         {
             return nil
         }
@@ -140,7 +207,7 @@ struct LiveRequest: Equatable {
             (2...70).contains(destination.utf8.count),
             destination.range(
                 of:
-                    #"\b(?:documents?|files?|folders?|notes?|desktops?|pdf|music|mail|send|delete|click|type|password|login|account|sign in|work|office|download)\b"#,
+                    #"\b(?:documents?|files?|folders?|notes?|desktops?|pdf|music|mail|send|delete|click|type|passwords?|login|accounts?|sign in|work|office|download|private|personal|secrets?|inbox|credentials?|tokens?|my|me|approve|submit|install|open|upload)\b"#,
                 options: options) == nil
         else { return nil }
         // "Go to <name>" may refer to a project in the current app. "Play
@@ -149,6 +216,6 @@ struct LiveRequest: Equatable {
         return LiveRequest(
             name: destination, address: nil,
             instruction: play ? nil : instruction, directions: play,
-            needsLookupReview: named == nil && !playClause)
+            needsLookupReview: title.review || (named == nil && !playClause))
     }
 }

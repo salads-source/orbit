@@ -211,6 +211,61 @@
             XCTAssertEqual(names, ["Project Kestrel"])
         }
 
+        func testConjunctionIsReviewedAsPartOfTheNameWithoutTheLaterInstruction() async throws {
+            let app = studio()
+            defer { app.live.stop(app) }
+            for (phrase, title, play) in [
+                ("Open the website Parks and Recreation", "Parks and Recreation", false),
+                ("Visit the site Light and Shade and read its hours", "Light and Shade", false),
+                ("Open the game Moon and Sun and help me play it", "Moon and Sun", true),
+            ] {
+                names.removeAll()
+                try await send(phrase, app)
+                XCTAssertTrue(names.isEmpty, phrase)
+                let review = try XCTUnwrap(app.live.choices.first, phrase)
+                XCTAssertEqual(review.action, .lookUp(title, play: play), phrase)
+                app.live.choose(review, in: app)
+                try await settle(app)
+                XCTAssertEqual(names, [title], phrase)
+                app.live.cancelLookup(app)
+            }
+        }
+
+        func testTitlesAreNotShortenedByPlaybackModifiers() async throws {
+            let app = studio()
+            defer { app.live.stop(app) }
+            for (phrase, title) in [
+                ("Open the website Winter Live", "Winter Live"),
+                ("Visit the site North Online then read the front page", "North Online"),
+                ("Open the site called “Echo and Play”", "Echo and Play"),
+                ("Play the game called Tide Live", "Tide Live"),
+            ] {
+                names.removeAll()
+                try await send(phrase, app)
+                XCTAssertEqual(names, [title], phrase)
+                app.live.cancelLookup(app)
+            }
+        }
+
+        func testUnknownSuffixNeverLeavesTheMacOnCancellationOrDraftChange() async throws {
+            let app = studio()
+            defer { app.live.stop(app) }
+            try await send("Open the game Sky and Snow by a musician", app)
+            let first = try XCTUnwrap(app.live.choices.first)
+            XCTAssertEqual(first.action, .lookUp("Sky and Snow by a musician", play: false))
+            XCTAssertTrue(names.isEmpty)
+            app.live.cancelLookup(app)
+            app.live.choose(first, in: app)
+            try await settle(app)
+            try await send("Visit the website Sea and Shore and tell me the hours", app)
+            let second = try XCTUnwrap(app.live.choices.first)
+            XCTAssertEqual(second.action, .lookUp("Sea and Shore", play: false))
+            app.draft = "Open another site"
+            app.live.choose(second, in: app)
+            try await settle(app)
+            XCTAssertTrue(names.isEmpty)
+        }
+
         func testContinuousVoiceCannotApproveAnAmbiguousTitle() async throws {
             let speech = LookupSpeech()
             let app = studio(speech: speech)
