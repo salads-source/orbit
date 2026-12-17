@@ -11,13 +11,14 @@ from typing import Any, get_args
 from urllib.parse import unquote, urlsplit
 
 from orbit.contracts import RawView, Verb
+from orbit.observation.layout import table_positions
 
 from .calendar import printed_days
 from .flow import _TOKEN, FlowPolicy, Label, infer
 from .image import render, valid_region
 from .masking import correlate, safe_identity, safe_role
 from .policy import Policy, PrivacyBlocked, origin_of
-from .text import TextFilter, normalise
+from .text import REPLACEMENT, TextFilter, normalise
 
 
 def _packed(data: object) -> bytes:
@@ -79,6 +80,9 @@ class PrivacyFilter:
         self._tokens: set[str] = set()
         self._token_lock = threading.Lock()
         self.lock = threading.RLock()
+        # Separate consent boundaries from frame revisions. A new frame
+        # invalidates an action every time, even if the policy is unchanged.
+        self.scope_token = object()
         self.revision = 0
         self.metrics: dict[str, int | float] = {
             "privacy_redactions": 0,
@@ -88,6 +92,7 @@ class PrivacyFilter:
 
     def reconfigure(self, policy: Policy) -> PrivacyFilter:
         with self.lock:
+            self.scope_token = object()
             self.revision += 1
             updated = PrivacyFilter(policy, allowed_labels=self.allowed_labels)
             previous = self._policy
@@ -109,6 +114,7 @@ class PrivacyFilter:
 
     def protect_value(self, value: str, token: str) -> None:
         with self.lock:
+            self.scope_token = object()
             self.revision += 1
             self._text.protect_value(value)
             with self._token_lock:
@@ -193,7 +199,9 @@ class PrivacyFilter:
 
         original = raw
         raw, dates = printed_days(original, policy, origin, self._text)
-        masked = correlate(raw, private, self._text, allowed_labels=self.allowed_labels)
+        masked = correlate(
+            raw, private, self._text, allowed_labels=self.allowed_labels, policy=policy
+        )
         # An alias or overlap can be discovered later in the same frame.
         # Recheck the original spelling before exposing a projected date.
         if dates and (
@@ -201,7 +209,9 @@ class PrivacyFilter:
             or any(self._text.remembered_spans(original.elements[i].text) for i in dates)
         ):
             raw = original
-            masked = correlate(raw, private, self._text, allowed_labels=self.allowed_labels)
+            masked = correlate(
+                raw, private, self._text, allowed_labels=self.allowed_labels, policy=policy
+            )
         self.metrics["privacy_redactions"] += len(masked.hidden)
         visible: list[dict[str, Any]] = []
         used = 0
@@ -244,6 +254,9 @@ class PrivacyFilter:
             "shared_categories": categories,
             "policy_version": 1,
         }
+        if raw.source in {"chrome", "playwright", "browser"} and len(visible) == len(raw.elements):
+            if table := table_positions(visible, redacted=REPLACEMENT):
+                data["visible_table_positions"] = table
         rendered = render(raw, masked.regions) if policy.share_image and masked.image_safe else None
         labels: set[Label] = {"PUBLIC"}
         # A display can expose the same row as both a semantic element and a Vision

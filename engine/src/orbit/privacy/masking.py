@@ -12,7 +12,7 @@ from orbit.contracts import Element, RawView, Rect
 
 from .flow import _CONFIDENTIAL, _CREDENTIAL, Label, infer, restricted_spans
 from .image import intersects, valid_region
-from .policy import PrivacyBlocked
+from .policy import Policy, PrivacyBlocked
 from .text import TextFilter, _boundary_free, crossing_words, normalise
 
 # An ARIA role can be page-supplied text. Forward only a closed vocabulary,
@@ -203,12 +203,47 @@ def _document_matches(
     return hidden
 
 
+def _root_links(raw: RawView, policy: Policy | None, text: TextFilter) -> set[str]:
+    """Return only literals constructible from the already authorised host.
+
+    The words in a printed HTTPS root link can otherwise make an overlapping
+    paragraph, then every occurrence of the host, private for the entire task.
+    The URL and overlapping rows are still withheld. This is no authority to
+    visit a related hostname and no URL parsing, decoding or case folding is
+    used to decide whether page-supplied text qualifies.
+    """
+    if (
+        policy is None
+        or raw.source != "playwright"
+        or raw.target != "web"
+        or raw.origin not in policy.allowed_origins
+        or not re.fullmatch(r"https://[a-z]+(?:\.[a-z]+){1,4}", raw.origin)
+        or raw.image
+        or raw.ocr
+        or policy.share_image
+        or policy.patterns
+        or policy.masks
+        or policy.hidden_ids
+        or any(item.sensitive for item in raw.elements)
+    ):
+        return set()
+    host = raw.origin.removeprefix("https://")
+    if text.redact(host) != host or infer(host) != {"PUBLIC"}:
+        return set()
+    roots = {raw.origin + "/"}
+    labels = host.split(".")
+    if len(labels) >= 3:
+        roots.add("https://www." + ".".join(labels[1:]) + "/")
+    return roots
+
+
 def correlate(
     raw: RawView,
     initial: list[Rect],
     text: TextFilter,
     *,
     allowed_labels: frozenset[Label] | None = None,
+    policy: Policy | None = None,
 ) -> Masked:
     """Block cross-channel echoes even when an OCR detection arrives last.
 
@@ -259,9 +294,22 @@ def correlate(
             if len(regions) > 256:
                 raise PrivacyBlocked("Too many regions to verify safely")
 
+    roots = _root_links(raw, policy, text) if not regions else set()
+    omitted: set[int] = set()
     for i, item in enumerate(items):
         if i % 32 == 0 and monotonic() > deadline:
             raise PrivacyBlocked("Privacy matching exceeded its time budget")
+        if (
+            item.role == "link"
+            and item.text in roots
+            and item.bounds
+            and valid_region(item.bounds)
+            and not item.id.startswith("volatile_pre_")
+            and not text.remembered_spans(item.text)
+            and not outside_grant(item.text)
+        ):
+            omitted.add(i)
+            continue
         if (
             i in hidden
             or _sensitive(item)
@@ -270,6 +318,12 @@ def correlate(
         ):
             hidden.add(i)
             cover(item)
+    # With any other direct match, retain the full privacy correlation rules.
+    if hidden:
+        for i in omitted:
+            hidden.add(i)
+            cover(items[i])
+        omitted.clear()
     # An explicit mask can cover only part of an OCR line. Hide the entire
     # line and the associated semantic control. Keep container geometry from
     # expanding masks through an entire scroll view.
@@ -300,6 +354,11 @@ def correlate(
         if text.redact(item.text) != normalise(item.text):
             hidden.add(i)
             cover(item)
+    # Suppress the entire public link and its geometry, including overlapping
+    # rows, without seeding aliases from the surrounding paragraph.
+    for i in omitted:
+        hidden.add(i)
+        cover(items[i])
     hidden.update(i for i, item in enumerate(items) if _overlaps(item, regions))
     return Masked(regions, hidden, image_safe)
 
