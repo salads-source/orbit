@@ -7,7 +7,7 @@ from hashlib import sha256
 from time import time
 from typing import Any
 
-from orbit.contracts import RawView, WriteRestriction
+from orbit.contracts import NavigationHint, RawView, WriteRestriction
 
 
 @dataclass(frozen=True, slots=True)
@@ -20,6 +20,7 @@ class Frame:
     observed_at: float
     changed_regions: tuple[dict[str, float], ...]
     write_restrictions: dict[str, WriteRestriction]
+    navigation: dict[str, NavigationHint]
 
     @staticmethod
     def digest(raw: RawView, view: dict[str, Any]) -> str:
@@ -68,6 +69,16 @@ class Buffer:
             for e in raw.elements
             if e.write_restriction and e.id in visible
         }
+        navigation = {
+            e.id: e.navigation
+            for e in raw.elements
+            if e.navigation
+            and not e.sensitive
+            and not e.write_restriction
+            and e.id in visible
+            and e.navigation.panel in visible
+            and visible.issuperset(e.navigation.content)
+        }
         frame = Frame(
             Frame.digest(raw, view),
             raw.generation,
@@ -77,6 +88,7 @@ class Buffer:
             time(),
             changes(old, view),
             restrictions,
+            navigation,
         )
         if old and old.signature == frame.signature:
             self.duplicates += 1

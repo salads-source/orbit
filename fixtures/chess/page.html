@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Daybreak · Chess practice</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="page.css" />
+    <script type="module" src="page.mjs"></script>
+  </head>
+  <body>
+    <svg aria-hidden="true" width="0" height="0" class="defs" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <g id="base">
+          <path d="M13 48h38l4 7H9z" />
+          <path d="M16 43h32l3 5H13z" />
+        </g>
+        <g id="p">
+          <path d="M19 43q6-8 6-15a10 10 0 1 1 14 0q0 7 6 15z" />
+          <use href="#base" />
+        </g>
+        <g id="r">
+          <path d="M18 43l3-21-6-4V9h8v5h5V9h8v5h5V9h8v9l-6 4 3 21zm3-21h22" />
+          <use href="#base" />
+        </g>
+        <g id="n">
+          <path d="M16 43c0-5 10-9 12-18l-10 8-8-4 11-17 3-7 5 5c13-2 23 12 21 33z" />
+          <path fill="none" d="M44 34q-1-12-8-15" />
+          <circle cx="25" cy="18" r="1.6" class="ink" />
+          <use href="#base" />
+        </g>
+        <g id="b">
+          <path d="M17 43q6-7 6-12Q12 20 32 9q20 11 9 22 0 5 6 12zm6-12h18m-3-16-8 8" />
+          <circle cx="32" cy="8" r="3" />
+          <use href="#base" />
+        </g>
+        <g id="q">
+          <path d="M17 43 9 17l13 10 1-15 9 13 9-13 1 15 13-10-8 26zm-1-6h32" />
+          <circle cx="9" cy="16" r="3.4" />
+          <circle cx="23" cy="11" r="3.4" />
+          <circle cx="41" cy="11" r="3.4" />
+          <circle cx="55" cy="16" r="3.4" />
+          <use href="#base" />
+        </g>
+        <g id="k">
+          <path d="M32 5v15M26 10h12" fill="none" stroke-width="3.6" />
+          <path
+            d="M17 43q0-5-4-12c-5-11 7-17 14-9l5 6 5-6c7-8 19-2 14 9q-4 7-4 12zm-1-7h32M32 28v8"
+          />
+          <use href="#base" />
+        </g>
+      </defs>
+    </svg>
+    <main>
+      <header>
+        <div class="mark" aria-hidden="true"></div>
+        <strong>Daybreak</strong>
+        <span class="tag">Chess practice</span>
+        <div class="time-label" id="time-label">Clocks at turn start</div>
+        <div class="clock" id="white"></div>
+        <div class="clock" id="black"></div>
+      </header>
+      <div class="layout">
+        <div id="board" aria-hidden="true"></div>
+        <section>
+          <p class="eyebrow">Rapid &nbsp; / &nbsp; 10 + 0</p>
+          <h1 id="title"></h1>
+          <p role="status" id="status"></p>
+          <p id="detail"></p>
+          <div id="controls"></div>
+          <p id="error" role="alert" hidden></p>
+        </section>
+      </div>
+      <p id="fen"></p>
+    </main>
+  </body>
+</html>

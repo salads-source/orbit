@@ -86,6 +86,23 @@ async def test_planner_sees_only_filtered_text_and_ephemeral_ordinals():
     assert len(calls) == 1
 
 
+async def test_evidence_ordinals_cannot_be_used_to_redirect_a_click():
+    async def local(task, target, query):
+        assert query.changed_controls == [1]
+        assert query.omitted_clicks == [1]
+        return planned()
+
+    planner = AppleProvider(local, "test", "native:fixture")
+    with pytest.raises(ProviderError, match="invalid choice"):
+        await planner.plan(
+            "Select once",
+            await observation(),
+            ["click · VERIFIED"],
+            omitted_clicks=(0, 1, 2),
+            changed_controls=(1, 3),
+        )
+
+
 @pytest.mark.parametrize(
     "output",
     [

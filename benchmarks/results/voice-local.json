@@ -1,0 +1,239 @@
+{
+  "audio_seconds" : 22.129,
+  "helper_sha256" : "f79259476e3e188be99c095eb50d6fa0ca98b2e14edfd988c51f6facf3aea678",
+  "measured_at" : "2026-12-17T09:29:38Z",
+  "model_revision" : "5359861c739e955e79d9a303bcbc70fb988958b1",
+  "reference_words" : 63,
+  "scoring" : "Word Levenshtein distance on lowercased alphanumeric runs. Corpus errors divided by reference words.",
+  "summaries" : [
+    {
+      "bytes" : 77704715,
+      "exact_commands" : 7,
+      "failures" : 0,
+      "mean_ms" : 176.1758499,
+      "median_ms" : 175.728833,
+      "model" : "tiny.en",
+      "sha256" : "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f",
+      "total_ms" : 1761.758499,
+      "word_error_rate" : 0.12698412698412698,
+      "word_errors" : 8
+    },
+    {
+      "bytes" : 147964211,
+      "exact_commands" : 8,
+      "failures" : 0,
+      "mean_ms" : 306.0843959,
+      "median_ms" : 309.6919375,
+      "model" : "base.en",
+      "sha256" : "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002",
+      "total_ms" : 3060.843959,
+      "word_error_rate" : 0.06349206349206349,
+      "word_errors" : 4
+    }
+  ],
+  "synthesis" : "macOS say, Samantha, 16 kHz mono signed PCM16",
+  "system" : "Version 26.6.2 (Build 25G83)",
+  "timing" : "Whisper.recognize including model verification and helper startup. Downloads and audio generation excluded.",
+  "trials" : [
+    {
+      "audio_samples" : 40960,
+      "command" : "Open Calendar and show my meetings for tomorrow.",
+      "pcm_sha256" : "d06d0134d19641c450d20502c4f12902067bfa42292eca4638008b18c246d578",
+      "reference_words" : 8,
+      "runs" : [
+        {
+          "elapsed_ms" : 217.076958,
+          "model" : "tiny.en",
+          "transcript" : "Open calendar and show my meetings for tomorrow.",
+          "word_errors" : 0
+        },
+        {
+          "elapsed_ms" : 314.765292,
+          "model" : "base.en",
+          "transcript" : "Open calendar and show my meetings for tomorrow.",
+          "word_errors" : 0
+        }
+      ]
+    },
+    {
+      "audio_samples" : 24576,
+      "command" : "Scroll down three times.",
+      "pcm_sha256" : "d68542cbb1fdf9635e517dff5b01abe99026a9942bf0d9471b172d1b6949db8c",
+      "reference_words" : 4,
+      "runs" : [
+        {
+          "elapsed_ms" : 287.947625,
+          "model" : "base.en",
+          "transcript" : "Scroll down three times.",
+          "word_errors" : 0
+        },
+        {
+          "elapsed_ms" : 160.858583,
+          "model" : "tiny.en",
+          "transcript" : "Scroll down three times.",
+          "word_errors" : 0
+        }
+      ]
+    },
+    {
+      "audio_samples" : 38912,
+      "command" : "Open Safari and find the weather in Singapore.",
+      "pcm_sha256" : "df3a71ae667343660da1aa2826408a5e7fd2cdff9b6add72a9d8b69ae9a658ea",
+      "reference_words" : 8,
+      "runs" : [
+        {
+          "elapsed_ms" : 176.636458,
+          "model" : "tiny.en",
+          "transcript" : "Open Safari and find the weather in Singapore.",
+          "word_errors" : 0
+        },
+        {
+          "elapsed_ms" : 314.783959,
+          "model" : "base.en",
+          "transcript" : "Open safari and find the weather in Singapore.",
+          "word_errors" : 0
+        }
+      ]
+    },
+    {
+      "audio_samples" : 24566,
+      "command" : "Switch to the previous tab.",
+      "pcm_sha256" : "aa9a55bd48aa2cbcc6e4b9437fe0d2ecae20f2313c8b931eddfd95070f5a29a0",
+      "reference_words" : 5,
+      "runs" : [
+        {
+          "elapsed_ms" : 303.926541,
+          "model" : "base.en",
+          "transcript" : "Switch to the previous tab.",
+          "word_errors" : 0
+        },
+        {
+          "elapsed_ms" : 169.207459,
+          "model" : "tiny.en",
+          "transcript" : "Switch to the previous tab.",
+          "word_errors" : 0
+        }
+      ]
+    },
+    {
+      "audio_samples" : 45056,
+      "command" : "In Finder, look for the latest project proposal.",
+      "pcm_sha256" : "6c775c962f4e4621acfb105bd795c9a498f2140a9591b97a6b609c097eeab284",
+      "reference_words" : 8,
+      "runs" : [
+        {
+          "elapsed_ms" : 181.677167,
+          "model" : "tiny.en",
+          "transcript" : "In Finder, look for the latest project proposal.",
+          "word_errors" : 0
+        },
+        {
+          "elapsed_ms" : 321.288334,
+          "model" : "base.en",
+          "transcript" : "In Finder, look for the latest project proposal.",
+          "word_errors" : 0
+        }
+      ]
+    },
+    {
+      "audio_samples" : 36864,
+      "command" : "Read the subject of the first unread message.",
+      "pcm_sha256" : "5ce3ff76a2a5a880a58c3abf839d9b72a85a54931530a3941174869da6b96f5c",
+      "reference_words" : 8,
+      "runs" : [
+        {
+          "elapsed_ms" : 319.20525,
+          "model" : "base.en",
+          "transcript" : "Read the subject of the first unread message.",
+          "word_errors" : 0
+        },
+        {
+          "elapsed_ms" : 181.358083,
+          "model" : "tiny.en",
+          "transcript" : "Read the subject of the first on-read message.",
+          "word_errors" : 2
+        }
+      ]
+    },
+    {
+      "audio_samples" : 43008,
+      "command" : "Open example dot org and summarize the page.",
+      "pcm_sha256" : "da4ad8dd2a62b6325d9f3dd615e88566ce4f4e56d88f72a4ce2d6797447f7272",
+      "reference_words" : 8,
+      "runs" : [
+        {
+          "elapsed_ms" : 176.437875,
+          "model" : "tiny.en",
+          "transcript" : "Openexample.org and summarize the page.",
+          "word_errors" : 3
+        },
+        {
+          "elapsed_ms" : 311.467167,
+          "model" : "base.en",
+          "transcript" : "Open example.org and summarize the page.",
+          "word_errors" : 1
+        }
+      ]
+    },
+    {
+      "audio_samples" : 53248,
+      "command" : "In Calculator, multiply twenty seven by fourteen.",
+      "pcm_sha256" : "5637834c24bfe97e75a985e4b1c03196c25048d1fa706d7172a2fa4de118240c",
+      "reference_words" : 7,
+      "runs" : [
+        {
+          "elapsed_ms" : 307.916708,
+          "model" : "base.en",
+          "transcript" : "in calculator, multiply 27 by 14.",
+          "word_errors" : 3
+        },
+        {
+          "elapsed_ms" : 175.019791,
+          "model" : "tiny.en",
+          "transcript" : "in calculator. Multiply 27 by 14.",
+          "word_errors" : 3
+        }
+      ]
+    },
+    {
+      "audio_samples" : 18202,
+      "command" : "Pause all tasks.",
+      "pcm_sha256" : "b2cdce586bbc44c5605274f1410244fd331593f86ed5613a0b0380e46e7237b3",
+      "reference_words" : 3,
+      "runs" : [
+        {
+          "elapsed_ms" : 158.009834,
+          "model" : "tiny.en",
+          "transcript" : "Pause all tasks.",
+          "word_errors" : 0
+        },
+        {
+          "elapsed_ms" : 287.873583,
+          "model" : "base.en",
+          "transcript" : "Pause all tasks.",
+          "word_errors" : 0
+        }
+      ]
+    },
+    {
+      "audio_samples" : 28672,
+      "command" : "Hey Orbit, stop listening.",
+      "pcm_sha256" : "85a9a48a7a29b1c8b9641640ee414e6fdece177a5c4758a77e9ae22c9d431f93",
+      "reference_words" : 4,
+      "runs" : [
+        {
+          "elapsed_ms" : 291.6695,
+          "model" : "base.en",
+          "transcript" : "Hey Orbit, stop listening.",
+          "word_errors" : 0
+        },
+        {
+          "elapsed_ms" : 165.476291,
+          "model" : "tiny.en",
+          "transcript" : "Hey Orbit, stop listening.",
+          "word_errors" : 0
+        }
+      ]
+    }
+  ]
+}

@@ -11,11 +11,14 @@ from orbit.agent.state import TERMINAL, Lifecycle, State
 from orbit.configuration.run import Run
 from orbit.contracts import Backend
 from orbit.execution.permission import PermissionEvaluator, Proposal
+from orbit.execution.requirements import RequiredEffects
 from orbit.execution.verification import ActionVerifier, WriteEvidence
 from orbit.observation.buffer import Buffer
 from orbit.planner.budget import Budget
-from orbit.planner.local import asks_about_view, normalise, requests_preview
+from orbit.planner.local import asks_about_view, normalise, read_only_question, requests_preview
+from orbit.planner.progress import Progress
 from orbit.planner.scroll import ScrollTurn
+from orbit.planner.stopping import stopping_text
 from orbit.privacy import FlowPolicy, PlaceholderVault, PrivacyFilter
 from orbit.providers import ModelProvider, Provider, create_provider
 from orbit.providers.apple import LocalChannel
@@ -48,12 +51,13 @@ class Task(Lifecycle):
         self.changed = changed
         self.started = monotonic()
         self.grant = PermissionEvaluator(self.spec)
+        self.explicit_check = spec.verify_text is not None
         self.verifier = ActionVerifier(spec.verify_text)
         self.budget = Budget(self.spec)
         self.flow = FlowPolicy(spec.labels, spec.external_labels)
         self.filter = PrivacyFilter(spec.policy, allowed_labels=self.flow.labels)
         self.vault = PlaceholderVault(self.id, self.filter)
-        self.answer_requested = asks_about_view(spec.goal)
+        self.set_response_mode(spec.goal)
         self.preview_only = spec.mode == "dry_run" or requests_preview(spec.goal)
         self.goal = self.filter.redact(spec.goal)
         self.scroll = (
@@ -89,6 +93,8 @@ class Task(Lifecycle):
         self.last_verified = ""
         self.last_action = ""
         self.last_write: WriteEvidence | None = None
+        self.progress = Progress()
+        self.effects = RequiredEffects()
         self.rechecking = False
         self.steps = 0
         self.retries = 0
@@ -110,6 +116,25 @@ class Task(Lifecycle):
     def requires_restart(self) -> bool:
         return self.uncertain or self.grant.ended
 
+    def set_response_mode(self, goal: str) -> None:
+        # Only a user-selected read-only scope can take this broader route.
+        self.text_question = (
+            self.spec.read_only or self.spec.mode == "guide"
+        ) and read_only_question(goal)
+        self.answer_requested = self.text_question or asks_about_view(goal)
+        self.stop_from_goal = False
+        if not self.explicit_check:
+            self.verifier.clear()
+            if (
+                self.spec.mode in {"background", "autonomous", "companion"}
+                and not self.spec.read_only
+                and not self.answer_requested
+                and not requests_preview(goal)
+                and (visible := stopping_text(self.filter.redact(goal)))
+            ):
+                self.stop_from_goal = True
+                self.verifier = ActionVerifier(visible, results_only=True)
+
     def snapshot(self) -> dict[str, Any]:
         proposal = None
         if self.proposal and self.state == State.WAITING_FOR_USER:
@@ -119,11 +144,14 @@ class Task(Lifecycle):
                 "verb": self.proposal.action.action,
                 "expires_at": self.proposal.wall_deadline,
             }
+            if self.proposal.routine_navigation:
+                proposal["routine_navigation"] = self.proposal.routine_navigation
         metrics = {
             **self.stats,
             **self.filter.metrics,
             **self.planner.metrics,
             **self.budget.metrics,
+            "steps_used": self.steps,
             "deduplicated": self.buffer.duplicates,
         }
         if self.decider:
@@ -140,6 +168,7 @@ class Task(Lifecycle):
             "provider": self.spec.provider.kind,
             "direct_scroll": self.scroll.review if self.scroll else None,
             "planner_scroll": self.grant.planner_scroll_enabled,
+            "routine_navigation": self.grant.navigation.remaining or None,
             "labels": sorted(self.flow.labels),
             "reusable": self.state == State.COMPLETED and self.draft.recipe() is not None,
             "summary": self.summary,
@@ -161,6 +190,12 @@ class Task(Lifecycle):
 
     def move(self, state: State, summary: str) -> None:
         super().move(state, summary)
+        if state in TERMINAL or state in {State.PAUSED, State.WAITING_FOR_USER}:
+            if state == State.WAITING_FOR_USER and self.proposal:
+                # Preserve evidence for the exact pending proposal, never authority.
+                self.grant.navigation.remaining = 0
+            else:
+                self.grant.navigation.clear()
         if self.idle_timer:
             self.idle_timer.cancel()
             self.idle_timer = None
@@ -184,7 +219,10 @@ class Task(Lifecycle):
 
     def forget_context(self) -> None:
         """Remove reusable content without altering journal evidence or target ownership."""
+        self.grant.navigation.clear()
         self.context.clear()
+        self.progress.clear()
+        self.effects.clear()
         self.context_sources.clear()
         self.history.clear()
         self.buffer.clear()
@@ -240,6 +278,8 @@ class Task(Lifecycle):
             self.planner = create_provider(Provider())
             self.decider = None
             self.context.clear()
+            self.progress.clear()
+            self.effects.clear()
             self.attempts.clear()
         while len(self.buffer.recent) > 1:
             self.buffer.recent.popleft()

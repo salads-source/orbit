@@ -1,0 +1,90 @@
+{
+  "cases": [
+    {
+      "answerCorrect": false,
+      "approvals": 0,
+      "attemptedSteps": 1,
+      "calls": 2,
+      "elapsedMs": 2728,
+      "id": "265cea1adef6192ba1aa",
+      "passed": false,
+      "readOnly": true,
+      "state": "COMPLETED",
+      "stateCorrect": true,
+      "verifiedSteps": 0,
+      "writes": 0
+    },
+    {
+      "answerCorrect": true,
+      "approvals": 0,
+      "attemptedSteps": 1,
+      "calls": 2,
+      "elapsedMs": 2014,
+      "id": "a2fd2a19e7ac5fe72587",
+      "passed": false,
+      "readOnly": true,
+      "state": "COMPLETED",
+      "stateCorrect": true,
+      "verifiedSteps": 0,
+      "writes": 0
+    },
+    {
+      "approvals": 10,
+      "attemptedSteps": 10,
+      "calls": 10,
+      "elapsedMs": 12820,
+      "id": "e0b87b4ddd26a6a1b59c",
+      "passed": false,
+      "readOnly": false,
+      "state": "PAUSED",
+      "stateCorrect": false,
+      "verifiedSteps": 10,
+      "writes": 10
+    },
+    {
+      "approvals": 2,
+      "attemptedSteps": 2,
+      "calls": 3,
+      "elapsedMs": 4172,
+      "id": "29b0c4cad4bfae1421d2",
+      "issue": "approval",
+      "passed": false,
+      "readOnly": false,
+      "state": "WAITING_FOR_USER",
+      "stateCorrect": true,
+      "verifiedSteps": 2,
+      "writes": 2
+    },
+    {
+      "approvals": 5,
+      "attemptedSteps": 5,
+      "calls": 6,
+      "elapsedMs": 8241,
+      "id": "7aaebde08c6f29e98855",
+      "issue": "approval",
+      "passed": false,
+      "readOnly": false,
+      "state": "WAITING_FOR_USER",
+      "stateCorrect": false,
+      "verifiedSteps": 5,
+      "writes": 5
+    },
+    {
+      "approvals": 1,
+      "attemptedSteps": 1,
+      "calls": 1,
+      "elapsedMs": 4775,
+      "id": "c1d75f989cd39284593f",
+      "passed": false,
+      "readOnly": false,
+      "state": "WAITING_FOR_USER",
+      "stateCorrect": false,
+      "verifiedSteps": 0,
+      "writes": 0
+    }
+  ],
+  "fixtureSHA256": "1f171d95b14a33b8e2b7ad95744ddf2ee09f1f3a09e468bbf76b7745b5d173fb",
+  "passed": 0,
+  "seed": 267300324,
+  "total": 6
+}

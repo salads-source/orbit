@@ -51,7 +51,7 @@ struct AgentInspector: View {
                     Text(studio.targetName(task.target, task: task)).lineLimit(1)
                     Text("·")
                     Text(
-                        task.directScroll != nil
+                        task.directScroll != nil || task.isLocalExcerpt
                             ? "Local command"
                             : ProviderKind(rawValue: task.provider)?.title ?? task.provider
                     )
@@ -61,6 +61,11 @@ struct AgentInspector: View {
                 NewTaskGuidance(studio: studio, task: task)
             } else if task.confirmation != nil {
                 ReviewBody(studio: studio, task: task)
+            } else if let remaining = task.routineNavigation, remaining > 0 {
+                Label(
+                    "Routine navigation active · \(remaining) left · Pause to stop",
+                    systemImage: "arrow.right.square"
+                ).font(.callout).foregroundStyle(.secondary)
             }
             Picker("Section", selection: $tab) {
                 Text("Activity").tag(0)
@@ -198,8 +203,11 @@ struct ActionLabel: View {
 struct ReviewBody: View {
     @Bindable var studio: Studio
     let task: Agent
+    @State private var choice = RoutineNavigationChoice()
     var body: some View {
         if let proposed = task.confirmation {
+            let offer = RoutineNavigationChoice.Offer(task)
+            let repeats = choice.enabled(for: offer)
             VStack(alignment: .leading, spacing: 10) {
                 Label("Review before acting", systemImage: "hand.raised")
                     .fontWeight(.semibold)
@@ -210,6 +218,10 @@ struct ReviewBody: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }.frame(minHeight: 45, maxHeight: 110)
+                if let offer {
+                    RoutineNavigationToggle(offer: offer, choice: $choice)
+                        .disabled(!studio.canDispatch)
+                }
                 HStack(spacing: 9) {
                     Button("Decline", role: .destructive) { studio.decide(task, allow: false) }
                     Spacer()
@@ -221,9 +233,11 @@ struct ReviewBody: View {
                             studio.settings(.permissions)
                         }.buttonStyle(.link)
                     }
-                    Button("Allow once") { studio.decide(task, allow: true) }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(!studio.canDispatch)
+                    Button(repeats ? "Allow repeats" : "Allow once") {
+                        studio.decide(task, allow: true, routineNavigation: repeats)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!studio.canDispatch)
                 }
             }
             .padding(14)

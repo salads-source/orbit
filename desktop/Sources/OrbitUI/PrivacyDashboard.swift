@@ -173,7 +173,7 @@ struct PreviewPanel: View {
                     GridRow {
                         Caption("Provider")
                         Text(
-                            task.directScroll != nil
+                            task.directScroll != nil || task.isLocalExcerpt
                                 ? "None · local command"
                                 : task.livePreview == true
                                     ? "None · local preview"

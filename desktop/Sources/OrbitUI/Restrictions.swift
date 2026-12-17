@@ -30,6 +30,9 @@ extension Preferences {
     /// Apply changes at the settings boundary, even when the original pane is gone.
     /// Withdrawals cover completed observations and in-flight task submissions.
     func enforceRestrictions(previous: Preferences) {
+        if previous != preferences && orderedRun != nil {
+            endDestinations("Settings changed. Review the remaining destinations.", cancelChild: true)
+        }
         if (previous.quickScroll && !preferences.quickScroll)
             || (previous.plannerScroll && !preferences.plannerScroll)
             || (!previous.readOnly && preferences.readOnly)

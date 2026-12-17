@@ -2,14 +2,22 @@
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from typing import Protocol
 
-from orbit.configuration.run import Run
 from orbit.execution.permission import Denied
 from orbit.providers import ModelProvider
 
 
+class Limits(Protocol):
+    @property
+    def max_tokens(self) -> int: ...
+
+    @property
+    def max_cost_usd(self) -> float | None: ...
+
+
 class Budget:
-    def __init__(self, spec: Run):
+    def __init__(self, spec: Limits):
         self.max_tokens = spec.max_tokens
         self.max_cost = spec.max_cost_usd
         self.calls = 0

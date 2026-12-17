@@ -111,7 +111,7 @@ public enum CommandIntent: Equatable, Sendable {
         return .current
     }
 
-    private static func requestBody(_ text: String) -> String {
+    static func requestBody(_ text: String) -> String {
         let name = NSRegularExpression.escapedPattern(for: Brand.name)
         return removingPrefix(
             #"(?:(?:hey|hi|hello)(?:[!,\s]+|\.\s+))?(?:"# + name
@@ -227,13 +227,13 @@ public enum CommandIntent: Equatable, Sendable {
         matches(#"(?:[a-z0-9-]\.[a-z0-9-]|://|www\.|[/\\@]|(?:^|\s)https?:)"#, text)
     }
 
-    private static func applicationName(_ text: String) throws -> String {
+    static func applicationName(_ text: String) throws -> String {
         let name = text.trimmingCharacters(in: CharacterSet(charactersIn: ".?! ").union(.whitespaces))
         guard matches(#"^[\p{L}\p{N}][\p{L}\p{N} +&'’-]{0,79}$"#, name) else { throw unclear }
         return name
     }
 
-    private static func website(_ transcript: String) throws -> String {
+    static func website(_ transcript: String) throws -> String {
         var name = transcript.trimmingCharacters(in: .whitespaces)
         if name.hasSuffix(".") || name.hasSuffix("!") { name.removeLast() }
         if name.hasSuffix("?"), !name.contains("/") { name.removeLast() }
@@ -244,7 +244,7 @@ public enum CommandIntent: Equatable, Sendable {
         if !name.contains("://") {
             // A spoken file name is not permission to contact a namesake site.
             if matches(
-                #"\.(?:pdf|pages|numbers|key|docx?|xlsx?|pptx?|txt|csv|md|app|zip|png|jpe?g|gif|mp[34]|mov|rtf|html?|json|py|swift|js|log|env|local|internal|dmg|pkg|exe)$"#,
+                #"\.(?:pdf|pages|numbers|key|docx?|xlsx?|pptx?|txt|csv|tsv|md|markdown|app|zip|png|jpe?g|gif|mp[34]|mov|rtf|html?|json|py|swift|js|log|env|local|internal|dmg|pkg|exe)$"#,
                 name)
             {
                 throw invalidSite

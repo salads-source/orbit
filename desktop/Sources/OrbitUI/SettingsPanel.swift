@@ -99,6 +99,13 @@ public struct SettingsPanel: View {
             )
             .font(.callout).foregroundStyle(.secondary)
         case .agents:
+            Toggle(
+                "Plan open-ended requests before using the front window",
+                isOn: $studio.preferences.planOpenRequests)
+            Text(
+                "In Automatic, the selected planner can propose a sequence of tools for an unfamiliar request. You review the plan before any window is read. Remote planning needs approval and may incur a charge."
+            )
+            .font(.callout).foregroundStyle(.secondary)
             Stepper(
                 "Concurrent agents · \(studio.preferences.maxTasks)",
                 value: $studio.preferences.maxTasks, in: 1...8

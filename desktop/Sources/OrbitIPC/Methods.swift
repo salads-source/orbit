@@ -15,7 +15,19 @@ public enum GlobalControl: String, Sendable {
 
 private struct Identifier: Codable, Sendable { let id: String }
 private struct Priority: Encodable, Sendable { let id: String; let priority: Int }
-private struct Approval: Encodable, Sendable { let id: String; let nonce: String; let allow: Bool }
+struct Approval: Encodable, Sendable {
+    let id: String
+    let nonce: String
+    let allow: Bool
+    let routineNavigation: Bool?
+
+    init(id: String, nonce: String, allow: Bool, routineNavigation: Bool = false) {
+        self.id = id
+        self.nonce = nonce
+        self.allow = allow
+        self.routineNavigation = allow && routineNavigation ? true : nil
+    }
+}
 private struct Followup: Encodable, Sendable {
     let id: String
     let goal: String
@@ -77,8 +89,11 @@ extension EngineClient {
     public func control(_ command: TaskControl, id: String) async throws {
         _ = try await call(command.rawValue, Identifier(id: id), as: Empty.self)
     }
-    public func approve(id: String, nonce: String, allow: Bool) async throws {
-        _ = try await call("approve", Approval(id: id, nonce: nonce, allow: allow), as: Empty.self)
+    public func approve(id: String, nonce: String, allow: Bool, routineNavigation: Bool = false)
+        async throws
+    {
+        let reply = Approval(id: id, nonce: nonce, allow: allow, routineNavigation: routineNavigation)
+        _ = try await call("approve", reply, as: Empty.self)
     }
     public func followup(
         id: String, goal: String, directScroll: ScrollReview? = nil, plannerScroll: Bool = false

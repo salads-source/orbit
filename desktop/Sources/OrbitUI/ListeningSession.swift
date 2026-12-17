@@ -5,15 +5,24 @@ import OrbitAudio
 /// A visible session owns at most one recognizer turn. A review may last
 /// arbitrarily long, so resume on state changes, never a one-shot poll.
 @MainActor @Observable final class ListeningSession {
+    /// An implicit control such as “pause” can target the active agent or the
+    /// selected row. Neither may change under a phrase already in progress.
+    private struct Turn: Equatable {
+        let command: CommandScope
+        let taskID: String?
+        let sequence: ObjectIdentifier?
+        let step: Int?
+    }
+
     private enum Gate {
-        case ready(CommandScope), pause(String), stop
+        case ready(Turn), pause(String), stop
     }
 
     private(set) var active = false
     private(set) var capturing = false
     private(set) var status = ""
     @ObservationIgnored private var identity = UUID()
-    @ObservationIgnored private var utterance: (token: UUID, scope: CommandScope)?
+    @ObservationIgnored private var utterance: (token: UUID, scope: Turn)?
     @ObservationIgnored private var source: (any SpeechRecognizer)?
     @ObservationIgnored private var speaking: (() -> Bool)?
     @ObservationIgnored private var baseline: CommandScope?
@@ -23,7 +32,8 @@ import OrbitAudio
     func start(
         _ studio: Studio, using source: any SpeechRecognizer, speaking: @escaping () -> Bool
     ) {
-        guard studio.preferences.continuousVoice, !studio.emergency, studio.fileVoice == nil,
+        guard studio.preferences.continuousVoice, !studio.cloudVoice.enabled, !studio.emergency,
+            studio.fileVoice == nil,
             studio.connection == .online, !studio.damagedPreferences
         else { return }
         studio.cancelVoice()
@@ -57,10 +67,12 @@ import OrbitAudio
     private func gate(_ studio: Studio) -> Gate {
         guard let baseline, studio.connection == .online, !studio.emergency,
             !studio.snapshot.stopped, !studio.damagedPreferences, studio.fileVoice == nil,
-            studio.preferences.continuousVoice, studio.appleSpeechNetwork == network
+            studio.preferences.continuousVoice, !studio.cloudVoice.enabled,
+            studio.appleSpeechNetwork == network
         else { return .stop }
         let current = CommandScope(studio)
-        guard baseline.settings == current.settings, baseline.generation == current.generation,
+        guard baseline.session == current.session, baseline.settings == current.settings,
+            baseline.generation == current.generation,
             baseline.revision == current.revision, baseline.labels == current.labels,
             baseline.externalLabels == current.externalLabels, baseline.patterns == current.patterns,
             baseline.credentialRevision == current.credentialRevision
@@ -78,12 +90,18 @@ import OrbitAudio
         if studio.snapshot.tasks.contains(where: { $0.canContinue && $0.confirmation != nil }) {
             return .pause("Review the action")
         }
+        if studio.inquiry != nil { return .pause("Review the request") }
+        if studio.pickingDisplays { return .pause("Choose displays") }
         if studio.launching { return .pause("Starting task") }
         if speaking?() == true { return .pause("Speaking") }
         if studio.problem != nil { return .pause("Review the issue") }
         if studio.followupUnavailable { return .stop }
         if !studio.draft.isEmpty { return .pause("Send or clear the draft") }
-        return .ready(current)
+        let run = studio.orderedRun
+        return .ready(
+            Turn(
+                command: current, taskID: studio.commandAgent?.id ?? studio.inspected?.id,
+                sequence: run.map(ObjectIdentifier.init), step: run?.index))
     }
 
     private func watch(_ studio: Studio, _ id: UUID, immediately: Bool = false) {
@@ -121,7 +139,7 @@ import OrbitAudio
                 capture(studio, scope: scope)
                 return
             }
-            status = "Ready for the next phrase"
+            status = "Preparing next phrase"
             let id = identity
             // Give the previous capture or playback a moment to drain.
             cooldown = Task { [weak self, weak studio] in
@@ -133,7 +151,7 @@ import OrbitAudio
         }
     }
 
-    private func capture(_ studio: Studio, scope: CommandScope) {
+    private func capture(_ studio: Studio, scope: Turn) {
         let token = UUID()
         utterance = (token, scope)
         capturing = true
@@ -150,7 +168,7 @@ import OrbitAudio
             }
             switch event {
             case .partial:
-                studio.receiveSpeech(event, mode: .continuous, initial: current)
+                studio.receiveSpeech(event, mode: .continuous, initial: current.command)
                 return
             case .failed:
                 self.stop()
@@ -158,7 +176,7 @@ import OrbitAudio
                 self.utterance = nil
                 self.capturing = false
             }
-            studio.receiveSpeech(event, mode: .continuous, initial: current)
+            studio.receiveSpeech(event, mode: .continuous, initial: current.command)
             if self.active { self.update(self.gate(studio), studio) }
         }
     }

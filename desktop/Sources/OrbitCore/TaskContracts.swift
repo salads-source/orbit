@@ -184,6 +184,8 @@ public struct Confirmation: Codable, Sendable {
     public let description: String
     public let verb: Action.Verb
     public let expiresAt: Double
+    /// Additional clicks offered for just this control, bound to this proposal's nonce.
+    public var routineNavigation: Int? = nil
 
     public init(nonce: String, description: String, verb: Action.Verb, expiresAt: Double) {
         self.nonce = nonce
@@ -194,8 +196,10 @@ public struct Confirmation: Codable, Sendable {
 }
 
 public struct Agent: Codable, Sendable, Identifiable {
+    public var labels: [String]? = nil
     public var directScroll: ScrollReview? = nil
     public var plannerScroll: Bool? = nil
+    public var routineNavigation: Int? = nil
     public var awaitingInstruction: Bool? = nil
     public var reusable: Bool? = nil
     public var needsInstruction: Bool? = nil

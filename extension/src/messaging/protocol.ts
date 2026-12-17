@@ -126,10 +126,17 @@ interface Element {
   sensitive: boolean;
   write_restriction?:
     "external_link" | "new_context" | "download" | "unsafe_form";
+  navigation?: {
+    binding: string;
+    panel: string;
+    content: string[];
+    enabled: boolean;
+  };
 }
 export interface Surface {
   width: number;
   height: number;
+  scrollable?: boolean;
   elements: Element[];
   fingerprint: string;
 }

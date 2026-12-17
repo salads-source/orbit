@@ -141,8 +141,15 @@ def bind_value(pool: Pool, p: BindValue) -> Packet:
     t.buffer.clear()
     t.history.clear()
     t.context.clear()
+    t.progress.clear()
+    t.effects.clear()
+    t.last_write = None
     t.attempts.clear()
     t.answer_requested = False
+    t.text_question = False
+    if t.stop_from_goal:
+        t.verifier.clear()
+        t.stop_from_goal = False
     t.scroll = None
     t.grant.begin_turn(planner_scroll=False)
     t.goal = f'Type "{token}" into {e["id"]}'

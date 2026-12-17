@@ -26,6 +26,7 @@ from orbit.contracts import (
     Target,
     TargetLost,
 )
+from orbit.execution.navigation import MAX_REPEATS, NavigationStep
 from orbit.execution.permission import (
     Denied,
     Proposal,
@@ -37,6 +38,8 @@ from orbit.execution.verification import action_identity, has_answer, includes_t
 from orbit.observation.buffer import Frame
 from orbit.planner.local import command, needs_written_answer
 from orbit.privacy import Classified, PlaceholderVault, PrivacyBlocked, SanitizedObservation
+from orbit.providers.apple import AppleProvider
+from orbit.providers.gateway import Gateway
 from orbit.storage.db import Store
 from orbit.workflows.recipe import Invalidation
 
@@ -91,6 +94,8 @@ class Runner:
             if privacy is not t.filter or goal != t.goal:
                 raise Stale("This observation is no longer current.")
             available = capabilities(t.spec, t.backend.capabilities)
+            if raw.scrollable is False and not t.scroll and not t.replay:
+                available -= {"scroll"}
             if t.open_only:
                 available &= {"read"}
             elif t.scroll:
@@ -98,7 +103,7 @@ class Runner:
             elif t.launch_if_needed and raw.fingerprint == "not-running":
                 available &= {"open_application"}
             elif t.answer_requested and not t.replay:
-                available &= READ
+                available &= {"read", "finish", "ask_user"} if t.text_question else READ
             if t.spec.launch_if_needed and (
                 not t.launch_if_needed or raw.fingerprint != "not-running"
             ):
@@ -108,6 +113,7 @@ class Runner:
             t.goal = filtered_goal
             previous = t.buffer.recent[-1] if t.buffer.recent else None
             frame = t.buffer.append(raw, safe, self.resources.versions[t.resource])
+            t.grant.navigation.observe(frame)
             if t.spec.live_preview:
                 t.stats["preview_samples"] = t.stats.get("preview_samples", 0) + 1
                 if previous is None or frame.signature != previous.signature:
@@ -152,7 +158,18 @@ class Runner:
                     return
                 t.clear_startup()
         if (
-            t.spec.finish_on_match
+            t.stop_from_goal
+            and not t.replay
+            and not t.launch_if_needed
+            and not t.last_write
+            and t.verifier.matches(frame)
+        ):
+            t.clear_proposal()
+            t.needs_instruction = True
+            t.move(State.WAITING_FOR_USER, "The stopping text is already visible. No change made.")
+            return
+        if (
+            (t.spec.finish_on_match or t.stop_from_goal)
             and not t.replay
             and t.last_write
             and t.last_write.requirement_appeared
@@ -161,8 +178,10 @@ class Runner:
             # The post-action and fresh views must agree. Do not send the
             # result to either model for an avoidable final turn.
             self.finish(t, frame, "New result text verified locally in two observations.")
-            if t.state == State.COMPLETED:
+            if t.state == State.COMPLETED or t.awaiting_instruction:
                 t.stats["local_completions"] = 1
+                if t.stop_from_goal:
+                    t.stats["instruction_stops"] = 1
             return
         if t.rechecking:
             # A previously verified step left an explicit local condition unsatisfied.
@@ -184,7 +203,7 @@ class Runner:
             t.answer_requested
             and not t.replay
             and not t.launch_if_needed
-            and needs_written_answer(t.goal)
+            and (t.text_question or needs_written_answer(t.goal))
             and not frame.view.get("image")
             and not readable(frame)
         ):
@@ -256,7 +275,7 @@ class Runner:
                 if not t.last_verified:
                     await self.verify_answer_read(t, frame, note)
                     return
-                if not note and needs_written_answer(t.goal):
+                if not note and (t.text_question or needs_written_answer(t.goal)):
                     t.move(
                         State.WAITING_FOR_USER,
                         "The model gave no answer. Review the visible text or ask a follow-up.",
@@ -270,6 +289,10 @@ class Runner:
             )
             async with self.resources.reserve([t.resource], write=False):
                 latest = await self.observe(t, action.observation_id)
+            # Revalidating only the previous action permits an A → B → A
+            # transition to publish an answer based on the transient view B.
+            if latest.signature != frame.signature:
+                raise Stale("The target changed while checking the proposed result.")
             self.finish(t, latest, f"Model response · {note}" if note else result)
             return
         if preview:
@@ -296,16 +319,33 @@ class Runner:
             t.move(State.WAITING_FOR_USER, f"Action blocked before execution. {restriction}")
             return
         identity = action_identity(action)
+        navigation = t.grant.navigation
         if not t.replay and t.last_write:
-            repeat = action.action not in READ | {"scroll"} and identity == t.last_write.identity
-            if repeat:
+            if t.progress.reverses(t.goal, frame, action):
+                t.needs_instruction = True
+                t.stats["reversals_blocked"] = t.stats.get("reversals_blocked", 0) + 1
+                t.move(
+                    State.WAITING_FOR_USER,
+                    "The next click would restore the previous setting. Check the result before continuing.",
+                )
+                return
+            repeat = action.action not in READ | {"scroll"} and (
+                identity == t.last_write.identity
+                or (
+                    t.last_write.signature == frame.signature
+                    and t.progress.repeats(t.goal, frame, action)
+                )
+            )
+            blocked = repeat and not navigation.progress(action, frame)
+            if blocked:
                 t.stats["duplicates_blocked"] = t.stats.get("duplicates_blocked", 0) + 1
-            if (repeat or action.action == "wait") and (
+            reached = (
                 t.last_write.requirement_appeared
                 and t.last_write.signature == frame.signature
                 and t.last_verified == frame.signature
                 and t.verifier.matches(frame)
-            ):
+            )
+            if reached and (repeat or action.action == "wait"):
                 # Never reuse a pre-inference view as fresh completion evidence.
                 async with self.resources.reserve([t.resource], write=False):
                     latest = await self.observe(t)
@@ -315,16 +355,47 @@ class Runner:
                     "Required text appeared after the verified action and is still visible.",
                 )
                 return
-            if repeat:
+            if (
+                action.action not in READ
+                and not t.scroll
+                and t.effects.detour(t.goal, action, frame)
+                and t.verifier.matches(frame)
+            ):
+                # A changing clock can invalidate completion evidence, but
+                # cannot justify a new write while the result remains visible.
+                t.stats["extra_writes_blocked"] = t.stats.get("extra_writes_blocked", 0) + 1
+                t.needs_instruction = True
+                t.move(
+                    State.WAITING_FOR_USER,
+                    "The required text appeared. I stopped before another change. "
+                    "Review the result or give a follow-up.",
+                )
+                return
+            if blocked:
                 t.move(
                     State.WAITING_FOR_USER,
                     "Blocked a repeat of the last verified change. Inspect the result or give a new instruction.",
                 )
                 return
-        if (has_token or t.grant.review(action, scroll=t.scroll)) and not pending:
+        if not t.replay and t.progress.cyclic(t.goal, frame, action):
+            t.stats["cycles_blocked"] = t.stats.get("cycles_blocked", 0) + 1
+            t.needs_instruction = True
+            t.move(
+                State.WAITING_FOR_USER,
+                "The task returned to an earlier view. I stopped before repeating a change.",
+            )
+            return
+        if (has_token or t.grant.review(action, scroll=t.scroll, frame=frame)) and not pending:
             if t.scroll and t.scroll.count > 1:
                 description += f" · {t.scroll.completed + 1} of {t.scroll.count}"
-            t.proposal = Proposal.issue(action, frame.signature, frame.version, description)
+            offer = 0
+            if navigation.eligible(action):
+                offer = min(
+                    MAX_REPEATS - int(t.stats.get("routine_clicks", 0)), t.spec.max_steps - t.steps
+                )
+            t.proposal = Proposal.issue(
+                action, frame.signature, frame.version, description, routine_navigation=offer
+            )
             t.move(
                 State.WAITING_FOR_USER,
                 "Review this scroll. The page may load more content."
@@ -398,6 +469,27 @@ class Runner:
     @staticmethod
     def finish(t: Task, current: Frame, summary: str) -> None:
         outcome = t.verifier.completion(current, t.last_verified, t.last_action)
+        if (
+            # FAILED (missing result text) can enter a read-only recheck later.
+            # That path must be subject to the same effect requirement.
+            outcome != "INCONCLUSIVE"
+            and not t.replay
+            and not t.open_only
+            and not t.preview_only
+            and not t.answer_requested
+            and (needed := t.effects.missing(t.goal))
+        ):
+            # No automatic retries of a possibly consequential action. A follow-up
+            # starts a new instruction with a fresh set of receipts.
+            t.stats["unverified_completions"] = t.stats.get("unverified_completions", 0) + 1
+            t.needs_instruction = True
+            t.rechecking = False
+            t.move(
+                State.WAITING_FOR_USER,
+                f"No verified {needed.replace('_', ' ')} for the requested step. "
+                "Check the target and give a follow-up for any remaining work.",
+            )
+            return
         if outcome == "VERIFIED" and (t.open_only or t.spec.keep_ready):
             t.grant.check()
             t.rechecking = False
@@ -477,12 +569,39 @@ class Runner:
                     t.stats["risk_flags"] = t.stats.get("risk_flags", 0) + 1
             t.grant.check()
             context = list(t.context)
-            if t.spec.provider.kind == "apple" and t.last_write and t.last_verified:
-                if summary := t.last_write.summary(frame):
-                    context.append(summary)
+            changed: tuple[int, ...] = ()
+            progress = None
+            if t.last_write and t.last_verified:
+                progress = t.progress.describe(
+                    t.goal, frame, advanced_button=t.grant.navigation.advanced_button(frame)
+                )
+                if isinstance(t.planner, AppleProvider):
+                    if progress:
+                        context.append(progress)
+                    if summary := t.last_write.summary(frame):
+                        context.append(summary)
+                        changed = t.last_write.changed
             with t.budget.call(t.planner):
-                a = await t.planner.plan(t.goal, frame.view, context)
+                if changed and isinstance(t.planner, AppleProvider):
+                    a = await t.planner.plan(
+                        t.goal,
+                        frame.view,
+                        context,
+                        omitted_clicks=tuple(t.progress.other_choices(t.goal, frame)),
+                        changed_controls=changed,
+                    )
+                elif isinstance(t.planner, Gateway) and (progress or t.text_question):
+                    a = await t.planner.plan(
+                        t.goal,
+                        frame.view,
+                        context,
+                        progress=progress,
+                        answer_only=t.text_question and not t.replay,
+                    )
+                else:
+                    a = await t.planner.plan(t.goal, frame.view, context)
             t.grant.consider_scroll(a, low_risk=low_risk)
+            t.grant.consider_navigation(a, frame, goal=t.goal, low_risk=low_risk)
         return a
 
     async def dispatch(
@@ -511,7 +630,7 @@ class Runner:
             or a != t.scroll.action(frame.view["observation_id"])
         ):
             raise Denied("Only the requested viewport scroll is permitted for this instruction.")
-        if t.grant.review(a, scroll=t.scroll) and (
+        if t.grant.review(a, scroll=t.scroll, frame=frame) and (
             not review
             or review.action != a
             or review.signature != frame.signature
@@ -563,6 +682,7 @@ class Runner:
                 )
                 t.grant.check()
             t.in_flight = write
+            navigation: NavigationStep | None = None
             try:
                 if review and review.expired:
                     raise Stale("Approval expired before dispatch")
@@ -578,6 +698,17 @@ class Runner:
                     )
                 else:
                     execute = a
+                    if write and (t.spec.target == "web" or t.spec.target.startswith("chrome:")):
+                        navigation = t.grant.navigation.consume(
+                            a,
+                            current,
+                            reviewed=review is not None,
+                            allowance=review.routine_navigation
+                            if review and review.allow_navigation
+                            else 0,
+                        )
+                        if navigation and navigation.automatic:
+                            t.stats["routine_clicks"] = t.stats.get("routine_clicks", 0) + 1
                     if (
                         not review
                         and not t.scroll
@@ -638,6 +769,10 @@ class Runner:
             with timing(t, "verification_ms"):
                 post = await self.observe(t) if write or a.action == "wait" else current
                 verdict = t.verifier.effect(result, current, post, write=write)
+                if navigation and verdict == "VERIFIED":
+                    advanced = t.grant.navigation.verify(navigation, a, post, result)
+                    if not advanced and (navigation.automatic or navigation.remaining):
+                        verdict = "INCONCLUSIVE"
                 if (
                     a.action == "scroll"
                     and not t.spec.target.startswith("native:")
@@ -691,6 +826,10 @@ class Runner:
             t.draft.remember(a, current, post)
             if write:
                 t.last_write = t.verifier.evidence(a, current, post)
+                t.progress.record(t.goal, current, a)
+                t.effects.verified(
+                    t.goal, a, current, result_appeared=t.last_write.requirement_appeared
+                )
             if a.action != "wait":
                 t.last_verified, t.last_action = post.signature, action_id
             if a.action in {"read", "extract"}:
@@ -728,6 +867,18 @@ class Runner:
                 t.stats["local_answer_reads"] = t.stats.get("local_answer_reads", 0) + 1
                 self.finish(t, post, f"Model response · {t.filter.redact(read_answer)}")
             elif not t.replay and command(t.goal, a.observation_id, t.spec.target):
-                self.finish(t, post, t.history[-1])
+                if a.action == "read":
+                    # Only the previewed, revalidated semantic channel is eligible.
+                    # Keep a bounded excerpt. Never treat status text as evidence.
+                    excerpt = " · ".join(
+                        e["text"].strip() for e in post.view["elements"] if e["text"].strip()
+                    )
+                    t.stats["excerpt_truncated"] = int(len(excerpt) > 1500)
+                    if len(excerpt) > 1500:
+                        excerpt = excerpt[:1499] + "…"
+                    t.stats["local_text_reads"] = 1
+                    self.finish(t, post, excerpt)
+                else:
+                    self.finish(t, post, t.history[-1])
             else:
                 t.move(State.QUEUED, "Step verified")

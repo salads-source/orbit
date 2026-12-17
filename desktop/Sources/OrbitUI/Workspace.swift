@@ -16,6 +16,9 @@ public struct Workspace: View {
                 VStack(spacing: 8) {
                     ConnectionBar(studio: studio)
                     MessageBar(studio: studio)
+                    if let run = studio.destinations {
+                        DestinationProgress(studio: studio, run: run)
+                    }
                 }
                 .padding(.horizontal, Ink.margin)
                 .padding(.top, showBanners ? 12 : 0)
@@ -39,7 +42,8 @@ public struct Workspace: View {
     }
 
     private var showBanners: Bool {
-        studio.connection != .online || studio.emergency || studio.status != nil || studio.problem != nil
+        studio.destinations != nil || studio.connection != .online || studio.emergency
+            || studio.status != nil || studio.problem != nil
     }
 
     private var sidebar: some View {

@@ -59,18 +59,35 @@ public enum Connection: String {
 @MainActor @Observable
 public final class Studio {
     let voice = VoiceController()
+    let cloudVoice = CloudVoiceSession()
     let listening = ListeningSession()
     var fileVoice: FileCommandDraft?
     let speaker = Speaker()
     public var appleSpeechNetwork = false
     public var voiceTranscript = ""
     public var lastVoiceMS: Double?
-    public var labels: [String] = ["PUBLIC"]
-    public var externalLabels: [String] = ["PUBLIC"]
+    public var labels: [String] = ["PUBLIC"] {
+        didSet {
+            if oldValue != labels {
+                closeInquiry()
+                endDestinations("Data permissions changed. Later steps were cleared.", cancelChild: true)
+            }
+        }
+    }
+    public var externalLabels: [String] = ["PUBLIC"] {
+        didSet {
+            if oldValue != externalLabels {
+                closeInquiry()
+                endDestinations(
+                    "Sharing permissions changed. Later steps were cleared.", cancelChild: true)
+            }
+        }
+    }
     static let preferencesKey = "orbit.preferences.v1"
     var damagedPreferences = false
     public var preferences: Preferences {
         didSet {
+            if oldValue != preferences { closeInquiry() }
             if oldValue != preferences && (selectingTab != nil || provisionalTab != nil) {
                 declineRemote()
             }
@@ -90,8 +107,13 @@ public final class Studio {
             }
             if oldValue.localOnly != preferences.localOnly && preferences.localOnly {
                 cancelVoice()
+                cloudVoice.disable()
                 appleSpeechNetwork = false
                 externalLabels = ["PUBLIC"]
+            }
+            if oldValue.transcriptionModel != preferences.transcriptionModel {
+                cancelVoice()
+                cloudVoice.disable()
             }
             if oldValue.speakResponses && !preferences.speakResponses { speaker.stop() }
             enforceRestrictions(previous: oldValue)
@@ -104,6 +126,8 @@ public final class Studio {
         }
     }
     public var libraryTab = 0
+    var inquiry: LocalInquiry?
+    var destinations: DestinationRun?
     var librarySession = UUID()
     public func closedWorkspace() {
         if fileVoice != nil { cancelVoice() }
@@ -119,6 +143,7 @@ public final class Studio {
     public var draft = "" {
         didSet {
             if oldValue != draft {
+                closeInquiry()
                 routePreview = nil
                 if selectingTab != nil { cancelTabSelection() }
             }
@@ -149,10 +174,13 @@ public final class Studio {
     public var listeningReview = false
     public var policyRevision = 0
     var cancellationGeneration = UUID()
-    public var target = "demo"
+    public var target = "demo" {
+        didSet { if oldValue != target { closeInquiry() } }
+    }
     public var mode: Mode {
         didSet {
             if oldValue != mode {
+                closeInquiry()
                 routePreview = nil
                 if selectingTab != nil { cancelTabSelection() }
             }
@@ -160,7 +188,7 @@ public final class Studio {
     }
     public var address = ""
     public var customPatterns = "" {
-        didSet { if oldValue != customPatterns { updateLivePolicies() } }
+        didSet { if oldValue != customPatterns { closeInquiry(); updateLivePolicies() } }
     }
     public var selected: String?
     public var commandExpanded = false
@@ -221,6 +249,7 @@ public final class Studio {
     @ObservationIgnored private var intentionalShutdown = false
     @ObservationIgnored private var session = UUID()
     @ObservationIgnored private var dismissed = Set<String>()
+    @ObservationIgnored var withdrawnReviews = Set<String>()
     @ObservationIgnored var runProviders: [String: Set<ProviderKind>] = [:]
     @ObservationIgnored var localRoles: [String: Set<LocalInput.Role>] = [:]
     @ObservationIgnored var remoteEndpoints: [String: [String]] = [:]
@@ -269,6 +298,12 @@ public final class Studio {
         present(.settings)
     }
     public func newAgent(for tab: TabBinding? = nil) {
+        guard orderedRun == nil else {
+            notify("Finish or stop this command before starting a new one.")
+            present(.command)
+            return
+        }
+        destinations = nil
         if let tab {
             guard !launching else {
                 problem = "Wait for the current task to start."
@@ -291,7 +326,21 @@ public final class Studio {
         adjustMode()
         present(.command)
     }
+    /// Inspecting a result should not implicitly dismiss the remaining
+    /// review. Leave the command bar visible alongside the workspace.
+    public var keepReviewVisible: Bool {
+        inquiry != nil || orderedRun?.nextReview != nil || orderedRun?.phase == .consent
+    }
+
     public func endCommandEntry() {
+        closeInquiry()
+        if let batch = orderedRun, batch.nextReview != nil {
+            batch.nextReview = nil
+            batch.reviewStatus = .cleared
+        }
+        if orderedRun?.phase == .consent {
+            endDestinations("Destination review closed. Later steps will not run.")
+        }
         cancelVoice()
         cancelTabSelection()
         listeningReview = false
@@ -301,6 +350,10 @@ public final class Studio {
         confirmRemote = false
     }
     public func toggleVoiceSession() {
+        if cloudVoice.enabled {
+            notify("Continuous listening requires Apple Speech or local Whisper.")
+            return
+        }
         if listeningContinuously {
             cancelVoice()
         } else if canDispatch && !microphoneActive {
@@ -380,6 +433,15 @@ public final class Studio {
     func apply(_ next: Snapshot) {
         speakCompleted(next)
         snapshot = next
+        if let review = inquiry,
+            review.directSource.map({ reviewedResult($0) == nil }) == true
+                || review.sources.contains(where: {
+                    review.included.contains($0.id) && reviewedResult($0) == nil
+                })
+        {
+            closeInquiry()
+            problem = "A selected result changed. The draft review was cleared."
+        }
         if commandAgent?.awaitingInstruction == true { readyWorkspace = activeCommand }
         if let approval = pendingRemote {
             let withdrawn =
@@ -424,16 +486,21 @@ public final class Studio {
         recipients = recipients.filter { known.contains($0.key) }
         let shown = Set(next.tasks.compactMap(\.confirmation?.nonce))
         dismissed.formIntersection(shown)
+        withdrawnReviews.formIntersection(shown)
         if review == nil {
             reviewId = nil
             present(.dismissConfirmation)
             if let candidate = next.tasks.first(where: { task in
-                task.canContinue && (task.confirmation.map { !dismissed.contains($0.nonce) } ?? false)
+                task.canContinue
+                    && (task.confirmation.map {
+                        !dismissed.contains($0.nonce) && !withdrawnReviews.contains($0.nonce)
+                    } ?? false)
             }), !emergency {
                 reviewId = candidate.id
                 present(.confirmation)
             }
         }
+        checkDestinations()
     }
 
     private func receive(_ event: Incoming) {
@@ -471,6 +538,8 @@ public final class Studio {
     }
 
     private func interrupt() {
+        closeInquiry()
+        endDestinations(emergency ? "Emergency stop." : "Paused all. Later steps were cleared.")
         cancelTabSelection()
         cancelVoice()
         reissues.removeAll()
@@ -489,8 +558,12 @@ public final class Studio {
     }
 
     public func lockCredentials() {
+        closeInquiry()
+        endDestinations("Credentials locked. Later steps were cleared.", cancelChild: true)
         cancelTabSelection()
         cancelVoice()
+        cloudVoice.disable()
+        appleSpeechNetwork = false
         credentials.lock()
         pendingRemote = nil
         confirmRemote = false
@@ -498,6 +571,7 @@ public final class Studio {
 
     private func retireSession() {
         closedWorkspace()
+        destinations = nil
         awaitingSnapshot.removeAll()
         unpublishedScrolls.removeAll()
         apply(.init())
@@ -564,6 +638,15 @@ public final class Studio {
     }
 
     public func control(_ action: TaskControl, _ id: String) {
+        if let batch = orderedRun, batch.child == id {
+            if action == .pause { batch.phase = .paused }
+            if action == .resume && batch.phase == .paused { batch.phase = .running }
+        }
+        if orderedRun?.child == id,
+            action == .cancel || action == .revoke || action == .intervene
+        {
+            endDestinations("This step was interrupted. Later steps were cleared.")
+        }
         if action == .finishWorkspace {
             guard snapshot.tasks.contains(where: { $0.id == id && $0.awaitingInstruction == true })
             else { return }
@@ -596,11 +679,15 @@ public final class Studio {
         present(.dismissConfirmation)
     }
 
-    public func decide(_ task: Agent, allow: Bool) {
+    public func decide(_ task: Agent, allow: Bool, routineNavigation: Bool = false) {
         guard let confirmation = task.confirmation, canDispatch,
+            !withdrawnReviews.contains(confirmation.nonce),
             snapshot.tasks.first(where: { $0.id == task.id && $0.canContinue })?.confirmation?.nonce
                 == confirmation.nonce
         else { return }
+        if !allow && orderedRun?.child == task.id {
+            endDestinations("Action declined. Later steps were cleared.")
+        }
         if task.id == reviewId { dismissReview() }
         if allow {
             guard confirmation.expiresAt > Date().timeIntervalSince1970 else {
@@ -611,7 +698,12 @@ public final class Studio {
             native.permit(task.id, confirmation)
         }
         run { [self] in
-            do { try await client.approve(id: task.id, nonce: confirmation.nonce, allow: allow) } catch {
+            do {
+                try await client.approve(
+                    id: task.id, nonce: confirmation.nonce, allow: allow,
+                    routineNavigation: allow && confirmation.routineNavigation != nil
+                        && routineNavigation)
+            } catch {
                 native.halt(task.id); throw error
             }
         }

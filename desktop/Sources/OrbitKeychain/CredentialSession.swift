@@ -101,19 +101,19 @@ extension Vault: CredentialStore {}
         return try await lookup.work.value
     }
 
-    public func get(_ account: String) async throws -> String? {
+    public func get(_ account: String, allowReuse: Bool = true) async throws -> String? {
         try Task.checkCancellation()
         expireIfNeeded()
         guard !changing else { throw UserIssue("Wait for the Keychain change to finish.") }
-        if let cached = values[account] { return cached }
+        if allowReuse, let cached = values[account] { return cached }
         let before = revision
-        let result = try await read(account)
+        let result = try await allowReuse ? read(account) : store.get(account)
         try Task.checkCancellation()
         expireIfNeeded()
         guard before == revision else { throw CancellationError() }
         // At most one planner and one decision profile. Neither role can
         // extend a window started by an earlier lookup.
-        if reuseEnabled, let result, values.count < 2 {
+        if allowReuse, reuseEnabled, let result, values.count < 2 {
             if deadline == nil { beginWindow() }
             values[account] = result
             retainedCount = values.count

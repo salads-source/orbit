@@ -28,6 +28,61 @@ class Counter(Fixture):
         return raw
 
 
+@pytest.mark.parametrize("moving_clock", [False, True])
+@pytest.mark.parametrize(
+    ("goal", "check", "should_hold"),
+    [
+        ("Save", "Done", True),
+        ("Click Save", "Done", True),
+        ("Click Save, then click Archive", "Done", False),
+        ("Click Save, then click Edit", "Done", True),
+        ("Click Save, then scroll down", "Done", True),
+        ("Save", "Save", False),
+        ("Save", "Other", False),
+    ],
+)
+async def test_new_write_after_user_result_waits_unless_more_steps_are_required(
+    pool, goal, check, should_hold, moving_clock
+):
+    class Toolbar(Counter):
+        ticks = 0
+
+        async def observe(self):
+            view = await super().observe()
+            view.elements.append(Element(id="other", role="button", text="Archive"))
+            if self.writes and moving_clock:
+                self.ticks += 1
+                view.elements.append(Element(id="clock", role="text", text=f"Tick {self.ticks}"))
+            return view
+
+    class Extra(Repeater):
+        async def plan(self, goal, observation, history):
+            proposal = await super().plan(goal, observation, history)
+            if history:
+                return proposal.model_copy(update={"target": Target(type="element", id="other")})
+            return proposal
+
+    t = Task(
+        Run(goal=goal, target="native:fixture", mode="background", verify_text=check),
+        pool.changed,
+        Extra(),
+    )
+    t.backend = Toolbar()
+    pool.submit(t)
+    await until(t, State.WAITING_FOR_USER)
+    assert t.proposal is not None
+    pool.approve(t, t.proposal.nonce, True)
+    await until(t, State.WAITING_FOR_USER)
+    assert t.backend.writes == 1 and list(t.history) == ["click · VERIFIED"]
+    if should_hold:
+        assert t.proposal is None and t.needs_instruction
+        assert t.stats["extra_writes_blocked"] == 1
+        assert "required text appeared" in t.summary
+    else:
+        assert t.proposal and not t.needs_instruction
+        assert t.proposal.action.target == Target(type="element", id="other")
+
+
 @pytest.mark.parametrize("postcondition", [None, "Done", "Save", "Never appeared"])
 async def test_same_verified_effect_never_triggers_second_click(pool, postcondition):
     t = Task(

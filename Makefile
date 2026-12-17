@@ -2,7 +2,7 @@ SHELL := /bin/bash
 PY := engine/.venv/bin/python
 RUFF := engine/.venv/bin/ruff
 SWIFT := desktop/scripts/swift.sh
-PYDIRS := engine/src engine/tests engine/launch.py scripts benchmarks bridge desktop/scripts/assemble.py
+PYDIRS := engine/src engine/tests engine/launch.py scripts benchmarks/run.py bridge desktop/scripts/assemble.py
 .PHONY: bootstrap dev build test test-integration test-engine lint format demo benchmark package clean schemas
 
 bootstrap:
@@ -18,19 +18,44 @@ build: schemas
 test-engine:
 	cd engine && .venv/bin/python -m pytest -q -m 'not integration'
 
-test: test-engine
+test: test-engine test-benchmark
 	npm --prefix extension test
 	$(SWIFT) test
 
 test-integration: fixture-desktop
 	npm --prefix extension run build
 	cd engine && .venv/bin/python -m pytest -q -m integration
-	$(SWIFT) test -Xswiftc -DORBIT_ENGINE_TEST --filter EngineIntegrationTests
+	$(SWIFT) test -Xswiftc -DORBIT_ENGINE_TEST --filter 'Engine(Integration)?Tests|testCommandBarProgressFitsInBothAppearances'
 
-.PHONY: test-apple
+# Keep the independently authored suite byte-for-byte intact, including during formatting.
+.PHONY: test-benchmark test-general rehearse-general rehearse-board test-board
+test-benchmark:
+	cd benchmarks/unseen && shasum -a 256 -c SHA256SUMS
+	$(PY) -I -B benchmarks/unseen/test_suite.py
+
+test-general: test-benchmark
+	ORBIT_UNSEEN_SEED=$${ORBIT_UNSEEN_SEED:-976962235} $(SWIFT) test -Xswiftc -DORBIT_APPLE_MODEL_TEST -Xswiftc -DORBIT_UNSEEN --filter UnseenTests/testHeldOutDesktopTasks
+
+rehearse-general: test-benchmark
+	$(SWIFT) run OrbitOpenAICheck --rehearse-general
+
+fixtures/chess/node_modules/chess.js/package.json: fixtures/chess/package.json fixtures/chess/package-lock.json
+	npm --prefix fixtures/chess ci --ignore-scripts --no-fund --no-audit
+
+test-board: fixtures/chess/node_modules/chess.js/package.json
+	npm --prefix fixtures/chess test
+	$(PY) -I -B fixtures/chess/tests/browser.py
+
+rehearse-board: fixtures/chess/node_modules/chess.js/package.json
+	$(SWIFT) run OrbitOpenAICheck --rehearse-board
+
+.PHONY: test-apple test-sources
+test-sources:
+	$(SWIFT) test -Xswiftc -DORBIT_ENGINE_TEST -Xswiftc -DORBIT_APPLE_MODEL_TEST -Xswiftc -DORBIT_LOCAL_SYNTHESIS_TESTS --filter 'testAutomaticComparisonOfTwoIndependentNotices|AnswerOutlineTests/testApple'
+
 test-apple:
 	npm --prefix extension run build
-	$(SWIFT) test -Xswiftc -DORBIT_APPLE_MODEL_TEST --filter 'AppleModelTests|testAppleBackgroundSearch'
+	$(SWIFT) test -Xswiftc -DORBIT_APPLE_MODEL_TEST --filter 'AppleModelTests|testAppleBackgroundSearch|InquiryEngineTests'
 
 .PHONY: rehearse-openai
 rehearse-openai:
@@ -38,7 +63,11 @@ rehearse-openai:
 	$(SWIFT) run OrbitOpenAICheck --rehearse
 
 # Explicit opt-in. Downloads tiny.en to a temporary folder and removes it after the test.
-.PHONY: test-voice test-voice-files
+.PHONY: test-voice test-voice-files compare-voice
+compare-voice:
+	test -x build/whisper/whisper-cli || $(MAKE) whisper
+	$(SWIFT) test --scratch-path .build/comparison -Xswiftc -DORBIT_WHISPER_COMPARISON --filter VoiceComparisonTests
+
 test-voice:
 	test -x build/whisper/whisper-cli || $(MAKE) whisper
 	npm --prefix extension run build
@@ -91,7 +120,7 @@ test-ui:
 	desktop/scripts/test-ui.sh
 
 test-profiles:
-	$(SWIFT) test -Xswiftc -DORBIT_VENDOR_UI_TEST --filter 'testExpandedSettingsFitInLightAndDarkMode|testRestartGuidanceFitsInLightAndDarkMode|testModelsFitsAtMinimumSettingsWidth|testScrollSettingsFitInLightAndDarkMode'
+	$(SWIFT) test -Xswiftc -DORBIT_VENDOR_UI_TEST --filter 'testExpandedSettingsFitInLightAndDarkMode|testRestartGuidanceFitsInLightAndDarkMode|testModelsFitsAtMinimumSettingsWidth|testScrollSettingsFitInLightAndDarkMode|testNativeReviewLayout|testCloudVoiceReviewAndSettingsFit|LongCommandTests'
 
 .PHONY: whisper fixture-desktop
 whisper:

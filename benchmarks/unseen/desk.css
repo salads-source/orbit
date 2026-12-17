@@ -1,0 +1,202 @@
+* {
+  box-sizing: border-box;
+}
+:root {
+  font:
+    16px/1.45 -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
+  color: #233137;
+  background: #f6f7f7;
+}
+.moss {
+  --accent: #156249;
+  --tint: #e1f1eb;
+}
+.slate {
+  --accent: #244f92;
+  --tint: #e6effb;
+}
+.plum {
+  --accent: #713b6e;
+  --tint: #f3e9f4;
+}
+body {
+  margin: 0;
+}
+main {
+  width: min(90vw, 850px);
+  margin: clamp(28px, 6vh, 56px) auto;
+}
+header,
+li,
+.choices {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+header {
+  color: var(--accent);
+}
+.mark {
+  display: block;
+  background: var(--accent);
+  width: 23px;
+  height: 23px;
+  border-radius: 40% 60% 40% 15%;
+}
+h1 {
+  font-size: 36px;
+  font-weight: 600;
+  letter-spacing: -1px;
+  margin: 22px 0 14px;
+}
+p,
+h2 {
+  margin: 0;
+}
+h2 {
+  font-size: 21px;
+  font-weight: 550;
+  margin: 5px 0 7px;
+}
+small {
+  color: #546369;
+  font-weight: 600;
+}
+#notice {
+  padding: 14px 20px;
+  color: var(--accent);
+  background: var(--tint);
+  border-radius: 12px;
+}
+#sheet {
+  margin-top: 22px;
+}
+.cards {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.far .cards {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.far main {
+  width: min(88vw, 770px);
+}
+article,
+ul,
+table {
+  background: #fff;
+  box-shadow: 0 1px 4px #192d3713;
+  border-radius: 16px;
+}
+article {
+  padding: 24px;
+}
+.cards article {
+  padding: 19px 22px;
+}
+.cards button {
+  margin-top: 10px;
+}
+ul {
+  margin: 0;
+  padding: 0 20px;
+  list-style: none;
+}
+li {
+  padding: 16px 2px;
+  justify-content: space-between;
+  min-height: 76px;
+}
+li + li {
+  border-top: 1px solid #e1e7e9;
+}
+table {
+  border-spacing: 0;
+  width: 100%;
+  text-align: left;
+  overflow: hidden;
+}
+th,
+td {
+  padding: 17px 22px;
+}
+thead {
+  color: #52616a;
+  background: #eef1f3;
+}
+tbody tr + tr > * {
+  border-top: 1px solid #e1e7e9;
+}
+button,
+input {
+  border-radius: 10px;
+  min-height: 43px;
+  font: inherit;
+  padding: 8px 16px;
+}
+button {
+  background: var(--accent);
+  color: white;
+  border: 0;
+  font-weight: 500;
+  cursor: pointer;
+}
+button:hover {
+  filter: brightness(1.08);
+}
+input:focus-visible,
+button:focus-visible {
+  outline: 3px solid #cb6919;
+  outline-offset: 2px;
+}
+.choices {
+  margin-top: 22px;
+  flex-wrap: wrap;
+}
+.far .choices {
+  justify-content: flex-end;
+}
+.far li {
+  flex-direction: row-reverse;
+}
+form {
+  max-width: 480px;
+}
+.far form {
+  margin-left: auto;
+  text-align: right;
+}
+label {
+  font-weight: 500;
+  display: block;
+  margin: 14px 0 8px;
+}
+input {
+  color: inherit;
+  border: 1px solid #859197;
+  width: 100%;
+  margin: 0 0 20px;
+}
+#problem {
+  color: #8e3215;
+}
+@media (max-width: 640px) {
+  .cards,
+  .far .cards {
+    grid-template-columns: 1fr;
+  }
+  h1 {
+    font-size: 28px;
+  }
+  th,
+  td {
+    padding: 10px 6px;
+  }
+  table {
+    font-size: 14px;
+  }
+}

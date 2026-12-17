@@ -135,6 +135,77 @@ def test_only_a_literal_user_span_can_be_retained(landmark: str) -> None:
     assert view.advance(SCROLL, landmark) is None
 
 
+@pytest.mark.parametrize("hint", [None, "", "Lake", "for Lake Shore", "Zone"])
+def test_recover_a_missing_or_partial_name_only_after_verified_scroll(hint: str | None) -> None:
+    goal = "Look down the directory for Lake Shore and tell me its zone"
+    site = "https://directory.invalid"
+    start = Grounding.prepare(goal, site, 1, ("Directory",), [], None)
+    locator = start.advance(SCROLL, hint)
+    assert locator
+    for different in [
+        Grounding.prepare(goal, site, 1, (), [], locator),
+        Grounding.prepare(goal, site, 2, (), HISTORY, locator),
+        Grounding.prepare(goal, site + "/two", 1, (), HISTORY, locator),
+        Grounding.prepare(goal + " now", site, 1, (), HISTORY, locator),
+    ]:
+        assert different.phrase is None
+    later = Grounding.prepare(
+        goal, site, 1, ("Lake Shoreline", "lake shore – Zone B", "Lake East"), HISTORY, locator
+    )
+    assert later.phrase == "Lake Shore"
+    assert later.matches(later.phrase) == [2]
+    with pytest.raises(ProviderError, match="conflicts"):
+        later.advance(SCROLL, None)
+
+
+@pytest.mark.parametrize(
+    "goal",
+    [
+        "Look past Lake Shore and tell me the next zone",
+        "Find Lake Shore and North East",
+        "Find Lake Shore or locate North Point",
+        'Scroll down until you see "[redacted]"',
+        "Scroll down to find the nearest city",
+        "Do not look for Lake Shore",
+        "Look for Lake Shore after the next divider",
+        "Type a letter to Lake Shore",
+    ],
+)
+def test_an_ambiguous_or_unrelated_goal_does_not_supply_an_implicit_hint(goal: str) -> None:
+    view = Grounding.prepare(goal, "https://directory.invalid", 1, (), [], None)
+    assert view.advance(SCROLL, None) is None
+
+
+def test_a_quoted_landmark_respects_punctuation_and_alphanumeric_boundaries() -> None:
+    goal = 'Scroll to "section 3.1" and check the heading'
+    view = Grounding.prepare(goal, "https://directory.invalid", 1, (), [], None)
+    hint = view.advance(SCROLL, None)
+    assert hint and goal[hint.start : hint.end] == "section 3.1"
+    later = Grounding.prepare(
+        goal,
+        "https://directory.invalid",
+        1,
+        ("subsection 3.1", "section 3.15", "SECTION 3.1: News", "section 3x1", "section 3.1.5"),
+        HISTORY,
+        hint,
+    )
+    assert later.matches("section 3.1") == [3]
+
+
+def test_keep_model_chosen_phrases_in_scripts_without_word_separators() -> None:
+    goal = "查找中央站的车次"
+    view = Grounding.prepare(goal, "https://directory.invalid", 1, (), [], None)
+    hint = view.advance(SCROLL, "中央站")
+    later = Grounding.prepare(
+        goal, "https://directory.invalid", 1, ("下一站中央站出发",), HISTORY, hint
+    )
+    assert later.phrase == "中央站" and later.matches(later.phrase) == [1]
+    accented = Grounding.prepare(
+        "Find São Tomé", "https://directory.invalid", 1, ("São Toméville", "São Tomé"), [], None
+    )
+    assert accented.matches("São Tomé") == [2]
+
+
 @pytest.mark.parametrize("change", ["goal", "generation", "history", "none"])
 async def test_apple_landmark_requires_the_same_goal_verified_scroll_and_page(change: str) -> None:
     seen: list[str | None] = []

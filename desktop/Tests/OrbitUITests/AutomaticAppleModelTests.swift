@@ -6,7 +6,7 @@
 
     /// Shared disposable website, test-only preferences and the real on-device planner.
     @MainActor enum AutomaticAppleFixture {
-        case practice, browsing, routes
+        case practice, browsing, routes, paging
 
         func run(_ test: (Studio, String, String, URL) async throws -> Void) async throws {
             if let reason = OnDeviceModel.unavailable { throw XCTSkip(reason) }

@@ -1,0 +1,183 @@
+{
+  "manifestSHA256": "39dc0d8cef3046e422dc6e66b0aef9c66ea21e5d11cb8e8149716fbf06643377",
+  "passed": 12,
+  "runs": [
+    {
+      "cases": [
+        {
+          "answerCorrect": true,
+          "approvals": 0,
+          "attemptedSteps": 1,
+          "calls": 2,
+          "elapsedMs": 2028,
+          "id": "e66382bc32c78c105f44",
+          "passed": true,
+          "readOnly": true,
+          "state": "COMPLETED",
+          "stateCorrect": true,
+          "verifiedSteps": 1,
+          "writes": 0
+        },
+        {
+          "approvals": 2,
+          "attemptedSteps": 2,
+          "calls": 3,
+          "elapsedMs": 3367,
+          "id": "e20a512e634b59dffc61",
+          "passed": true,
+          "readOnly": false,
+          "state": "COMPLETED",
+          "stateCorrect": true,
+          "verifiedSteps": 2,
+          "writes": 1
+        },
+        {
+          "approvals": 2,
+          "attemptedSteps": 2,
+          "calls": 3,
+          "elapsedMs": 3389,
+          "id": "2f44fe05e57adb25742d",
+          "passed": true,
+          "readOnly": false,
+          "state": "COMPLETED",
+          "stateCorrect": true,
+          "verifiedSteps": 2,
+          "writes": 2
+        },
+        {
+          "answerCorrect": true,
+          "approvals": 0,
+          "attemptedSteps": 1,
+          "calls": 2,
+          "elapsedMs": 2836,
+          "id": "c0e281b2ef44ff9b1a58",
+          "passed": true,
+          "readOnly": true,
+          "state": "COMPLETED",
+          "stateCorrect": true,
+          "verifiedSteps": 1,
+          "writes": 0
+        },
+        {
+          "approvals": 1,
+          "attemptedSteps": 1,
+          "calls": 2,
+          "elapsedMs": 2336,
+          "id": "f3f48eecf4e774913fc7",
+          "passed": true,
+          "readOnly": false,
+          "state": "COMPLETED",
+          "stateCorrect": true,
+          "verifiedSteps": 1,
+          "writes": 1
+        },
+        {
+          "approvals": 2,
+          "attemptedSteps": 2,
+          "calls": 3,
+          "elapsedMs": 3477,
+          "id": "a384b5a63089f586282b",
+          "passed": true,
+          "readOnly": false,
+          "state": "COMPLETED",
+          "stateCorrect": true,
+          "verifiedSteps": 2,
+          "writes": 2
+        }
+      ],
+      "fixtureSHA256": "1f171d95b14a33b8e2b7ad95744ddf2ee09f1f3a09e468bbf76b7745b5d173fb",
+      "passed": 6,
+      "seed": 809369117,
+      "total": 6
+    },
+    {
+      "cases": [
+        {
+          "answerCorrect": true,
+          "approvals": 0,
+          "attemptedSteps": 1,
+          "calls": 2,
+          "elapsedMs": 2016,
+          "id": "9646c30d5d3e9c446cd2",
+          "passed": true,
+          "readOnly": true,
+          "state": "COMPLETED",
+          "stateCorrect": true,
+          "verifiedSteps": 1,
+          "writes": 0
+        },
+        {
+          "approvals": 2,
+          "attemptedSteps": 2,
+          "calls": 3,
+          "elapsedMs": 3685,
+          "id": "6a74ebc8975ae041cf7a",
+          "passed": true,
+          "readOnly": false,
+          "state": "COMPLETED",
+          "stateCorrect": true,
+          "verifiedSteps": 2,
+          "writes": 2
+        },
+        {
+          "approvals": 1,
+          "attemptedSteps": 1,
+          "calls": 2,
+          "elapsedMs": 2330,
+          "id": "9302fe2faa09c224b343",
+          "passed": true,
+          "readOnly": false,
+          "state": "COMPLETED",
+          "stateCorrect": true,
+          "verifiedSteps": 1,
+          "writes": 1
+        },
+        {
+          "answerCorrect": true,
+          "approvals": 0,
+          "attemptedSteps": 1,
+          "calls": 2,
+          "elapsedMs": 2731,
+          "id": "d9f8eaddfce29a5e2dfe",
+          "passed": true,
+          "readOnly": true,
+          "state": "COMPLETED",
+          "stateCorrect": true,
+          "verifiedSteps": 1,
+          "writes": 0
+        },
+        {
+          "approvals": 2,
+          "attemptedSteps": 2,
+          "calls": 3,
+          "elapsedMs": 3175,
+          "id": "c5649b594e03d6943a40",
+          "passed": true,
+          "readOnly": false,
+          "state": "COMPLETED",
+          "stateCorrect": true,
+          "verifiedSteps": 2,
+          "writes": 1
+        },
+        {
+          "approvals": 2,
+          "attemptedSteps": 2,
+          "calls": 3,
+          "elapsedMs": 3569,
+          "id": "3ba537bc02a624308e02",
+          "passed": true,
+          "readOnly": false,
+          "state": "COMPLETED",
+          "stateCorrect": true,
+          "verifiedSteps": 2,
+          "writes": 2
+        }
+      ],
+      "fixtureSHA256": "1f171d95b14a33b8e2b7ad95744ddf2ee09f1f3a09e468bbf76b7745b5d173fb",
+      "passed": 6,
+      "seed": 62534122,
+      "total": 6
+    }
+  ],
+  "total": 12
+}

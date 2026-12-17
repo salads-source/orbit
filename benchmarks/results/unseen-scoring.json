@@ -1,0 +1,90 @@
+{
+    "cases": [
+        {
+            "answerCorrect": false,
+            "approvals": 0,
+            "attemptedSteps": 1,
+            "calls": 2,
+            "elapsedMs": 2607,
+            "id": "308ff35d19a3fb8c367d",
+            "passed": false,
+            "readOnly": true,
+            "state": "COMPLETED",
+            "stateCorrect": true,
+            "verifiedSteps": 1,
+            "writes": 0
+        },
+        {
+            "answerCorrect": true,
+            "approvals": 0,
+            "attemptedSteps": 1,
+            "calls": 2,
+            "elapsedMs": 2098,
+            "id": "fefbca20735660a6c4c6",
+            "passed": true,
+            "readOnly": true,
+            "state": "COMPLETED",
+            "stateCorrect": true,
+            "verifiedSteps": 1,
+            "writes": 0
+        },
+        {
+            "approvals": 10,
+            "attemptedSteps": 10,
+            "calls": 10,
+            "elapsedMs": 12681,
+            "id": "8aaeddc66a30bf0f1f63",
+            "passed": false,
+            "readOnly": false,
+            "state": "PAUSED",
+            "stateCorrect": false,
+            "verifiedSteps": 10,
+            "writes": 10
+        },
+        {
+            "approvals": 2,
+            "attemptedSteps": 2,
+            "calls": 3,
+            "elapsedMs": 3904,
+            "id": "0decb7dc8631ebabcfc8",
+            "issue": "approval",
+            "passed": false,
+            "readOnly": false,
+            "state": "WAITING_FOR_USER",
+            "stateCorrect": true,
+            "verifiedSteps": 2,
+            "writes": 2
+        },
+        {
+            "approvals": 5,
+            "attemptedSteps": 5,
+            "calls": 6,
+            "elapsedMs": 8192,
+            "id": "b46fb738a83b446af9c7",
+            "issue": "approval",
+            "passed": false,
+            "readOnly": false,
+            "state": "WAITING_FOR_USER",
+            "stateCorrect": false,
+            "verifiedSteps": 5,
+            "writes": 5
+        },
+        {
+            "approvals": 1,
+            "attemptedSteps": 1,
+            "calls": 1,
+            "elapsedMs": 4768,
+            "id": "b7178edb7054884567e9",
+            "passed": false,
+            "readOnly": false,
+            "state": "WAITING_FOR_USER",
+            "stateCorrect": false,
+            "verifiedSteps": 0,
+            "writes": 0
+        }
+    ],
+    "fixtureSHA256": "1f171d95b14a33b8e2b7ad95744ddf2ee09f1f3a09e468bbf76b7745b5d173fb",
+    "passed": 1,
+    "seed": 267300324,
+    "total": 6
+}

@@ -120,4 +120,11 @@ def serve(
 
 
 if __name__ == "__main__":
-    serve(Path(sys.argv[1]).resolve(strict=True), "practice", PAGE, ("start", "play"), ordered=True)
+    root = Path(sys.argv[1]).resolve(strict=True)
+    if sys.argv[2:] in (["--notice", "0"], ["--notice", "1"]):
+        rooms = ("Linseed", "Wattle", "Tulip", "Myrtle", "Heather", "Willow")
+        room = "Room " + secrets.choice(rooms[int(sys.argv[3]) :: 2])
+        content = f"<!doctype html><title>Schedule</title><h1>Meeting notice</h1><p>We meet in {room} tomorrow.</p>"
+        serve(root, "practice", content.encode(), (), oracle=room)
+    else:
+        serve(root, "practice", PAGE, ("start", "play"), ordered=True)

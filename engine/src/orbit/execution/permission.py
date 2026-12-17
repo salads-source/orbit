@@ -9,7 +9,10 @@ from typing import Any
 from orbit.browser.wire import web_origin
 from orbit.configuration.run import Run
 from orbit.contracts import READ, Action, Stale, WriteRestriction
+from orbit.execution.navigation import RoutineNavigation
+from orbit.observation.buffer import Frame
 from orbit.planner.scroll import ScrollTurn
+from orbit.privacy import SanitizedObservation
 
 _RESTRICTIONS: dict[WriteRestriction, str] = {
     "external_link": "This link leaves the assigned website or has an unsupported address.",
@@ -39,11 +42,28 @@ class Proposal:
     nonce: str
     expires: float
     wall_deadline: float
+    routine_navigation: int = 0
+    allow_navigation: bool = False
 
     @classmethod
-    def issue(cls, action: Action, signature: str, version: int, description: str) -> Proposal:
+    def issue(
+        cls,
+        action: Action,
+        signature: str,
+        version: int,
+        description: str,
+        *,
+        routine_navigation: int = 0,
+    ) -> Proposal:
         return cls(
-            action, signature, version, description, token_hex(24), monotonic() + 90, time() + 90
+            action,
+            signature,
+            version,
+            description,
+            token_hex(24),
+            monotonic() + 90,
+            time() + 90,
+            routine_navigation,
         )
 
     @property
@@ -77,10 +97,12 @@ class PermissionEvaluator:
         self.expires = monotonic() + spec.ttl_seconds
         self._wall_deadline = time() + spec.ttl_seconds
         self.revoked = False
+        self.navigation = RoutineNavigation(spec.target)
         self.begin_turn(planner_scroll=spec.planner_scroll)
 
     def begin_turn(self, *, planner_scroll: bool) -> None:
-        """Only an explicit user instruction can grant another scroll allowance."""
+        """A new instruction cannot inherit a prior gesture approval."""
+        self.navigation.clear()
         self._scrolls_left = 10 if planner_scroll else 0
         self._scroll_page: tuple[int, str] | None = None
         self._next_scroll: Action | None = None
@@ -142,8 +164,24 @@ class PermissionEvaluator:
             raise Denied(
                 "Browser shortcuts can change other tabs. Use a visible page control instead."
             )
-        if a.action not in capabilities(self.spec, available):
+        allowed = capabilities(self.spec, available)
+        if a.action not in allowed:
             raise Denied("This action is unavailable for this target or mode.")
+        # Runner supplies the current, narrower list on every filtered view,
+        # both before review and under the dispatch lock. Static checks may
+        # also be called independently with just the target's scope.
+        if isinstance(view, SanitizedObservation) or "available_actions" in view:
+            offered = view.get("available_actions")
+            if (
+                not isinstance(offered, list)
+                or not all(isinstance(verb, str) and verb in allowed for verb in offered)
+                or a.action not in offered
+            ):
+                if a.action == "scroll":
+                    raise Denied("The current view does not offer scrolling.")
+                if a.action not in READ:
+                    raise Denied("This instruction cannot change the target that way.")
+                raise Denied("This action is unavailable in the current view.")
         if (
             a.action not in READ
             and (self.spec.target == "web" or self.spec.target.startswith("chrome:"))
@@ -240,8 +278,27 @@ class PermissionEvaluator:
             if origin != view.get("origin"):
                 raise Denied("Navigation would leave the assigned website.")
 
-    def review(self, action: Action, *, scroll: ScrollTurn | None = None) -> bool:
-        # Neither exception can change another control, target or mode.
+    def consider_navigation(
+        self, action: Action, frame: Frame, *, goal: str, low_risk: bool
+    ) -> None:
+        if (
+            self.spec.mode in {"background", "autonomous"}
+            and not self.spec.read_only
+            and not self.spec.policy.hidden_ids
+            and not self.spec.policy.masks
+            and frame.view["origin"] in self.spec.policy.allowed_origins
+            and self.spec.labels == ["PUBLIC"]
+        ):
+            self.navigation.consider(action, frame, goal=goal, low_risk=low_risk)
+        else:
+            self.navigation.clear()
+
+    def review(
+        self, action: Action, *, scroll: ScrollTurn | None = None, frame: Frame | None = None
+    ) -> bool:
+        if frame and self.navigation.permits(action, frame):
+            return False
+        # Neither scroll exception can change another control, target or mode.
         if (
             not self.spec.read_only
             and self.spec.mode in {"background", "autonomous"}

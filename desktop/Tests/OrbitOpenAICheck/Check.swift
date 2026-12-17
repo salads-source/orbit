@@ -21,6 +21,14 @@ enum OrbitOpenAICheck {
     static func main() async {
         do {
             let args = Array(CommandLine.arguments.dropFirst())
+            if args == [GeneralCheck.rehearsal] || args == [GeneralCheck.paid] {
+                try await GeneralCheck(live: args == [GeneralCheck.paid]).run()
+                return
+            }
+            if args == [BoardCheck.rehearsal] || args == [BoardCheck.paidGame] {
+                try await BoardCheck(live: args == [BoardCheck.paidGame]).run()
+                return
+            }
             guard args == [offline] || args == [paid] else { throw Failure.arguments }
             let live = args == [paid]
             print(live ? "Live OpenAI check · three fixture steps" : "Loopback rehearsal · no spend")
@@ -35,14 +43,14 @@ enum OrbitOpenAICheck {
         }
     }
 
-    private static func approvedProfile() async throws -> Provider {
+    static func approvedProfile(for origin: String = site) async throws -> Provider {
         guard Brand.bundleIdentifier == "org.orbit.local",
             let bytes = UserDefaults.standard.persistentDomain(forName: Brand.bundleIdentifier)?[
                 "orbit.preferences.v1"] as? Data,
             let settings = try? PreferencesArchive.decode(bytes),
             settings.provider == .openai, !settings.localOnly, !settings.readOnly,
             !settings.excludedApps.contains("com.google.Chrome"),
-            settings.sites.isEmpty || settings.sites.contains(site), settings.masks[site] == nil,
+            settings.sites.isEmpty || settings.sites.contains(origin), settings.masks[origin] == nil,
             let saved = settings.profiles[.openai],
             saved.destination(.openai) == "https://api.openai.com/v1",
             saved.approvedEndpoint == saved.destination(.openai),

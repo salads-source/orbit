@@ -1,5 +1,7 @@
 # Third-party software
 
+The optional developer-only [private practice fixture](fixtures/chess/README.md) uses [chess.js 1.4.0](https://www.npmjs.com/package/chess.js/v/1.4.0) for rule checking and portable game records. Its [BSD-2-Clause notice](fixtures/chess/THIRD_PARTY_LICENSE.txt) is included with the fixture. Neither the game nor its npm dependency ships in Orbit.app.
+
 Orbit source uses the MIT licence in LICENSE. Reference projects were studied, with no source or assets copied. The [design notes](docs/REFERENCES.md) credit each project. A debug build uses the checkout. The release builder stages the Python runtime, engine wheels, extension and bridge in `Contents/Resources/OrbitRuntime` within the app. It omits browser binaries, personal profiles, npm build modules, speech models and Apple frameworks. This is a local development build. Review component licences, export requirements and notices before distributing a compiled package.
 
 [pack_runtime.py](scripts/pack_runtime.py) stages uv-managed [CPython](https://github.com/python/cpython) 3.12 with its PSF and historical notices under `engine/.venv/lib/python3.12/LICENSE.txt`. The build ID is in `engine/.venv/PYTHON_BUILD`. The Python wheel versions and source checksums are in [engine/uv.lock](engine/uv.lock). The included runtime dependency list is in `engine/.venv/packages.json`. Licence identifiers below come from installed distribution metadata. The builder preserves the packages' licence files and checks for their presence.

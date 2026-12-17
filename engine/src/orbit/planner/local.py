@@ -77,6 +77,27 @@ def asks_about_view(goal: str) -> bool:
     return bool(_QUESTION.match(text)) and not _CHANGE.search(_NO_INPUT.sub("", text))
 
 
+def read_only_question(goal: str) -> bool:
+    """A read-only grant permits a text reply without a fixed question prefix.
+
+    Keep explicit control operations on the normal action path so they can be
+    refused or individually verified. Never interpret page content here.
+    """
+    text = normalise(unicodedata.normalize("NFKC", goal).replace("’", "'"))
+    if not text or requests_preview(text) or text in SHORTCUTS or text in CONTROLS:
+        return False
+    if re.search(r"\b(?:highlight|point out|annotate|outline|wait|inspect|show me where)\b", text):
+        return False
+    if asks_about_view(text):
+        return needs_written_answer(text)
+    # In a read-only context a request for a reply format may appear anywhere
+    # in the instruction. Sending an actual message remains unavailable.
+    task = re.sub(r"\breply with\b", "", _NO_INPUT.sub("", text))
+    return not _CHANGE.search(task) and not re.search(
+        r"^(?:please )?(?:email|message|book|schedule|complete|post|order|respond to)\b", task
+    )
+
+
 def needs_written_answer(goal: str) -> bool:
     """A raw excerpt can answer a plain read, but is not a summary or explanation."""
     return bool(
@@ -90,6 +111,14 @@ def needs_written_answer(goal: str) -> bool:
 def command(goal: str, observation_id: str, target: str = "") -> Action | None:
     text = normalise(goal)
     pair = SHORTCUTS.get(text)
+    if text == "read the visible text":
+        # An explicit excerpt is observation work. Only a subsequent question
+        # about the excerpt needs a model. Never interpret the excerpt itself.
+        return Action(
+            action="read",
+            observation_id=observation_id,
+            expected_result="Readable text remains in the authorised view.",
+        )
     if target.startswith("native:") and text in {
         "open app",
         "open application",

@@ -21,6 +21,8 @@ struct ResolvedCommand: Equatable, Sendable {
     var native: NativeTarget?
     var openOnly = false
     var launchIfNeeded = false
+    var alreadyRunning: CommandApp?
+    var remainingBudget: SequenceBudget?
 
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
 }
@@ -115,7 +117,7 @@ extension Studio {
     /// Spoken bare sites commonly redirect from the root to www. Explicit
     /// URLs, ports, paths, masked sites and later navigations stay exact.
     func permittedAlias(_ url: String) -> String? {
-        guard preferences.allowWwwRedirect, !draft.contains(":"),
+        guard preferences.allowWwwRedirect, !(orderedRun?.current?.explicitURL ?? draft.contains(":")),
             let parts = URLComponents(string: url), let host = parts.host,
             !host.hasPrefix("www."), host.split(separator: ".").count == 2,
             url == "https://" + host
@@ -196,7 +198,15 @@ extension Studio {
             return ResolvedCommand(
                 target: tab.target, title: targetName(tab.target), mode: mode, goal: next, binding: tab)
         case .application(let name, let instruction):
-            let app = try await environment.installed(name)
+            let app = try await environment.named(name)
+            try Task.checkCancellation()
+            if let batch = orderedRun, !batch.comparisonApps.isEmpty {
+                guard batch.comparisonApps[name] == app, app.pid != nil,
+                    instruction == "Read the visible text", batch.authorized(self)
+                else {
+                    throw UserIssue("The reviewed app changed. Check its window and start again.")
+                }
+            }
             return try await applicationRoute(
                 app, named: true, goal: instruction, mode: mode, preview: preview)
         case .current:
@@ -214,13 +224,17 @@ extension Studio {
         }
     }
 
-    private func applicationRoute(
-        _ app: CommandApp, named: Bool, goal: String?, mode: Mode, preview: Bool
-    ) async throws -> ResolvedCommand? {
+    func checkAutomaticAccess(to app: CommandApp) throws {
         guard !preferences.excludedApps.contains(app.bundle), app.bundle != Brand.bundleIdentifier,
             !["com.apple.keychainaccess", "com.apple.passwords", "com.apple.securityagent"].contains(
                 app.bundle.lowercased())
         else { throw UserIssue("This app is excluded from automatic commands.") }
+    }
+
+    private func applicationRoute(
+        _ app: CommandApp, named: Bool, goal: String?, mode: Mode, preview: Bool
+    ) async throws -> ResolvedCommand? {
+        try checkAutomaticAccess(to: app)
         guard mode != .autonomous else {
             throw UserIssue("Use Background or Companion for an application.")
         }
@@ -259,8 +273,16 @@ extension Studio {
         _ = try scope(target, route: route)
         if let pid = app.pid {
             if named && goal == nil && !preview {
+                if orderedRun != nil {
+                    // The exact installed application is already running.
+                    // No launch, AX access or model call is needed.
+                    route.alreadyRunning = app
+                    return route
+                }
                 previewingWebsite = false
-                routePreview = "\(app.name) is already running. You can give it an instruction by name."
+                let message = "\(app.name) is already running. You can give it an instruction by name."
+                environment.runningPreview = (app, message)
+                routePreview = message
                 return nil
             }
             route.native?.window = try await environment.focusedWindow(initial, pid)
@@ -282,11 +304,14 @@ extension Studio {
         let (tab, created) = try await client.currentTab(
             allowedOrigins: allowed, openURL: url,
             selectionID: token)
-        if created { provisionalTab = tab }
         guard selectingTab == token, generation == cancellationGeneration, session == commandSession,
             !emergency,
             !preferences.excludesChrome, allowed.isEmpty || allowed.contains(tab.origin)
-        else { throw CancellationError() }
+        else {
+            if created { releaseProvisional(tab) }
+            throw CancellationError()
+        }
+        if created { provisionalTab = tab }
         // The RPC reply and the coalesced state event can arrive in either order.
         if assignedTab(tab.target) != tab {
             let fresh = try await client.snapshot()
@@ -308,6 +333,10 @@ extension Studio {
         }
         guard let tab = provisionalTab else { return }
         provisionalTab = nil
+        releaseProvisional(tab)
+    }
+
+    private func releaseProvisional(_ tab: TabBinding) {
         // An automatic invocation may have reused a manually assigned tab.
         // Only an attachment created by this invocation is provisional.
         if snapshot.tasks.contains(where: { $0.target == tab.target && !$0.state.isTerminal }) { return }
@@ -318,6 +347,9 @@ extension Studio {
     }
 
     func declineRemote() {
+        if orderedRun?.phase == .consent {
+            endDestinations("Destination review cancelled. Later steps will not run.")
+        }
         pendingRemote = nil
         confirmRemote = false
         cancelTabSelection()

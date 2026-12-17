@@ -30,9 +30,11 @@ from orbit.ipc.methods import (
     Unassign,
     UpdatePolicy,
 )
-from orbit.planner.local import CONTROLS, asks_about_view, normalise, requests_preview
+from orbit.planner.local import CONTROLS, normalise, requests_preview
 from orbit.planner.scroll import ScrollTurn
+from orbit.planner.suggestions import CancelSuggestion, SuggestGoal, Suggestions
 from orbit.privacy import PlaceholderVault, PrivacyBlocked
+from orbit.privacy.local_text import LocalText, check_local_text
 from orbit.providers import ProviderError
 from orbit.providers.apple import LocalInput
 from orbit.recovery import METHODS as FILE_METHODS
@@ -54,6 +56,7 @@ class Service:
         )
         self.library = Library(self.pool)
         self.files = FileManager(db, self.pool.runner.resources)
+        self.suggestions = Suggestions()
         self.maintaining = False
         self.recovery_notice = ""
         self.shutdown = asyncio.Event()
@@ -62,6 +65,7 @@ class Service:
     def disconnected(self) -> None:
         self.pool.stop()
         self.files.interrupt()
+        self.suggestions.interrupt()
         self.hub.cancel_selection()
         self.hub.end_learning()
 
@@ -108,6 +112,7 @@ class Service:
     async def close(self) -> None:
         self.hub.cancel_selection()
         self.files.interrupt()
+        self.suggestions.interrupt()
         await self.pool.close()
         await self.hub.close()
         await self.db.close()
@@ -268,9 +273,11 @@ class Service:
             t.grant.begin_turn(planner_scroll=p.planner_scroll)
             # A follow-up can narrow, never silently broaden, this task's authority.
             t.preview_only |= requests_preview(p.goal)
-            t.answer_requested = asks_about_view(p.goal)
+            t.set_response_mode(p.goal)
             t.goal = t.filter.redact(p.goal)
             t.context.clear()
+            t.progress.clear()
+            t.effects.clear()
             t.replay = None
             t.needs_instruction = False
             t.draft.discard()
@@ -300,7 +307,7 @@ class Service:
             elif isinstance(t.backend, ChromeBackend | PlaywrightBackend):
                 t.backend.capture_image = p.policy.share_image
         elif isinstance(p, Approval):
-            pool.approve(t, p.nonce, p.allow)
+            pool.approve(t, p.nonce, p.allow, routine_navigation=p.routine_navigation)
         elif isinstance(p, Priority):
             t.priority = p.priority
             pool.wake()
@@ -331,6 +338,7 @@ class Service:
             "pause_all",
             "cancel",
             "cancel_current",
+            "cancel_suggestion",
             "intervene",
             "revoke",
             "native.result",
@@ -338,6 +346,20 @@ class Service:
             "snapshot",
         }:
             raise Fault("Wait for local data cleanup to finish.")
+        if isinstance(p, CancelSuggestion):
+            self.suggestions.interrupt(p.id)
+            return {}
+        if isinstance(p, SuggestGoal):
+            if self.pool.stopped or self.shutdown.is_set():
+                raise Fault("Emergency stop is active.")
+            return await self.suggestions.submit(p)
+        if isinstance(p, LocalText):
+            if self.pool.stopped:
+                raise Fault("Emergency stop is active.")
+            checked = await asyncio.to_thread(check_local_text, p)
+            if self.pool.stopped:
+                raise Fault("Emergency stop is active.")
+            return checked
         if method in FILE_METHODS:
             if self.pool.stopped:
                 raise Fault("Emergency stop is active.")
@@ -345,6 +367,7 @@ class Service:
         if method in {"reset_data", "clear_history"}:
             self.maintaining = True
             self.hub.cancel_selection()
+            self.suggestions.interrupt()
             try:
                 await self._clear(reset=method == "reset_data")
             finally:
@@ -402,6 +425,7 @@ class Service:
         elif method == "pause_all":
             self.hub.cancel_selection()
             self.files.interrupt()
+            self.suggestions.interrupt()
             self.pool.stop(pause=True)
         elif method == "reset_stop":
             self.pool.stopped = False

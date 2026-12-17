@@ -13,7 +13,7 @@ from orbit.agent.task import Task
 from orbit.configuration.run import Run
 from orbit.contracts import Action, Target
 from orbit.ipc.methods import Followup
-from orbit.planner.local import asks_about_view
+from orbit.planner.local import asks_about_view, read_only_question
 from orbit.privacy import Policy
 from orbit.providers import MockProvider, create_provider
 
@@ -79,7 +79,67 @@ def test_changes_need_their_own_evidence(goal):
     assert not asks_about_view(goal)
 
 
-async def test_openai_stream_verified_with_one_response_and_no_input(pool):
+async def test_local_excerpt_reads_only_filtered_semantics_without_models_or_input(pool):
+    planner = Answer(FORECAST)
+    t = start(pool, planner, goal="Read the visible text", read_only=True)
+    await until(t, State.COMPLETED)
+    assert t.summary == "Save"
+    assert list(t.history) == ["read · VERIFIED · Save"]
+    assert planner.calls == 0 and t.backend.writes == 0
+    assert t.stats["local_text_reads"] == 1 and "CANARY" not in str(t.snapshot())
+
+
+async def test_local_excerpt_refuses_when_all_text_hidden(pool):
+    planner = Answer(FORECAST)
+    t = start(pool, planner, goal="Read the visible text", policy=Policy(patterns=["Save"]))
+    await until(t, State.WAITING_FOR_USER)
+    assert "No readable text" in t.summary and not t.history
+    assert not planner.calls and not t.backend.writes
+
+
+async def test_long_local_excerpt_is_bounded_and_explicitly_marked(pool):
+    class LongPage(Fixture):
+        async def observe(self):
+            view = await super().observe()
+            return view.model_copy(
+                update={
+                    "elements": [
+                        view.elements[0].model_copy(
+                            update={"text": "A long line of visible words. " * 64}
+                        ),
+                        view.elements[1],
+                    ]
+                }
+            )
+
+    t = start(pool, Answer(), goal="Read the visible text")
+    t.backend = LongPage()
+    await until(t, State.COMPLETED)
+    assert len(t.summary) == 1500 and t.summary.endswith("…")
+    assert t.stats["excerpt_truncated"] == 1 and "CANARY" not in str(t.snapshot())
+
+
+async def test_local_excerpt_obeys_dry_run_and_required_text(pool):
+    planner = Answer(FORECAST)
+    t = start(pool, planner, goal="Read the visible text.", mode="dry_run")
+    await until(t, State.COMPLETED)
+    assert t.summary.startswith("Preview only") and not t.history
+    t = start(pool, planner, goal="Read the visible text", verify_text="Not visible")
+    await until(t, State.WAITING_FOR_USER)
+    assert t.rechecking and "expected text is missing" in t.summary
+    assert not planner.calls and not t.backend.writes
+
+
+@pytest.mark.parametrize(
+    ("goal", "mode", "read_only"),
+    [
+        (GOAL, "background", False),
+        ("I need the label here. Reply with the label alone.", "background", True),
+        ("For this panel, name the available control.", "guide", False),
+        ("この画面のボタンの名前を教えてください。", "background", True),
+    ],
+)
+async def test_openai_stream_verified_with_one_response_and_no_input(pool, goal, mode, read_only):
     cfg = synthetic_config().model_copy(update={"vision": False, "stream": True})
     requests = []
 
@@ -95,7 +155,7 @@ async def test_openai_stream_verified_with_one_response_and_no_input(pool):
         assert set(spec["schema"]["properties"]) == {"outcome", "text"}
         assert spec["schema"]["properties"]["outcome"]["enum"] == ["answer", "ask_user"]
         payload = json.loads(body["input"][0]["content"][0]["text"])
-        assert payload["goal"] == GOAL and not payload["history"]
+        assert payload["goal"] == goal and not payload["history"]
         view = payload["observation"]
         assert {"read", "finish"} <= set(view["available_actions"])
         assert not {"click", "scroll", "type"}.intersection(view["available_actions"])
@@ -125,7 +185,16 @@ async def test_openai_stream_verified_with_one_response_and_no_input(pool):
         )
 
     provider = create_provider(cfg, transport=httpx.MockTransport(respond))
-    t = start(pool, provider, provider=cfg, max_steps=1, verify_text="Save")
+    t = start(
+        pool,
+        provider,
+        goal=goal,
+        mode=mode,
+        provider=cfg,
+        read_only=read_only,
+        max_steps=1,
+        verify_text="Save",
+    )
     await until(t, State.COMPLETED)
     snapshot = t.snapshot()
     assert requests == [snapshot["preview"]]
@@ -140,6 +209,42 @@ async def test_openai_stream_verified_with_one_response_and_no_input(pool):
     assert ANSWER not in str(journal)
     for marker in ("test@fixture.invalid", "CANARY", FORECAST):
         assert marker not in str((snapshot, journal))
+
+
+@pytest.mark.parametrize(
+    "goal",
+    [
+        "Click Save",
+        "Submit the form",
+        "Reply to the sender",
+        "Highlight Save",
+        "Wait for refresh",
+        "Tell me the price then buy it",
+        "Open the next tab",
+        "Draft a note and send it",
+        "Read the visible text",
+        "Zoom out",
+        "Inspect",
+        "Show me where the button is",
+    ],
+)
+def test_read_only_scope_does_not_turn_actions_or_plain_reads_into_answers(goal):
+    assert not read_only_question(goal)
+
+
+async def test_read_only_inference_cannot_claim_a_submit_is_verified(pool):
+    t = start(pool, Answer("Sent successfully."), goal="Submit the form", read_only=True)
+    await until(t, State.WAITING_FOR_USER)
+    assert not t.answer_requested and not t.text_question
+    assert not t.history and not t.backend.writes
+    assert "unverified" in t.summary
+
+
+async def test_open_ended_request_without_read_only_scope_still_needs_evidence(pool):
+    t = start(pool, Answer("The request is complete."), goal="Get everything ready for me")
+    await until(t, State.WAITING_FOR_USER)
+    assert not t.answer_requested and not t.text_question
+    assert not t.history and not t.backend.writes
 
 
 async def test_discard_answer_on_new_generation_even_when_text_unchanged(pool):

@@ -197,7 +197,7 @@ async def test_setup_status_includes_opt_ins_but_no_sites_or_profile_id(tmp_path
                 await desk.popup.locator("#" + field).click()
             expected = {
                 "profiles": 1,
-                "extension_version": "0.1.2",
+                "extension_version": "0.1.3",
                 "current": current_flag,
                 "open_sites": sites_flag,
             }

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from time import perf_counter
 from typing import Any
 
@@ -12,13 +14,21 @@ from pydantic import ValidationError
 
 from orbit.contracts import Action
 from orbit.execution.verification import has_answer
+from orbit.planner.suggestions_contract import Answer, Draft, Outline, Suggestion, SuggestionText
 from orbit.privacy import PrivacyBlocked, SanitizedObservation
 
 from .base import Capabilities, Decision, Provider, ProviderError, ViewAnswer, empty_metrics
 from .grounding import BrowserProposal, Landmark
 from .parsing import events, invalid, read_object
-from .requests import WireRequest, encode
-from .responses import Decoder, Tokens
+from .requests import WireRequest, encode, encode_suggestion
+from .responses import Decoder, Tokens, validate_suggestion_envelope
+
+
+def _check_interruption() -> None:
+    # A transport can finish an awaited request while it handles cancellation.
+    # A late preflight response must never let user data leave in a second POST.
+    if (task := asyncio.current_task()) and task.cancelling():
+        raise asyncio.CancelledError
 
 
 def _status(response: httpx.Response) -> None:
@@ -59,8 +69,18 @@ class Gateway:
         self._config = self._config.model_copy(update={"api_key": None})
         await self._client.aclose()
 
-    async def plan(self, goal: str, observation: dict[str, Any], history: list[str]) -> Action:
-        result = await self._generate(Action, goal, observation, history)
+    async def plan(
+        self,
+        goal: str,
+        observation: dict[str, Any],
+        history: list[str],
+        *,
+        progress: str | None = None,
+        answer_only: bool = False,
+    ) -> Action:
+        result = await self._generate(
+            Action, goal, observation, history, progress=progress, answer_only=answer_only
+        )
         if not isinstance(result, Action) or result.observation_id != observation["observation_id"]:
             raise ProviderError(
                 "The proposed step referenced a different view. Check the target before resuming.",
@@ -124,7 +144,68 @@ class Gateway:
         goal: str,
         observation: dict[str, Any],
         history: list[str],
+        *,
+        progress: str | None = None,
+        answer_only: bool = False,
     ) -> Action | Decision:
+        async with self._turn():
+            request = await asyncio.to_thread(
+                encode,
+                self._config,
+                output,
+                goal,
+                observation,
+                history,
+                self._landmark,
+                progress=progress,
+                answer_only=answer_only,
+            )
+            await self._prepare(request)
+            if not isinstance(observation, SanitizedObservation):
+                raise PrivacyBlocked("An unfiltered observation cannot be used")
+            observation.assert_current()
+            result = await self._send(request, output)
+            observation.assert_current()
+            if request.step and isinstance(result, Action) and not request.step.accepts(result):
+                raise ProviderError(
+                    "The proposal does not match the next requested step. "
+                    "Check the target and give a new instruction.",
+                    "invalid_response",
+                )
+            if output is Action:
+                self._landmark = None
+                if request.grounding and isinstance(result, BrowserProposal):
+                    step = result.executable()
+                    if step.observation_id == observation["observation_id"]:
+                        self._landmark = request.grounding.advance(step, result.landmark)
+                    return step
+            if not isinstance(result, (Action, Decision)):
+                raise invalid()
+            return result
+
+    async def suggest(self, proposal: SuggestionText) -> Suggestion:
+        """Generate a standalone proposal without an agent context or model tools."""
+        async with self._turn():
+            request = await asyncio.to_thread(encode_suggestion, self._config, proposal)
+            await self._prepare(request)
+            result = await self._send(request, proposal.response_type)
+            if not isinstance(result, (Outline, Draft, Answer)):
+                raise invalid()
+            await asyncio.to_thread(proposal.check_reply, result)
+            return result
+
+    async def _prepare(self, request: WireRequest) -> None:
+        _check_interruption()
+        if self._client.is_closed:
+            raise ProviderError("The provider session is closed", "closed")
+        if self._config.kind == "ollama":
+            await self._preflight_ollama(request)
+            _check_interruption()
+        if self._client.is_closed:
+            raise ProviderError("The provider session is closed", "closed")
+
+    @asynccontextmanager
+    async def _turn(self) -> AsyncIterator[None]:
         if self._client.is_closed:
             raise ProviderError("The provider session is closed", "closed")
         if self._busy.locked():
@@ -132,38 +213,7 @@ class Gateway:
         async with self._busy:
             try:
                 async with asyncio.timeout(50):
-                    request = await asyncio.to_thread(
-                        encode, self._config, output, goal, observation, history, self._landmark
-                    )
-                    if self._client.is_closed:
-                        raise ProviderError("The provider session is closed", "closed")
-                    if self._config.kind == "ollama":
-                        await self._preflight_ollama(request)
-                    if self._client.is_closed:
-                        raise ProviderError("The provider session is closed", "closed")
-                    if not isinstance(observation, SanitizedObservation):
-                        raise PrivacyBlocked("An unfiltered observation cannot be used")
-                    observation.assert_current()
-                    result = await self._send(request, output)
-                    observation.assert_current()
-                    if (
-                        request.step
-                        and isinstance(result, Action)
-                        and not request.step.accepts(result)
-                    ):
-                        raise ProviderError(
-                            "The proposal does not match the next requested step. "
-                            "Check the target and give a new instruction.",
-                            "invalid_response",
-                        )
-                    if output is Action:
-                        self._landmark = None
-                        if request.grounding and isinstance(result, BrowserProposal):
-                            step = result.executable()
-                            if step.observation_id == observation["observation_id"]:
-                                self._landmark = request.grounding.advance(step, result.landmark)
-                            return step
-                    return result
+                    yield
             except PrivacyBlocked:
                 raise ProviderError(
                     "This preview cannot be shared with a model", "privacy"
@@ -188,8 +238,8 @@ class Gateway:
                 self._client.cookies.clear()
 
     async def _send(
-        self, request: WireRequest, output: type[Action] | type[Decision]
-    ) -> Action | Decision:
+        self, request: WireRequest, output: type[Action | Decision | Suggestion]
+    ) -> Action | Decision | Suggestion:
         decoder = Decoder(self._config.kind)
         start = perf_counter()
         self.metrics["llm_calls"] += 1
@@ -219,7 +269,11 @@ class Gateway:
                         "invalid_response",
                     )
                 else:
-                    decoder.body(await read_object(response))
+                    payload = await read_object(response)
+                    if output in (Draft, Outline, Answer):
+                        validate_suggestion_envelope(payload, self._config.kind)
+                    decoder.body(payload)
+            _check_interruption()
             result = decoder.finish()
             # Ensure escaped lone surrogates and non-finite numbers cannot
             # survive JSON parsing and later break the desktop control channel.
@@ -248,6 +302,8 @@ class Gateway:
                     )
                 elif output is Decision:
                     message = "The decision model returned an invalid assessment. No step ran."
+                elif output in (Draft, Outline, Answer):
+                    message = "The provider returned an invalid suggestion."
                 else:
                     message = "The planner proposed an invalid step. No step ran."
                 raise ProviderError(message, "invalid_response") from None

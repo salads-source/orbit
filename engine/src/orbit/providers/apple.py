@@ -9,7 +9,7 @@ from typing import Any, Literal
 
 from pydantic import Field, ValidationError
 
-from orbit.contracts import Action, Strict, Target, TargetLost, Verb
+from orbit.contracts import Action, Rect, Strict, Target, TargetLost, Verb
 from orbit.privacy import PrivacyBlocked, SanitizedObservation
 
 from .base import Capabilities, Decision, ProviderError, empty_metrics
@@ -37,6 +37,7 @@ class VisibleControl(Strict):
     number: int = Field(ge=1, le=128)
     role: str = Field(max_length=128)
     text: str = Field(max_length=16384, repr=False)
+    bounds: Rect | None = None
 
 
 class LocalInput(Strict):
@@ -48,6 +49,8 @@ class LocalInput(Strict):
     origin: str = Field(max_length=2048, repr=False)
     source: str = Field(max_length=64)
     landmark: str | None = Field(default=None, min_length=2, max_length=120, repr=False)
+    omitted_clicks: list[int] = Field(default_factory=list, max_length=128)
+    changed_controls: list[int] = Field(default_factory=list, max_length=128)
 
 
 class LocalStep(Strict):
@@ -75,6 +78,8 @@ def _prepare(
     goal: str,
     history: list[str],
     reference: Landmark | None = None,
+    omitted_clicks: tuple[int, ...] = (),
+    changed_controls: tuple[int, ...] = (),
 ) -> tuple[LocalInput, list[str], Grounding | None]:
     instruction, snapshot, recent = observation.outbound(goal, history)
     if "image" in snapshot:
@@ -83,7 +88,14 @@ def _prepare(
     if not any(" · VERIFIED" in item and not item.startswith("wait ·") for item in recent):
         actions = [a for a in actions if a != "finish"]
     controls = [
-        VisibleControl(number=i, role=e["role"], text=e["text"])
+        VisibleControl(
+            number=i,
+            role=e["role"],
+            text=e["text"],
+            bounds=e.get("bounds")
+            if e["role"] in {"cell", "gridcell", "rowheader", "columnheader"}
+            else None,
+        )
         for i, e in enumerate(snapshot["elements"], 1)
     ]
     evidence = None
@@ -97,6 +109,8 @@ def _prepare(
             reference,
         )
     request = LocalInput(
+        omitted_clicks=[i for i in omitted_clicks if 1 <= i <= len(controls)],
+        changed_controls=[i for i in changed_controls if 1 <= i <= len(controls)],
         landmark=evidence.phrase if evidence else None,
         role=role,
         instruction=instruction,
@@ -129,7 +143,13 @@ class AppleProvider:
         self._landmark = None
 
     async def _generate(
-        self, role: Role, goal: str, observation: dict[str, Any], history: list[str]
+        self,
+        role: Role,
+        goal: str,
+        observation: dict[str, Any],
+        history: list[str],
+        omitted_clicks: tuple[int, ...] = (),
+        changed_controls: tuple[int, ...] = (),
     ) -> Action | Decision:
         if self._closed:
             raise ProviderError("The on-device session is closed.", "closed")
@@ -137,7 +157,14 @@ class AppleProvider:
             raise ProviderError("Local inference requires a filtered observation.", "privacy")
         try:
             request, ids, evidence = await asyncio.to_thread(
-                _prepare, role, observation, goal, history, self._landmark
+                _prepare,
+                role,
+                observation,
+                goal,
+                history,
+                self._landmark,
+                omitted_clicks,
+                changed_controls,
             )
             if not request.landmark:
                 self._landmark = None
@@ -164,6 +191,7 @@ class AppleProvider:
                 or reply.decision
                 or step.verb not in request.actions
                 or step.element > len(ids)
+                or (step.verb == "click" and step.element in request.omitted_clicks)
             ):
                 raise ValueError("Unexpected output")
             target = Target(type="element", id=ids[step.element - 1]) if step.element else None
@@ -196,8 +224,18 @@ class AppleProvider:
                 "unavailable",
             ) from None
 
-    async def plan(self, goal: str, observation: dict[str, Any], history: list[str]) -> Action:
-        result = await self._generate("planner", goal, observation, history)
+    async def plan(
+        self,
+        goal: str,
+        observation: dict[str, Any],
+        history: list[str],
+        *,
+        omitted_clicks: tuple[int, ...] = (),
+        changed_controls: tuple[int, ...] = (),
+    ) -> Action:
+        result = await self._generate(
+            "planner", goal, observation, history, omitted_clicks, changed_controls
+        )
         if not isinstance(result, Action):
             raise ProviderError("Expected a planner response.", "invalid_response")
         return result

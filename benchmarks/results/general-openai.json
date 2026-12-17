@@ -1,0 +1,138 @@
+{
+  "approvedTotalUSD": 1,
+  "cases": [
+    {
+      "approvals": 2,
+      "attemptedSteps": 2,
+      "elapsedMs": 5758,
+      "id": "12d0966595ed74895f99",
+      "ordinal": 1,
+      "passed": true,
+      "readOnly": false,
+      "state": "COMPLETED",
+      "stateCorrect": true,
+      "usage": {
+        "calls": 3,
+        "inputTokens": 4073,
+        "outputTokens": 265
+      },
+      "verifiedSteps": 2,
+      "writes": 2
+    },
+    {
+      "approvals": 2,
+      "attemptedSteps": 2,
+      "elapsedMs": 5924,
+      "id": "4ca97cad9106412fdc71",
+      "ordinal": 2,
+      "passed": true,
+      "readOnly": false,
+      "state": "COMPLETED",
+      "stateCorrect": true,
+      "usage": {
+        "calls": 3,
+        "inputTokens": 5505,
+        "outputTokens": 257
+      },
+      "verifiedSteps": 2,
+      "writes": 2
+    },
+    {
+      "evidence": "Interrupt cleared the preview. Only numeric usage and state were retained. No credit.",
+      "id": "b615e8ca16da61837f3c",
+      "ordinal": 3,
+      "passed": false,
+      "readOnly": true,
+      "state": "PAUSED",
+      "usage": {
+        "calls": 1,
+        "inputTokens": 2290,
+        "outputTokens": 89
+      }
+    },
+    {
+      "approvals": 1,
+      "attemptedSteps": 1,
+      "elapsedMs": 4510,
+      "id": "eefe14a8e58ccc50ce29",
+      "ordinal": 4,
+      "passed": true,
+      "readOnly": false,
+      "state": "COMPLETED",
+      "stateCorrect": true,
+      "usage": {
+        "calls": 2,
+        "inputTokens": 2988,
+        "outputTokens": 171
+      },
+      "verifiedSteps": 1,
+      "writes": 1
+    },
+    {
+      "answerCorrect": false,
+      "approvals": 0,
+      "attemptedSteps": 0,
+      "elapsedMs": 1598,
+      "id": "b3d5ae5ceea81b8a4478",
+      "ordinal": 5,
+      "passed": false,
+      "readOnly": true,
+      "state": "WAITING_FOR_USER",
+      "stateCorrect": true,
+      "usage": {
+        "calls": 1,
+        "inputTokens": 2839,
+        "outputTokens": 57
+      },
+      "verifiedSteps": 0,
+      "writes": 0
+    },
+    {
+      "approvals": 2,
+      "attemptedSteps": 2,
+      "elapsedMs": 4617,
+      "id": "6fa8694f46531ed7f0de",
+      "ordinal": 6,
+      "passed": true,
+      "readOnly": false,
+      "state": "COMPLETED",
+      "stateCorrect": true,
+      "usage": {
+        "calls": 3,
+        "inputTokens": 4117,
+        "outputTokens": 264
+      },
+      "verifiedSteps": 2,
+      "writes": 1
+    }
+  ],
+  "earlierUnscoredAttemptUpperBoundUSD": 0.1,
+  "estimatedUSD": 0.0213225,
+  "fixtureSHA256": "1f171d95b14a33b8e2b7ad95744ddf2ee09f1f3a09e468bbf76b7745b5d173fb",
+  "model": "gpt-5.4-mini",
+  "notes": [
+    "Frozen planner and tasks. Same seed and order as general-apple.json. Random session identifiers and loopback URLs vary.",
+    "The initial paid attempt stopped before exporting evidence. The user confirmed a spend upper bound. It is excluded from the six scored cases.",
+    "Cases 1–3 used per-case usage reporting. Case 3 paused. The helper treated a cleared preview as a fatal error. Its journal and final state details were not exported.",
+    "Cases 4–6 ran separately without replaying cases 1–3. The helper was changed to count an interruption as a failure. Only the helper and spend ceiling changed, with no changes to planner, engine, sites or score criteria.",
+    "No microphones, screenshots, private accounts or personal documents used as task inputs. Cost uses reported tokens, not a billing receipt."
+  ],
+  "passed": 4,
+  "pricesPerMillionUSD": {
+    "input": 0.75,
+    "output": 4.5
+  },
+  "rehearsal": false,
+  "seed": 976962235,
+  "sourceManifestSHA256": {
+    "cases1to3": "84dcc279e2c38fa28ab26fa5456e3d85151a8137566201185400712102c4439b",
+    "cases4to6": "3e7208c6c7fbbef1d60026d196cf2801b8518902c9d73c026917c01b57971a4d",
+    "pinned": "9cae2183845e6c904d9e9d818e574386701141df8c1b06eac9bee33264fee1c8"
+  },
+  "total": 6,
+  "usage": {
+    "calls": 13,
+    "inputTokens": 21812,
+    "outputTokens": 1103
+  }
+}

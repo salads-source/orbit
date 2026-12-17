@@ -68,9 +68,11 @@ def install(signed: Path, identifier: str) -> None:
     print(target)
 
 
-def assemble(product: str, binary: Path, bundled: bool) -> None:
+def assemble(product: str, binary: Path, bundled: bool, *, check: str | None = None) -> None:
     if product not in {"Orbit", "OrbitFixture"}:
         raise ValueError("Unknown local bundle")
+    if check is not None and (product != "Orbit" or check not in {"ui-check", "fixture-check"}):
+        raise ValueError("Unknown test mode")
     info = (DESKTOP / "Resources" if product == "Orbit" else FIXTURE) / "Info.plist"
     metadata = plistlib.loads(info.read_bytes())
     with tempfile.TemporaryDirectory(prefix="orbit-sign-", dir="/private/tmp") as work:
@@ -103,8 +105,28 @@ def assemble(product: str, binary: Path, bundled: bool) -> None:
         (contents / "Info.plist").write_bytes(plistlib.dumps(metadata))
         sign(bundle)
         run("/usr/bin/codesign", "--verify", "--deep", "--strict", bundle)
-        install(bundle, metadata["CFBundleIdentifier"])
+        if check:
+            # A smoke test must not swap out the running app, change its Keychain
+            # identity, or leave another Orbit in Launch Services.
+            result = subprocess.run(
+                [contents / "MacOS/Orbit", "--" + check, "-ApplePersistenceIgnoreState", "YES"],
+                timeout=150,
+                env={**os.environ, "ORBIT_CHECK_ROOT": str(ROOT)},
+            )
+            if result.returncode:
+                # Preserve the standard skip code for an absent OS grant.
+                raise SystemExit(result.returncode)
+        else:
+            install(bundle, metadata["CFBundleIdentifier"])
 
 
 if __name__ == "__main__":
-    assemble(sys.argv[1], Path(sys.argv[2]).resolve(), sys.argv[3:] == ["release"])
+    arguments = sys.argv[3:]
+    if arguments not in ([], ["debug"], ["release"], ["ui-check"], ["fixture-check"]):
+        raise ValueError("Unknown build mode")
+    assemble(
+        sys.argv[1],
+        Path(sys.argv[2]).resolve(),
+        arguments == ["release"],
+        check=arguments[0] if arguments in (["ui-check"], ["fixture-check"]) else None,
+    )

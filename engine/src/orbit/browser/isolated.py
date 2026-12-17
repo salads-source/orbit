@@ -21,6 +21,8 @@ from playwright.async_api import (
     Frame,
     Page,
     Playwright,
+    Request,
+    Response,
     Route,
     WebSocketRoute,
     async_playwright,
@@ -297,8 +299,7 @@ class PlaywrightBackend:
                     },
                 )
             self._check()
-            response = await page.goto(self._url, wait_until="domcontentloaded")
-            self._initial_alias = None
+            response = await self._landing(page)
             self._check()
             if response is None or not response.ok or not self._allowed(response.url):
                 raise TargetLost("The website did not load successfully.")
@@ -307,6 +308,49 @@ class PlaywrightBackend:
             if isinstance(exc, Error | OSError):
                 raise TargetLost("Cannot start the authorised Chromium workspace.") from None
             raise
+
+    async def _landing(self, page: Page) -> Response | None:
+        """Let initial scripts and data loads settle before the first paid observation.
+
+        DOMContentLoaded can fire while a client-rendered page is just a shell.
+        Only track transient request identities, never bodies or URL parameters.
+        A long poll must not prevent the user from working with the visible page.
+        """
+        if self._demo:
+            return await page.goto(self._url, wait_until="domcontentloaded")
+        loading: set[int] = set()
+        changed = asyncio.Event()
+
+        def start(request: Request) -> None:
+            if request.resource_type in {"fetch", "xhr", "script", "stylesheet"}:
+                if len(loading) < 128:
+                    loading.add(id(request))
+                changed.set()
+
+        def end(request: Request) -> None:
+            if id(request) in loading:
+                loading.discard(id(request))
+                changed.set()
+
+        page.on("request", start)
+        page.on("requestfinished", end)
+        page.on("requestfailed", end)
+        try:
+            response = await page.goto(self._url, wait_until="domcontentloaded")
+            self._initial_alias = None
+            deadline = time.monotonic() + 1.25
+            while not self._lost and not self._closed and (left := deadline - time.monotonic()) > 0:
+                changed.clear()
+                try:
+                    async with asyncio.timeout(left if loading else min(left, 0.095)):
+                        await changed.wait()
+                except TimeoutError:
+                    break
+            return response
+        finally:
+            page.remove_listener("request", start)
+            page.remove_listener("requestfinished", end)
+            page.remove_listener("requestfailed", end)
 
     async def _call(self, method: str, params: _JSON | None = None) -> _JSON:
         self._check()

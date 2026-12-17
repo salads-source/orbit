@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+from collections import Counter
+from collections.abc import Iterator
 from dataclasses import dataclass
 from hashlib import sha256
+
+import regex  # type: ignore[import-untyped]
 
 from orbit.contracts import Action, BrowserReceipt, Receipt, Verdict
 from orbit.observation.buffer import Frame
@@ -64,26 +68,69 @@ class WriteEvidence:
 
 
 class ActionVerifier:
-    def __init__(self, expected_text: str | None = None):
+    def __init__(self, expected_text: str | None = None, *, results_only: bool = False):
+        self._results_only = results_only
         # Local-only assertion. Never include the literal in the prompt, a log,
         # a saved workflow, or a failure message.
         self._expected = _literal(expected_text or "")
+        # Unicode word boundaries distinguish 42 from 42.01 and West from
+        # Westwood without requiring spaces between e.g. Chinese characters.
+        # The user supplies only a literal. Keep it out of the module cache.
+        self._condition = (
+            regex.compile(
+                r"\b" + regex.escape(self._expected) + r"\b",
+                regex.WORD | regex.V1,
+                cache_pattern=False,
+            )
+            if self._expected
+            else None
+        )
 
     def clear(self) -> None:
         self._expected = ""
+        self._condition = None
 
-    def matches(self, current: Frame) -> bool:
-        return bool(self._expected) and includes_text(current, self._expected)
+    def matches(self, current: Frame, *, results_only: bool = False) -> bool:
+        condition = self._condition
+        return condition is not None and any(
+            condition.search(text)
+            for text in _visible_text(current, self._results_only or results_only)
+        )
 
     def evidence(self, a: Action, before: Frame, after: Frame) -> WriteEvidence:
-        old = {e["id"]: e["text"] for e in before.view["elements"]}
+        # Re-rendering can replace every handle without changing a single
+        # visible word. Diff semantic occurrences, never re-bind a write.
+        old = Counter((e["role"], e["text"]) for e in before.view["elements"])
+        prior = next(
+            (e for e in before.view["elements"] if a.target and e["id"] == a.target.id), None
+        )
+        unique_label = bool(
+            prior and prior["text"].strip() and old[(prior["role"], prior["text"])] == 1
+        )
+        same_label = []
         changed: list[int] = []
         target = 0
         for number, control in enumerate(after.view["elements"], 1):
             if a.target and control["id"] == a.target.id:
                 target = number
-            if len(changed) < 3 and old.get(control["id"]) != control["text"]:
+            key = (control["role"], control["text"])
+            if prior and key == (prior["role"], prior["text"]):
+                same_label.append(number)
+            if old[key]:
+                old[key] -= 1
+            elif len(changed) < 3:
                 changed.append(number)
+        if (
+            not target
+            and unique_label
+            and len(same_label) == 1
+            and before.generation == after.generation
+        ):
+            # Only a newly created control can be a plausible replacement.
+            # Never credit a surviving sibling that acquired the old label.
+            candidate = after.view["elements"][same_label[0] - 1]
+            if not any(e["id"] == candidate["id"] for e in before.view["elements"]):
+                target = same_label[0]
         # An edited field echoing the agent's own input is not independent
         # evidence that the requested result appeared elsewhere.
         echo = a.action in {"type", "select", "press"} and (
@@ -93,7 +140,7 @@ class ActionVerifier:
             bool(self._expected)
             and not echo
             and not self.matches(before)
-            and includes_text(after, self._expected, results_only=True)
+            and self.matches(after, results_only=True)
         )
         return WriteEvidence(
             action_identity(a),
@@ -144,9 +191,12 @@ class ActionVerifier:
 
 
 def includes_text(frame: Frame, expected_text: str, *, results_only: bool = False) -> bool:
+    """Workflow visibility triggers intentionally accept literal substrings."""
     expected = _literal(expected_text)
-    if not expected:
-        return False
+    return bool(expected) and any(expected in text for text in _visible_text(frame, results_only))
+
+
+def _visible_text(frame: Frame, results_only: bool) -> Iterator[str]:
     for element in frame.view["elements"]:
         if results_only and element["role"].casefold() in {
             "input",
@@ -164,6 +214,5 @@ def includes_text(frame: Frame, expected_text: str, *, results_only: bool = Fals
         }:
             continue
         text = _literal(element["text"])
-        if REPLACEMENT not in text and expected in text:
-            return True
-    return False
+        if REPLACEMENT not in text:
+            yield text

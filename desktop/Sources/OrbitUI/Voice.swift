@@ -13,10 +13,14 @@ extension Studio {
             mode: .phrase, initial: CommandScope(self))
     }
 
-    public var microphoneActive: Bool { voice.active || listening.capturing }
+    public var microphoneActive: Bool { voice.active || listening.capturing || cloudVoice.active }
+    public var reviewingAudio: Bool { cloudVoice.awaitingSend }
+    public var openAIVoiceEnabled: Bool { cloudVoice.enabled }
     public var listeningContinuously: Bool { listening.active }
     public var isSpeaking: Bool { speaker.active }
     public var voicePhase: String {
+        if cloudVoice.phase == .review { return "Held on this Mac" }
+        if cloudVoice.phase == .sending { return "Transcribing with OpenAI" }
         if listening.active && !listening.capturing { return listening.status }
         return voice.phase.rawValue
     }
@@ -33,12 +37,12 @@ extension Studio {
             cancelVoice()
             return
         }
-        guard !isTesting, preferences.continuousVoice else { return }
+        guard !isTesting, !cloudVoice.enabled, preferences.continuousVoice else { return }
         listening.start(self, using: voice) { [weak self] in self?.speaker.active == true }
     }
 
     public func talk() {
-        if listening.active {
+        if listening.active || cloudVoice.awaitingSend {
             cancelVoice()
         } else if voice.active {
             voice.finish()
@@ -48,6 +52,7 @@ extension Studio {
     }
 
     public func holdToTalk(_ down: Bool) {
+        guard !cloudVoice.awaitingSend else { return }
         if down {
             if voice.active && voice.mode == .press { return }
             listen(.press)
@@ -61,6 +66,10 @@ extension Studio {
         cancelVoice()
         present(.command)
         problem = nil
+        if cloudVoice.enabled {
+            cloudVoice.record(self, mode: mode)
+            return
+        }
         let scope = CommandScope(self)
         voice.start(mode, configuration: speechConfiguration) { [weak self] event in
             self?.receiveSpeech(event, mode: mode, initial: scope)
@@ -87,6 +96,23 @@ extension Studio {
         ].contains(words.joined(separator: " "))
     }
 
+    /// Do not broaden ambient command detection for the foreground desktop.
+    /// A question without a screen reference needs both the spoken name and
+    /// a live, specific recipient already shown in the command bar.
+    private func addressedFollowupQuestion(_ text: String, initial: CommandScope) -> Bool {
+        let ready = initial.target == "automatic" ? initial.readyWorkspace : nil
+        guard let id = initial.followup ?? ready, let task = commandAgent,
+            task.id == id, task.canFollowUp, task.confirmation == nil,
+            initial.followup != nil || task.awaitingInstruction == true,
+            (try? CommandIntent.parse(text)) == .current
+        else { return false }
+        let name = NSRegularExpression.escapedPattern(for: Brand.name)
+        let introduction = #"^(?:(?:hey|hi|hello)[!,.\s]+)?"# + name
+        return text.range(
+            of: introduction + #"[!,.:?\s]+(?:who|which|what|when|where|why|how)\b"#,
+            options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
     func receiveSpeech(_ event: VoiceEvent, mode: VoiceMode, initial: CommandScope) {
         switch event {
         case .partial(let text):
@@ -109,6 +135,29 @@ extension Studio {
                 _ = controlPhrase(local)
                 return
             }
+            if inquiry != nil {
+                if command == "cancel" {
+                    closeInquiry()
+                } else {
+                    notify("Review or dismiss the proposed steps before dictating.")
+                }
+                return
+            }
+            if orderedRun != nil {
+                // A sequence has a fixed set of destinations. A second
+                // utterance cannot append a destination or approve a review.
+                if let local = CommandIntent.control(text),
+                    ["pause", "cancel", "pause all"].contains(local)
+                        || (["resume", "continue"].contains(local) && confident
+                            && preferences.sendDictation && initial == CommandScope(self)
+                            && orderedRun?.phase == .paused)
+                {
+                    _ = controlPhrase(local)
+                } else {
+                    notify("Only pause, resume or cancel is available during this command.")
+                }
+                return
+            }
             guard !confirmRemote, pendingRemote == nil,
                 !snapshot.tasks.contains(where: { $0.canContinue && $0.confirmation != nil })
             else {
@@ -117,9 +166,16 @@ extension Studio {
             }
             var review = Self.needsTranscriptReview(command)
             if mode == .continuous {
-                let direct = CommandIntent.isVoiceCommand(text)
+                let direct =
+                    CommandIntent.isVoiceCommand(text)
+                    || addressedFollowupQuestion(text, initial: initial)
                 let website: Bool
-                if case .website = try? CommandIntent.parse(text) {
+                if let chain = try? OrderedCommand.parse(text) {
+                    website = chain.steps.contains {
+                        if case .website = $0.destination { return true }
+                        return false
+                    }
+                } else if case .website = try? CommandIntent.parse(text) {
                     website = true
                 } else {
                     website = false
@@ -149,6 +205,7 @@ extension Studio {
     }
 
     public func cancelVoice() {
+        cloudVoice.cancel()
         fileVoice?.partial = ""
         fileVoice = nil
         listening.stop()
@@ -162,9 +219,16 @@ extension Studio {
     func speechSummary(in next: Snapshot) -> String? {
         guard preferences.speakResponses, !emergency, !next.stopped,
             let id = activeCommand, let agent = next.tasks.first(where: { $0.id == id }),
-            !agent.summary.isEmpty, agent.confirmation == nil,
+            !agent.summary.isEmpty, agent.confirmation == nil, !agent.isLocalExcerpt,
             agent.state == .completed || agent.awaitingInstruction == true
         else { return nil }
+        // Result selection happens after the independent reads. Never speak
+        // an intermediate result or an unselected source into the room.
+        if let run = destinations, let index = run.entries.firstIndex(where: { $0.taskID == id }),
+            index < run.entries.count - 1 || run.reviewStatus != nil
+        {
+            return nil
+        }
         if let prior = commandAgent {
             if prior.state == .completed { return nil }
             if prior.awaitingInstruction == true,
@@ -177,7 +241,7 @@ extension Studio {
     }
 
     func speakCompleted(_ next: Snapshot) {
-        guard !isTesting, let summary = speechSummary(in: next) else { return }
+        guard !isTesting, !cloudVoice.active, let summary = speechSummary(in: next) else { return }
         if listening.active {
             // Give a person already speaking priority over a generated reply.
             guard
@@ -197,9 +261,16 @@ struct VoiceStatus: View {
     var body: some View {
         HStack(spacing: 8) {
             let paused = studio.listeningContinuously && !studio.microphoneActive
-            Label(studio.voicePhase, systemImage: paused ? "mic.slash" : "mic.fill")
-                .font(.callout.weight(.medium))
-                .foregroundStyle(paused ? Color.secondary : .red)
+            if studio.cloudVoice.awaitingSend {
+                CloudVoiceStatus(studio: studio)
+            } else {
+                Label(studio.voicePhase, systemImage: paused ? "mic.slash" : "mic.fill")
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(paused ? Color.secondary : .red)
+            }
+            if studio.cloudVoice.phase == .recording {
+                Text("OpenAI · Recording locally").font(.caption).foregroundStyle(.secondary)
+            }
             if studio.listeningContinuously {
                 Text("Continuous").font(.caption).foregroundStyle(.secondary).fixedSize()
             }
@@ -231,17 +302,53 @@ struct VoiceSettings: View {
     @Bindable var studio: Studio
     @State private var continuousConsent = false
     @State private var appleConsent = false
+    @State private var cloudSetup = false
+    private enum Source { case apple, whisper, openAI }
+
+    private var source: Binding<Source> {
+        Binding(
+            get: {
+                if studio.cloudVoice.enabled { return .openAI }
+                return studio.preferences.useWhisper ? .whisper : .apple
+            },
+            set: { choice in
+                studio.cancelVoice()
+                if choice == .openAI {
+                    cloudSetup = true
+                } else {
+                    studio.cloudVoice.disable()
+                    studio.appleSpeechNetwork = false
+                    studio.preferences.useWhisper = choice == .whisper
+                }
+            })
+    }
     private static let available = SFSpeechRecognizer.supportedLocales().map(\.identifier).sorted()
+    private var phraseHint: String {
+        let key = studio.preferences.voiceShortcut
+        return key == .disabled ? "Click the microphone" : "Click the microphone or hold \(key.title)"
+    }
     private var locales: [String] {
         Array(Set(Self.available + [studio.preferences.speechLocale])).sorted()
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
-            Picker("Recognition", selection: $studio.preferences.useWhisper) {
-                Text("Apple Speech").tag(false)
-                Text("Whisper.cpp").tag(true)
+            Picker("Recognition", selection: source) {
+                Text("Apple Speech").tag(Source.apple)
+                Text("Whisper.cpp").tag(Source.whisper)
+                Text("OpenAI").tag(Source.openAI)
             }.pickerStyle(.segmented)
-            if studio.preferences.useWhisper {
+            if studio.cloudVoice.enabled {
+                LabeledContent(
+                    "OpenAI transcription", value: studio.preferences.transcriptionModel ?? "")
+                Text(
+                    "This session only. \(phraseHint) for up to \(OpenAITranscription.maxSeconds) seconds. Choose whether to send each recording to OpenAI, then check the transcript and press Return. Continuous listening and automatic sending are off."
+                )
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Button("Edit model or voice key…") {
+                    studio.cancelVoice()
+                    cloudSetup = true
+                }
+            } else if studio.preferences.useWhisper {
                 WhisperSettings(model: $studio.preferences.whisperModel)
             } else {
                 Picker("Language", selection: $studio.preferences.speechLocale) {
@@ -269,30 +376,34 @@ struct VoiceSettings: View {
                 )
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            Divider()
-            Toggle(
-                "Send confident final transcripts automatically", isOn: $studio.preferences.sendDictation
-            )
-            Toggle(
-                "Allow continuous listening",
-                isOn: Binding(
-                    get: { studio.preferences.continuousVoice },
-                    set: {
-                        if $0 {
-                            continuousConsent = true
-                        } else {
-                            studio.cancelVoice(); studio.preferences.continuousVoice = false
-                        }
-                    }))
-            Text(
-                "Click the microphone or hold \(studio.preferences.voiceShortcut.title) for one phrase. Use the waveform button for continuous listening. Say “Stop listening” or close the bar to end a session. Partial transcripts never run actions."
-            )
-            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            if studio.preferences.useWhisper && studio.preferences.continuousVoice {
+            if !studio.cloudVoice.enabled {
+                Divider()
+                Toggle(
+                    "Send confident final transcripts automatically",
+                    isOn: $studio.preferences.sendDictation
+                )
+                Toggle(
+                    "Allow continuous listening",
+                    isOn: Binding(
+                        get: { studio.preferences.continuousVoice },
+                        set: {
+                            if $0 {
+                                continuousConsent = true
+                            } else {
+                                studio.cancelVoice(); studio.preferences.continuousVoice = false
+                            }
+                        }))
                 Text(
-                    "During continuous listening, review website addresses transcribed by Whisper and press Return to send."
+                    "\(phraseHint) for one phrase. Use the waveform button for continuous listening. Say “Stop listening” or close the bar to end a session. Partial transcripts never run actions."
                 )
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if studio.preferences.useWhisper && studio.preferences.continuousVoice {
+                    Text(
+                        "During continuous listening, review website addresses transcribed by Whisper and press Return to send."
+                    )
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(
+                        horizontal: false, vertical: true)
+                }
             }
             Button("Change shortcuts…") { studio.settings(.shortcuts) }
             Divider()
@@ -307,11 +418,14 @@ struct VoiceSettings: View {
                             "Orbit is ready.", locale: studio.preferences.speechLocale,
                             rate: studio.preferences.speechRate)
                     }
-                }.disabled(studio.isTesting || studio.voice.active || studio.emergency)
+                }.disabled(studio.isTesting || studio.microphoneActive || studio.emergency)
             }
             if let ms = studio.lastVoiceMS {
                 LabeledContent("Last finalisation delay", value: "\(Int(ms.rounded())) ms")
             }
+        }
+        .sheet(isPresented: $cloudSetup) {
+            CloudVoiceSetup(studio: studio)
         }
         .alert("Keep listening between phrases?", isPresented: $continuousConsent) {
             Button("Cancel", role: .cancel) {}
@@ -323,10 +437,15 @@ struct VoiceSettings: View {
         }
         .alert("Allow Apple to receive microphone audio?", isPresented: $appleConsent) {
             Button("Cancel", role: .cancel) {}
-            Button("Allow for this session") { studio.appleSpeechNetwork = true }
+            Button("Allow for this session") {
+                guard !studio.emergency, !studio.preferences.localOnly,
+                    !studio.preferences.useWhisper, !studio.cloudVoice.enabled
+                else { return }
+                studio.appleSpeechNetwork = true
+            }
         } message: {
             Text(
-                "Apple Speech may send your voice to Apple servers for transcription. Orbit cannot remove personal details from raw speech. You can turn this off at any time."
+                "Apple Speech may send microphone audio to Apple servers, including nearby voices during continuous listening. Orbit cannot filter this audio. Turn this off at any time in Voice settings."
             )
         }
         .onChange(of: studio.preferences.whisperModel) { _, _ in studio.cancelVoice() }

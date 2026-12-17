@@ -1,0 +1,623 @@
+{
+  "$defs": {
+    "AnthropicOptions": {
+      "additionalProperties": false,
+      "properties": {
+        "effort": {
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "title": "Effort",
+          "type": "string"
+        },
+        "kind": {
+          "const": "anthropic",
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "effort"
+      ],
+      "title": "AnthropicOptions",
+      "type": "object"
+    },
+    "CompatibleOptions": {
+      "additionalProperties": false,
+      "properties": {
+        "include_usage": {
+          "default": false,
+          "title": "Include Usage",
+          "type": "boolean"
+        },
+        "kind": {
+          "const": "compatible",
+          "title": "Kind",
+          "type": "string"
+        },
+        "max_completion_tokens": {
+          "anyOf": [
+            {
+              "maximum": 32768,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Completion Tokens"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "CompatibleOptions",
+      "type": "object"
+    },
+    "GeminiOptions": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "gemini",
+          "title": "Kind",
+          "type": "string"
+        },
+        "thinking_level": {
+          "enum": [
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ],
+          "title": "Thinking Level",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "thinking_level"
+      ],
+      "title": "GeminiOptions",
+      "type": "object"
+    },
+    "OllamaOptions": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "ollama",
+          "title": "Kind",
+          "type": "string"
+        },
+        "num_ctx": {
+          "anyOf": [
+            {
+              "maximum": 262144,
+              "minimum": 512,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Num Ctx"
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "maximum": 2147483647,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seed"
+        },
+        "think": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "pattern": "^[a-zA-Z0-9_-]{1,32}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Think"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "OllamaOptions",
+      "type": "object"
+    },
+    "OpenAIOptions": {
+      "additionalProperties": false,
+      "properties": {
+        "effort": {
+          "enum": [
+            "none",
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "title": "Effort",
+          "type": "string"
+        },
+        "kind": {
+          "const": "openai",
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "effort"
+      ],
+      "title": "OpenAIOptions",
+      "type": "object"
+    },
+    "OpenRouterOptions": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "openrouter",
+          "title": "Kind",
+          "type": "string"
+        },
+        "only": {
+          "items": {
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_./-]{0,79}$",
+            "type": "string"
+          },
+          "maxItems": 8,
+          "title": "Only",
+          "type": "array"
+        },
+        "sort": {
+          "anyOf": [
+            {
+              "enum": [
+                "price",
+                "latency",
+                "throughput"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sort"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "OpenRouterOptions",
+      "type": "object"
+    },
+    "Policy": {
+      "additionalProperties": false,
+      "properties": {
+        "allowed_origins": {
+          "items": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 64,
+          "title": "Allowed Origins",
+          "type": "array"
+        },
+        "allowed_sources": {
+          "items": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 32,
+          "title": "Allowed Sources",
+          "type": "array"
+        },
+        "allowed_targets": {
+          "items": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 64,
+          "title": "Allowed Targets",
+          "type": "array"
+        },
+        "categories": {
+          "items": {
+            "enum": [
+              "email",
+              "phone",
+              "government",
+              "card",
+              "password",
+              "secret",
+              "financial"
+            ],
+            "type": "string"
+          },
+          "maxItems": 7,
+          "title": "Categories",
+          "type": "array"
+        },
+        "excluded_targets": {
+          "items": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 128,
+          "title": "Excluded Targets",
+          "type": "array"
+        },
+        "hidden_ids": {
+          "items": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 256,
+          "title": "Hidden Ids",
+          "type": "array"
+        },
+        "mask_height": {
+          "anyOf": [
+            {
+              "maximum": 65536,
+              "minimum": 1,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mask Height"
+        },
+        "mask_width": {
+          "anyOf": [
+            {
+              "maximum": 65536,
+              "minimum": 1,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mask Width"
+        },
+        "masks": {
+          "items": {
+            "$ref": "#/$defs/Rect"
+          },
+          "maxItems": 128,
+          "title": "Masks",
+          "type": "array"
+        },
+        "patterns": {
+          "items": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 16,
+          "title": "Patterns",
+          "type": "array"
+        },
+        "share_image": {
+          "default": false,
+          "title": "Share Image",
+          "type": "boolean"
+        }
+      },
+      "title": "Policy",
+      "type": "object"
+    },
+    "Provider": {
+      "additionalProperties": false,
+      "description": "Only the desktop client may select a provider and destination.\n\nThe key is excluded from serialisation and repr. A key from one task must\nnever be reused for a different destination selected by another task.",
+      "properties": {
+        "allow_remote": {
+          "default": false,
+          "title": "Allow Remote",
+          "type": "boolean"
+        },
+        "api_key": {
+          "anyOf": [
+            {
+              "format": "password",
+              "type": "string",
+              "writeOnly": true
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Api Key"
+        },
+        "endpoint": {
+          "default": "",
+          "maxLength": 1024,
+          "title": "Endpoint",
+          "type": "string"
+        },
+        "input_usd_per_million": {
+          "anyOf": [
+            {
+              "maximum": 1000000.0,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Input Usd Per Million"
+        },
+        "kind": {
+          "default": "mock",
+          "enum": [
+            "mock",
+            "apple",
+            "openai",
+            "anthropic",
+            "gemini",
+            "openrouter",
+            "ollama",
+            "compatible"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "model": {
+          "default": "",
+          "maxLength": 256,
+          "title": "Model",
+          "type": "string"
+        },
+        "options": {
+          "anyOf": [
+            {
+              "discriminator": {
+                "mapping": {
+                  "anthropic": "#/$defs/AnthropicOptions",
+                  "compatible": "#/$defs/CompatibleOptions",
+                  "gemini": "#/$defs/GeminiOptions",
+                  "ollama": "#/$defs/OllamaOptions",
+                  "openai": "#/$defs/OpenAIOptions",
+                  "openrouter": "#/$defs/OpenRouterOptions"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/OpenAIOptions"
+                },
+                {
+                  "$ref": "#/$defs/AnthropicOptions"
+                },
+                {
+                  "$ref": "#/$defs/GeminiOptions"
+                },
+                {
+                  "$ref": "#/$defs/OpenRouterOptions"
+                },
+                {
+                  "$ref": "#/$defs/OllamaOptions"
+                },
+                {
+                  "$ref": "#/$defs/CompatibleOptions"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Options"
+        },
+        "output_usd_per_million": {
+          "anyOf": [
+            {
+              "maximum": 1000000.0,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Output Usd Per Million"
+        },
+        "stream": {
+          "default": true,
+          "title": "Stream",
+          "type": "boolean"
+        },
+        "structured": {
+          "default": true,
+          "title": "Structured",
+          "type": "boolean"
+        },
+        "vision": {
+          "default": false,
+          "title": "Vision",
+          "type": "boolean"
+        }
+      },
+      "title": "Provider",
+      "type": "object"
+    },
+    "Rect": {
+      "additionalProperties": false,
+      "properties": {
+        "height": {
+          "minimum": 0,
+          "title": "Height",
+          "type": "number"
+        },
+        "width": {
+          "minimum": 0,
+          "title": "Width",
+          "type": "number"
+        },
+        "x": {
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "title": "Y",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "width",
+        "height"
+      ],
+      "title": "Rect",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "approved": {
+      "const": true,
+      "title": "Approved",
+      "type": "boolean"
+    },
+    "evidence": {
+      "default": "",
+      "maxLength": 4096,
+      "title": "Evidence",
+      "type": "string"
+    },
+    "external_labels": {
+      "default": [
+        "PUBLIC"
+      ],
+      "items": {
+        "enum": [
+          "PUBLIC",
+          "PERSONAL",
+          "FINANCIAL",
+          "CONFIDENTIAL",
+          "CREDENTIAL"
+        ],
+        "type": "string"
+      },
+      "maxItems": 5,
+      "title": "External Labels",
+      "type": "array"
+    },
+    "id": {
+      "pattern": "^[0-9a-f]{32}$",
+      "title": "Id",
+      "type": "string"
+    },
+    "instruction": {
+      "maxLength": 4096,
+      "minLength": 1,
+      "title": "Instruction",
+      "type": "string"
+    },
+    "labels": {
+      "default": [
+        "PUBLIC"
+      ],
+      "items": {
+        "enum": [
+          "PUBLIC",
+          "PERSONAL",
+          "FINANCIAL",
+          "CONFIDENTIAL",
+          "CREDENTIAL"
+        ],
+        "type": "string"
+      },
+      "maxItems": 5,
+      "title": "Labels",
+      "type": "array"
+    },
+    "max_cost_usd": {
+      "anyOf": [
+        {
+          "exclusiveMinimum": 0,
+          "maximum": 100000,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Max Cost Usd"
+    },
+    "max_tokens": {
+      "maximum": 2000000,
+      "minimum": 1,
+      "title": "Max Tokens",
+      "type": "integer"
+    },
+    "operation": {
+      "enum": [
+        "outline",
+        "draft",
+        "answer"
+      ],
+      "title": "Operation",
+      "type": "string"
+    },
+    "policy": {
+      "$ref": "#/$defs/Policy"
+    },
+    "provider": {
+      "$ref": "#/$defs/Provider"
+    }
+  },
+  "required": [
+    "operation",
+    "instruction",
+    "policy",
+    "approved",
+    "max_tokens",
+    "id",
+    "provider"
+  ],
+  "title": "SuggestGoal",
+  "type": "object"
+}

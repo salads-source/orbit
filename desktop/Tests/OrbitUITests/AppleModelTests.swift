@@ -13,6 +13,12 @@
                 result: "Message read", writes: ["click"])
         }
 
+        func testOnDeviceRecognizesAnEffectWithoutBeingGivenTheExpectedText() async throws {
+            try await check(
+                "In the sample inbox, mark the message as read.",
+                result: "Message read", writes: ["click"], requireText: false)
+        }
+
         func testOnDeviceSearchThroughSupervisor() async throws {
             try await check(
                 "Look up Aurora in the catalogue using the search box and search button.",
@@ -62,7 +68,7 @@
 
         private func check(
             _ instruction: String, result expected: String, writes: [String], advisor: Bool = false,
-            repair: Bool = false, finishLocally: Bool = false
+            repair: Bool = false, finishLocally: Bool = false, requireText: Bool = true
         ) async throws {
             if let reason = OnDeviceModel.unavailable { throw XCTSkip(reason) }
             let scratch = URL(fileURLWithPath: "/private/tmp/orbit-on-device-\(UUID().uuidString)")
@@ -83,7 +89,7 @@
                 studio.preferences.maxSteps = 5
                 studio.selectTarget("demo")
                 studio.mode = writes.isEmpty ? .guide : .autonomous
-                studio.verifyText = writes.isEmpty ? "" : expected
+                studio.verifyText = writes.isEmpty || !requireText ? "" : expected
                 studio.finishOnMatch = finishLocally
                 studio.draft = instruction
                 if repair {

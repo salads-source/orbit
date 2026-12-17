@@ -38,6 +38,17 @@ Identity = Annotated[str, Field(min_length=1, max_length=512)]
 WriteRestriction = Literal["external_link", "new_context", "download", "unsafe_form"]
 
 
+class NavigationHint(Strict):
+    """Local browser evidence only. No labels, selectors or destination addresses."""
+
+    binding: Annotated[str, Field(pattern="^[0-9a-f]{32}$")]
+    panel: Annotated[str, Field(pattern="^e_[0-9a-f]{32}$")]
+    content: list[Annotated[str, Field(pattern="^e_[0-9a-f]{32}$")]] = Field(
+        min_length=1, max_length=32
+    )
+    enabled: bool
+
+
 class Element(Strict):
     id: Identity
     role: str = Field(min_length=1, max_length=128)
@@ -46,6 +57,7 @@ class Element(Strict):
     sensitive: bool = False
     # Browser-local policy evidence. Never transport the underlying href or form URL.
     write_restriction: WriteRestriction | None = None
+    navigation: NavigationHint | None = None
 
 
 class RawView(Strict):
@@ -59,6 +71,9 @@ class RawView(Strict):
     elements: list[Element] = Field(max_length=2000)
     image: str | None = Field(default=None, max_length=3_000_000, repr=False)
     source: Identity
+    # A known absence of document-level movement removes one planning option.
+    # Native backends and older clients may have no such measurement.
+    scrollable: bool | None = None
     ocr_complete: bool = False
     ocr: list[Element] = Field(default_factory=list, max_length=2000)
 

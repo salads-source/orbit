@@ -9,7 +9,9 @@ from orbit.browser.wire import UUID, opening_scope_schema, validate_opening_scop
 from orbit.configuration.run import Run
 from orbit.contracts import Identity, Strict
 from orbit.planner.scroll import ScrollReview, ScrollTurn
+from orbit.planner.suggestions import CancelSuggestion, SuggestGoal
 from orbit.privacy import Policy
+from orbit.privacy.local_text import LocalText
 from orbit.recovery import METHODS as FILE_METHODS
 from orbit.workflows.library import PlayRecipe, SaveRecipe
 
@@ -25,6 +27,7 @@ class Priority(Ref):
 class Approval(Ref):
     nonce: str = Field(pattern="^[a-f0-9]{48}$")
     allow: bool
+    routine_navigation: bool = False
 
 
 class Followup(Ref):
@@ -94,6 +97,9 @@ class NativeResult(Strict):
 
 METHODS: dict[str, type[Strict]] = {
     **FILE_METHODS,
+    "check_local_text": LocalText,
+    "suggest_goal": SuggestGoal,
+    "cancel_suggestion": CancelSuggestion,
     **dict.fromkeys(
         (
             "health",

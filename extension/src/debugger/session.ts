@@ -603,6 +603,7 @@ export class Session {
       generation,
       width: raw.width,
       height: raw.height,
+      scrollable: raw.scrollable,
       scale: 1,
       elements: raw.elements,
       fingerprint: raw.fingerprint,

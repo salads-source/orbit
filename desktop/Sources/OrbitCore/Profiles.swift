@@ -144,6 +144,7 @@ public struct Preferences: Codable, Sendable, Equatable {
     public var sites: Set<String> = []
     public var headless = true
     public var openSitesInChrome = false
+    public var planOpenRequests = false
     public var keepWebsiteReady = true
     public var allowWwwRedirect = true
     public var startMode = Mode.dryRun
@@ -160,6 +161,7 @@ public struct Preferences: Codable, Sendable, Equatable {
     public var sendDictation = true
     public var useWhisper = false
     public var whisperModel = "tiny.en"
+    public var transcriptionModel: String? = nil
     public var continuousVoice = false
     public var speechLocale = "en-US"
     public var speechRate: Float = 0.5

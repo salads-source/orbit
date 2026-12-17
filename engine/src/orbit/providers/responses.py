@@ -11,6 +11,33 @@ from .parsing import ObjectReader, invalid, load_object
 from .requests import Json
 
 
+def validate_suggestion_envelope(payload: Json, kind: Kind) -> None:
+    """Suggestions are text-only. No alternate speaker or tool channel is valid."""
+    expected = "model" if kind == "gemini" else "assistant"
+
+    def check(value: object, depth: int) -> None:
+        if depth > 32:
+            raise invalid()
+        if isinstance(value, dict):
+            if "role" in value and value["role"] != expected:
+                raise invalid()
+            part = value.get("type")
+            if isinstance(part, str) and (
+                part.startswith(("function_", "tool_", "server_tool_")) or part.endswith("_call")
+            ):
+                raise invalid()
+            for key in ("tool_calls", "tool_call", "function_call", "tool_use", "tool_result"):
+                if value.get(key) not in (None, []):
+                    raise invalid()
+            for child in value.values():
+                check(child, depth + 1)
+        elif isinstance(value, list):
+            for item in value:
+                check(item, depth + 1)
+
+    check(payload, 0)
+
+
 def _single(items: list[Json]) -> Json:
     if len(items) != 1 or not isinstance(items[0], dict):
         raise invalid()

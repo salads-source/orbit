@@ -1,5 +1,64 @@
 # Measured local performance
 
+## Orbit 0.1.7 · General tasks and voice
+
+These measurements come from an Apple M5 Pro, 48 GiB RAM, macOS 26.6.2 arm64, CPython 3.12.14 and Playwright 1.66.0. Runs used disposable workspaces and synthetic data. They measure individual components and limited task families. Do not use them to predict success on personal accounts or arbitrary applications.
+
+### Can the planner handle a new task?
+
+The [six-family benchmark](benchmarks/unseen/README.md) varies wording, layout, names, values, control order and task order. It covers lookup, comparison, a preference, a form, independent effects and a decision after new information is revealed. A local test driver submits each goal through Orbit's Swift supervisor and engine to a fresh browser. The driver approves narrowly scoped test actions. The fixture independently scores state, the number of committed changes, and any answer. The planner receives neither expected state nor solution. This does not measure how often work in the ordinary app requires approval.
+
+| Data and implementation stage | Apple on device | Interpretation |
+| --- | ---: | --- |
+| [Initial run](benchmarks/results/unseen-first.json) | 0/6 | First exposure. The initial evaluation also rejected valid read receipts. |
+| [Scoring correction](benchmarks/results/unseen-scoring.json) | 1/6 | Same seed, 267300324. Kept separate from development reruns. |
+| [Paired comparison snapshot](benchmarks/results/general-apple.json) | 3/6 | Six new cases with seed 976962235 before subsequent improvements. |
+| [Four variant sets](benchmarks/results/general-apple-variants.json) | 15/24 | Same families with new data. |
+| [Five validation sets](benchmarks/results/v017-apple-validation.json) | 28/30 | Two errors involved reversing a requested change. |
+| [Five further sets](benchmarks/results/v017-apple-release.json) | 30/30 | New seeds after changes to verification and control selection. The task families were already familiar. |
+| [Regression reruns](benchmarks/results/v017-apple-regression.json) | 12/12 | Two previously used seeds. Excluded from the 30 new cases. |
+
+The 30-case run made 75 local model calls and used 35 test approvals. Ten tasks were read-only. The median elapsed time was 3,107 ms, with a range of 1,994–3,970 ms. The [implementation log](IMPLEMENTATION_STATUS.md) identifies the tested snapshots and seeds. Later source-selection and answer changes are covered by separate integration tests. These results do not constitute an independent estimate of general computer-use performance.
+
+### Same six tasks with OpenAI and Apple
+
+[OpenAI gpt-5.4-mini](benchmarks/results/general-openai.json) passed **4/6**. [Apple on device](benchmarks/results/general-apple.json) passed **3/6**. Both used seed 976962235 on the earlier pinned implementation. The tasks share a fixed order, while the local server gives each session a different opaque ID. Both runs used headless isolated browser pages and test-only approval of eligible synthetic controls. The results are too small to rank providers.
+
+| Outcome | Apple | OpenAI |
+| --- | ---: | ---: |
+| Actions | 2/4 | 4/4 |
+| Read-only questions | 1/2 | 0/2 |
+
+The first live attempt ended before saving its usage. The operator confirmed an upper bound of US$0.10. For the scored cases the updated test helper saved numerical usage at each step. Case 3 paused and cleared its preview, which halted the helper. That case counts as a failure and its precise cause is unknown. A second segment ran cases 4–6 only. The other read-only case stopped for user input with no verified read. There were no retries within a scored task. Changes between segments were confined to the developer test helper. The synthetic fixture, prompts, model adapter and scoring criteria were unchanged.
+
+Those six cases used 13 live calls with 21,812 input tokens and 1,103 output tokens. At US$0.75 and US$4.50 per million respectively, the estimate is **US$0.0213225**. Including the earlier attempt gives an estimated upper bound of US$0.1213225 against the approved US$1.00. This is separate from the private game. The data contains no audio or screenshots. `make rehearse-general` uses a local simulated Responses endpoint and incurs no model charges.
+
+Run `make test-benchmark` to verify the original fixture checksums and scorer tests. Use `ORBIT_UNSEEN_SEED=976962235 make test-general` to repeat the six cases on the **current** implementation with Apple Intelligence enabled. For the later 30 cases use the five seeds in [the raw run](benchmarks/results/v017-apple-release.json). A repeated seed is a regression check. `make rehearse-general` uses a local simulator.
+
+On the packaged 0.1.7 source, the [final Apple regression run](benchmarks/results/v017-apple-final.json) passed 6/6 with 15 calls and seven test approvals. It reused the same six tasks after development. The paired scores above remain the first comparison. No further paid test was run.
+
+### Spoken input
+
+The [voice comparison](docs/VOICE_COMPARISON.md) used the same ten synthetic English utterances. Tiny English matched seven commands with median latency 175.73 ms. Base English matched eight at 309.69 ms. Word error rates were 12.70% and 6.35%. Both ran with local whisper.cpp. The [raw data](benchmarks/results/voice-local.json) include transcripts and timings. These are single-voice, local transcription measurements. They omit microphone noise, planning and browser action latency. Reproduce with `make compare-voice` after building the helper. This opt-in check downloads temporary weights.
+
+### One private game with a live planner
+
+A separately authorised run used OpenAI `gpt-5.4-mini` as White on the [loopback practice board](fixtures/chess/README.md) with a ten-minute clock per player and no increment. The page offered legal moves by name. The model selected moves, and a test-only driver approved clicks scoped to this page. The local opponent checkmated White on move 14. Total task time was 30.06 seconds. The [usage record](benchmarks/results/private-rapid.json) reports 15 calls, 52,696 input tokens, 1,571 output tokens and US$0.04659 estimated cost. The [game record](benchmarks/results/private-rapid.pgn) is available for replay. This exercised long multi-turn interaction with discrete controls. No chess site, personal profile or online opponent was involved. It does not establish general board vision or playing strength. The separate `make test-board rehearse-board` uses a scripted planner and incurs no inference cost.
+
+### Current local runtime
+
+[Raw samples](benchmarks/results/v017-macos-arm64.json) were collected on 17 December 2026 at 09:51 UTC by `make benchmark`. The real engine and browser are used with the **offline mock** planner. No artificial delay or network model call is included. The script excludes warm-up, checks every search result and validates redactions before reporting.
+
+| Measurement | Runs | Median, ms | Range, ms |
+| --- | ---: | ---: | ---: |
+| One isolated search | 7 | 479.798 | 474.553–492.284 |
+| Three simultaneous searches, whole group | 4 | 741.373 | 737.047–783.839 |
+| Local semantic filtering, 80 rows | 50 | 4.780 | 4.579–4.992 |
+| Filtering with 800 × 1,200 image | 10 | 42.403 | 42.116–44.674 |
+| In-process stop latch for three waiting tasks | 5 | 0.054 | 0.043–0.093 |
+
+The search measurements end when the results are available. Median times including browser cleanup were 498.773 ms and 771.812 ms. Stop with cleanup took a median 36.323 ms. The stop latch measurement excludes the physical keyboard event, macOS, IPC and speaker interruption.
+
 ## Orbit 0.1.6 · On-device browsing
 
 On 17 December 2026 the Mac below ran [12 new trials](benchmarks/results/on-device-browsing.json) with Apple's on-device Foundation Models planner. Each trial started the Swift supervisor, a temporary engine, a loopback server and a private Playwright context. A [new timetable](engine/tests/desktop_browsing.py) shuffled eight station names, generated platform codes and chose a target one to three viewport movements away. The model received the station, the user's instruction and the filtered visible controls. Only the test harness knew the correct platform and depth in advance. A page-side event log independently checked each movement. The harness rejected answers containing a competing platform.

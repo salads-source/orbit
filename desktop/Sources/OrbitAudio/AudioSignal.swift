@@ -32,12 +32,24 @@ struct PCM16 {
     private var phase = 0.0
     static let rate = 16000.0
     static let maxSamples = 16_000 * 60
+    private let limit: Int
+
+    init(limit: Int = Self.maxSamples) {
+        self.limit = min(limit, Self.maxSamples)
+    }
+
+    /// Keep a full second before the speech detector fires so quiet initial
+    /// syllables survive. Discard in batches instead of moving every sample.
+    mutating func trimWhileIdle() {
+        let second = Int(Self.rate)
+        if output.count > 2 * second { output.removeFirst(output.count - second) }
+    }
 
     mutating func append(_ sample: Float, at rate: Double) {
-        guard rate > 0 && rate.isFinite && output.count < Self.maxSamples else { return }
+        guard rate > 0 && rate.isFinite && output.count < limit else { return }
         let period = rate / Self.rate
         var end = 1.0
-        while end > 1e-10, output.count < Self.maxSamples {
+        while end > 1e-10, output.count < limit {
             let fraction = min(end, period - phase)
             let clamped: Float = sample.isFinite ? min(max(sample, -1), 1) : 0
             sum += Double(clamped) * fraction
@@ -64,11 +76,17 @@ final class AudioPipe: @unchecked Sendable {
     private let lock = NSLock()
     private var closed = false
     private var detector = Detector()
-    private var pcm = PCM16()
+    private var pcm: PCM16
+    private let trimLeadingSilence: Bool
     private let request: SFSpeechAudioBufferRecognitionRequest?
     private let levels: AsyncStream<Level>.Continuation
 
-    init(apple: SFSpeechAudioBufferRecognitionRequest?, levels: AsyncStream<Level>.Continuation) {
+    init(
+        apple: SFSpeechAudioBufferRecognitionRequest?, levels: AsyncStream<Level>.Continuation,
+        limit: Int = PCM16.maxSamples, trimLeadingSilence: Bool = false
+    ) {
+        pcm = PCM16(limit: limit)
+        self.trimLeadingSilence = trimLeadingSilence && apple == nil
         request = apple
         self.levels = levels
     }
@@ -90,6 +108,7 @@ final class AudioPipe: @unchecked Sendable {
             request?.append(audio)
             let rms = sqrt(sum / Float(count))
             detector.advance(rms: rms, duration: Double(count) / rate)
+            if trimLeadingSilence && !detector.heardVoice { pcm.trimWhileIdle() }
             levels.yield(
                 .init(
                     amplitude: rms.isFinite ? min(1, Double(rms) * 9) : 0,

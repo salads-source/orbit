@@ -49,8 +49,15 @@ extension LocalInput {
 
     var matchingControls: [Int] {
         guard let landmark, !landmark.isEmpty else { return [] }
+        let literal = NSRegularExpression.escapedPattern(for: landmark)
+        guard
+            let phrase = try? NSRegularExpression(
+                pattern: #"\b"# + literal + #"\b"#,
+                options: [.useUnicodeWordBoundaries, .caseInsensitive])
+        else { return [] }
         return controls.compactMap {
-            $0.text.localizedCaseInsensitiveContains(landmark) ? $0.number : nil
+            phrase.firstMatch(in: $0.text, range: NSRange($0.text.startIndex..., in: $0.text)) != nil
+                ? $0.number : nil
         }
     }
 

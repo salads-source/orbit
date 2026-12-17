@@ -172,15 +172,20 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func observeActivity() {
         withObservationTracking {
             let live = studio.active.contains { $0.livePreview == true }
-            let listening = studio.microphoneActive
+            let reviewing = studio.reviewingAudio
+            let listening = studio.microphoneActive && !reviewing
             let title =
-                listening
-                ? Brand.name + " · Microphone on"
-                : live ? Brand.name + " · Live preview running" : Brand.name
+                reviewing
+                ? Brand.name + " · " + studio.voicePhase
+                : listening
+                    ? Brand.name + " · Microphone on"
+                    : live ? Brand.name + " · Live preview running" : Brand.name
             if statusItem?.button?.toolTip != title {
                 statusItem?.button?.image = NSImage(
-                    systemSymbolName: listening
-                        ? "mic.fill" : live ? "eye.circle.fill" : "circle.dotted.circle",
+                    systemSymbolName: reviewing
+                        ? "waveform"
+                        : listening
+                            ? "mic.fill" : live ? "eye.circle.fill" : "circle.dotted.circle",
                     accessibilityDescription: title)
                 statusItem?.button?.toolTip = title
             }
@@ -197,12 +202,18 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item(
                 studio.listeningContinuously
                     ? "Stop Listening"
-                    : studio.microphoneActive ? "Finish Dictation" : "Start Voice Interaction",
+                    : studio.reviewingAudio
+                        ? "Cancel Dictation"
+                        : studio.microphoneActive
+                            ? "Finish Dictation"
+                            : studio.openAIVoiceEnabled
+                                ? "Record for OpenAI" : "Start Voice Interaction",
                 #selector(toggleVoice), "",
                 studio.microphoneActive || studio.listeningContinuously ? "stop.fill" : "mic"))
         if !studio.listeningContinuously {
             let listen = item("Listen Continuously", #selector(toggleSession), "", "waveform.circle")
-            listen.isEnabled = studio.canDispatch && !studio.microphoneActive
+            listen.isEnabled =
+                studio.canDispatch && !studio.microphoneActive && !studio.openAIVoiceEnabled
             menu.addItem(listen)
         }
         if studio.isSpeaking {

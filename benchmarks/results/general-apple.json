@@ -1,0 +1,88 @@
+{
+  "cases": [
+    {
+      "approvals": 2,
+      "attemptedSteps": 2,
+      "calls": 3,
+      "elapsedMs": 4642,
+      "id": "4aa5b0c738b58e54e846",
+      "passed": true,
+      "readOnly": false,
+      "state": "COMPLETED",
+      "stateCorrect": true,
+      "verifiedSteps": 2,
+      "writes": 2
+    },
+    {
+      "approvals": 5,
+      "attemptedSteps": 5,
+      "calls": 6,
+      "elapsedMs": 9105,
+      "id": "795b142b08fb27f138f8",
+      "passed": false,
+      "readOnly": false,
+      "state": "WAITING_FOR_USER",
+      "stateCorrect": false,
+      "verifiedSteps": 5,
+      "writes": 5
+    },
+    {
+      "answerCorrect": true,
+      "approvals": 0,
+      "attemptedSteps": 1,
+      "calls": 2,
+      "elapsedMs": 2019,
+      "id": "d47c1cfd851d90d478ff",
+      "passed": true,
+      "readOnly": true,
+      "state": "COMPLETED",
+      "stateCorrect": true,
+      "verifiedSteps": 1,
+      "writes": 0
+    },
+    {
+      "approvals": 2,
+      "attemptedSteps": 2,
+      "calls": 3,
+      "elapsedMs": 4118,
+      "id": "e728ce6d30e18ebb4cdc",
+      "passed": false,
+      "readOnly": false,
+      "state": "WAITING_FOR_USER",
+      "stateCorrect": false,
+      "verifiedSteps": 2,
+      "writes": 2
+    },
+    {
+      "answerCorrect": false,
+      "approvals": 0,
+      "attemptedSteps": 1,
+      "calls": 2,
+      "elapsedMs": 2057,
+      "id": "997e1f92af2a311df1bd",
+      "passed": false,
+      "readOnly": true,
+      "state": "COMPLETED",
+      "stateCorrect": true,
+      "verifiedSteps": 1,
+      "writes": 0
+    },
+    {
+      "approvals": 2,
+      "attemptedSteps": 2,
+      "calls": 3,
+      "elapsedMs": 3819,
+      "id": "4b854d6e50b8524b4295",
+      "passed": true,
+      "readOnly": false,
+      "state": "COMPLETED",
+      "stateCorrect": true,
+      "verifiedSteps": 2,
+      "writes": 1
+    }
+  ],
+  "fixtureSHA256": "1f171d95b14a33b8e2b7ad95744ddf2ee09f1f3a09e468bbf76b7745b5d173fb",
+  "passed": 3,
+  "seed": 976962235,
+  "total": 6
+}

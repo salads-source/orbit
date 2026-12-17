@@ -21,8 +21,8 @@ from orbit.ipc.control import Fault
 
 from .changes import Entry, Intent, Workspace, read_entry, workspace
 from .cleanup import expire
+from .contract import METHODS as CHANGE_METHODS
 from .contract import (
-    METHODS,
     FileCheckpoint,
     FileCommit,
     FilePrepare,
@@ -30,6 +30,7 @@ from .contract import (
     UndoPrepare,
     absolute_folder,
 )
+from .discovery import InspectFile, SearchFiles, folder_for, inspect_file, search_files
 from .filesystem import changed, check, root_key
 from .ledger import Ledger, Row, resource_keys
 
@@ -39,6 +40,11 @@ if TYPE_CHECKING:
 APPROVAL_SECONDS = 90
 _STORAGE = "files:recovery"
 type Packet = dict[str, Any]
+METHODS: dict[str, type[Strict]] = {
+    **CHANGE_METHODS,
+    "search_files": SearchFiles,
+    "inspect_file": InspectFile,
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -278,6 +284,21 @@ class FileManager:
                         await self._apply(path, entry, True, stop)
         return {"task_id": request.task_id}
 
+    async def _discover(self, request: SearchFiles | InspectFile, stop: Event) -> Packet:
+        path = folder_for(request)
+        root = await asyncio.to_thread(root_key, path)
+        async with self.resources.reserve(["folder:" + root], write=False):
+            check(stop)
+            if isinstance(request, SearchFiles):
+                result = await asyncio.to_thread(search_files, request, stop)
+            else:
+                result = await asyncio.to_thread(inspect_file, request, stop)
+            check(stop)
+            if root != await asyncio.to_thread(root_key, path):
+                raise changed()
+            check(stop)
+            return result
+
     async def dispatch(self, method: str, params: Strict) -> Packet:
         if method not in METHODS or type(params) is not METHODS[method]:
             raise Fault("Unsupported file request.")
@@ -285,6 +306,8 @@ class FileManager:
         self._active.add(stop)
         if isinstance(params, FileCommit):
             job = asyncio.create_task(self._commit(method, params, stop))
+        elif isinstance(params, SearchFiles | InspectFile):
+            job = asyncio.create_task(self._discover(params, stop))
         else:
             assert isinstance(params, FilesList)
             job = asyncio.create_task(self._prepare(params, stop))

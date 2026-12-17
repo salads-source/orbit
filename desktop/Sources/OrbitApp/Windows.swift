@@ -145,9 +145,11 @@ import SwiftUI
     func show(_ action: Presentation) {
         switch action {
         case .workspace:
-            studio.endCommandEntry()
+            if !studio.keepReviewVisible {
+                studio.endCommandEntry()
+                command.orderOut(nil)
+            }
             if studio.preferences.onboarded { onboarding.orderOut(nil) }
-            command.orderOut(nil)
             NSApp.activate()
             workspace.makeKeyAndOrderFront(nil)
         case .settings:

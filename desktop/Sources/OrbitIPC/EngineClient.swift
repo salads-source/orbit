@@ -224,7 +224,7 @@ public actor EngineClient {
         if stopped
             && [
                 "start", "current_tab", "resume", "approve", "followup", "bind_value", "learn",
-                "play_workflow",
+                "play_workflow", "search_files", "inspect_file", "check_local_text", "suggest_goal",
             ]
             .contains(method)
         {

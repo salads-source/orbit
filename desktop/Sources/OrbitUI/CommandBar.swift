@@ -4,16 +4,21 @@ import SwiftUI
 
 public struct CommandBar: View {
     @Bindable var studio: Studio
+    var fieldEditor: () -> NSTextView? = {
+        (NSApp.currentEvent?.window ?? NSApp.keyWindow)?.firstResponder as? NSTextView
+    }
     @FocusState private var focused: Bool
+    @State private var composingReturn = false
     private var listening: Bool { studio.listeningContinuously }
     private var prompt: String {
+        if studio.orderedRun != nil { return "Pause, resume or cancel this command…" }
         if studio.followup != nil {
             return studio.followupUnavailable ? "Follow-up unavailable" : "Give a follow-up instruction"
         }
         if studio.target == "automatic" {
             return studio.commandAgent?.awaitingInstruction == true
                 ? "Give the next instruction or name another destination…"
-                : "Ask about this window or open a website…"
+                : "Ask about this window, open an app or find a file…"
         }
         return "What would you like to do?"
     }
@@ -28,6 +33,26 @@ public struct CommandBar: View {
                     Label("Local only", systemImage: "lock.fill")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                if studio.target == "automatic" && studio.followup == nil && studio.orderedRun == nil {
+                    Menu {
+                        if studio.preferences.provider != .mock && studio.preferences.provider != .apple
+                        {
+                            Button("Plan with \(studio.preferences.provider.title)…") {
+                                studio.suggestOutline()
+                            }
+                        }
+                        Button("Plan on this Mac") { studio.suggestOutline(onDevice: true) }
+                    } label: {
+                        Label("Plan", systemImage: "point.3.connected.trianglepath.dotted")
+                    }
+                    .menuStyle(.borderlessButton).fixedSize().font(.callout)
+                    .help(
+                        "Review a suggested sequence of files, apps and websites. Use Background mode for multi-app work."
+                    )
+                    .disabled(
+                        !studio.canDispatch || studio.draft.isEmpty || studio.mode == .dryRun
+                            || studio.inquiry != nil || studio.microphoneActive)
+                }
                 IconButton("Open workspace", "square.grid.2x2") { studio.open(.agents) }
                 IconButton("Close command bar", "xmark") { studio.present(.dismissCommand) }
                     .keyboardShortcut(.cancelAction)
@@ -36,14 +61,41 @@ public struct CommandBar: View {
             MessageBar(studio: studio)
             if studio.microphoneActive || listening { VoiceStatus(studio: studio) }
             HStack(spacing: 12) {
-                TextField(prompt, text: $studio.draft)
+                TextField(prompt, text: $studio.draft, axis: .vertical)
+                    .lineLimit(1...3)
                     .textFieldStyle(.plain)
                     .font(.system(size: 18, weight: .regular))
                     .accessibilityLabel("Instruction")
-                    .disabled(studio.followupUnavailable)
+                    .help(
+                        studio.inquiry == nil
+                            ? "Return to send · Shift-Return for a new line"
+                            : "Close the review to edit this instruction."
+                    )
+                    .disabled(studio.followupUnavailable || studio.inquiry != nil)
                     .focused($focused)
                     .onAppear { focused = true }
-                    .onSubmit { if !studio.microphoneActive || listening { studio.submit() } }
+                    .onKeyPress(.return, phases: [.down, .repeat]) { key in
+                        // AppKit can finish an input method's marked text and
+                        // call onSubmit in the same event. Let it commit only.
+                        let editor = fieldEditor()
+                        composingReturn = editor?.hasMarkedText() == true
+                        guard !composingReturn else { return .ignored }
+                        guard key.modifiers.subtracting(.capsLock) == .shift else {
+                            return key.phase == .repeat ? .handled : .ignored
+                        }
+                        guard let editor, editor.isFieldEditor else { return .handled }
+                        editor.insertNewlineIgnoringFieldEditor(nil)
+                        return .handled
+                    }
+                    .onSubmit {
+                        guard !composingReturn, !studio.microphoneActive || listening else { return }
+                        studio.submit()
+                    }
+                    .onGeometryChange(for: CGFloat.self) {
+                        $0.size.height
+                    } action: { _ in
+                        studio.present(.resizeCommand)
+                    }
                 if studio.speaker.active {
                     IconButton("Interrupt speech", "speaker.slash.fill") { studio.speaker.stop() }
                 }
@@ -60,6 +112,7 @@ public struct CommandBar: View {
                     }
                     .disabled(
                         !studio.canDispatch || (studio.microphoneActive && !listening)
+                            || studio.inquiry != nil
                             || studio.followupUnavailable
                             || studio.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     )
@@ -68,7 +121,10 @@ public struct CommandBar: View {
                 }
             }
             .padding(.vertical, 3)
-            if studio.followup == nil {
+            if let run = studio.destinations {
+                DestinationProgress(studio: studio, run: run)
+            }
+            if studio.orderedRun == nil && studio.followup == nil {
                 if studio.target.hasPrefix("native:") {
                     HStack {
                         Picker("Window", selection: $studio.nativeWindowId) {
@@ -116,7 +172,7 @@ public struct CommandBar: View {
                 }
                 Divider()
                 selectors
-            } else {
+            } else if studio.followup != nil {
                 HStack {
                     Text(studio.commandAgent?.goal ?? "Follow-up").lineLimit(1).foregroundStyle(
                         .secondary)
@@ -126,12 +182,19 @@ public struct CommandBar: View {
                     }
                 }
             }
-            if let preview = studio.routePreview {
+            if let review = studio.inquiry {
+                InquiryPane(studio: studio, review: review)
+            } else if let preview = studio.routePreview {
                 HStack(alignment: .top) {
                     Image(systemName: "eye").foregroundStyle(Ink.accent)
                     VStack(alignment: .leading, spacing: 7) {
                         Text(preview).font(.callout).lineLimit(5).fixedSize(
                             horizontal: false, vertical: true)
+                        if studio.canShowRunningApplication {
+                            Button("Show app", systemImage: "macwindow") {
+                                studio.showRunningApplication()
+                            }
+                        }
                         if studio.previewingWebsite && studio.mode == .dryRun {
                             Button("Run in Background", systemImage: "play.fill") {
                                 studio.mode = .background
@@ -151,7 +214,7 @@ public struct CommandBar: View {
                         StatusLabel(state: task.state, ready: task.awaitingInstruction == true)
                         Text(task.summary).lineLimit(1).foregroundStyle(.secondary).font(.callout)
                         Spacer(minLength: 0)
-                        TaskActions(studio: studio, task: task)
+                        if studio.orderedRun == nil { TaskActions(studio: studio, task: task) }
                         IconButton(
                             studio.commandExpanded ? "Collapse history" : "Expand history",
                             studio.commandExpanded ? "chevron.up" : "chevron.down"
@@ -189,12 +252,21 @@ public struct CommandBar: View {
                             }.frame(maxWidth: .infinity, alignment: .leading)
                         }.frame(maxHeight: 145)
                         HStack {
-                            if task.canFollowUp {
+                            if task.canFollowUp, studio.orderedRun == nil {
                                 Button("Follow up") { studio.beginFollowup(task) }
                             }
                             Button("Inspect agent") {
                                 studio.selected = task.id
                                 studio.open(.agents)
+                            }
+                            if studio.target == "automatic", studio.eligibleResult(task.id) != nil,
+                                studio.orderedRun == nil, studio.draft.isEmpty
+                            {
+                                Button("Draft from result…") {
+                                    studio.offerDraftFromResult(
+                                        task.id,
+                                        request: "Write an unsent email using the reviewed result.")
+                                }
                             }
                         }
                     }
@@ -210,12 +282,15 @@ public struct CommandBar: View {
         .tint(Ink.accent)
         .sheet(isPresented: $studio.pickingDisplays) { DisplayPicker(studio: studio) }
         .onChange(of: studio.commandExpanded) { _, _ in studio.present(.resizeCommand) }
+        .onChange(of: studio.inquiry != nil) { _, _ in studio.present(.resizeCommand) }
+        .onChange(of: studio.destinations?.phase) { _, _ in studio.present(.resizeCommand) }
+        .onChange(of: studio.destinations?.index) { _, _ in studio.present(.resizeCommand) }
         .alert("Send this task to a remote model?", isPresented: $studio.confirmRemote) {
             Button("Cancel", role: .cancel) { studio.declineRemote() }
             Button("Allow this task") { studio.submit(allowRemote: true) }
         } message: {
             Text(
-                "The instruction, filtered observations and task history for \(studio.remoteTarget) will go to \(studio.remoteRecipients.joined(separator: " and ")). \(studio.remoteImages ? "Sanitised images are enabled." : "Images are off.") Provider charges may apply."
+                "\(studio.destinationConsent)The instruction, filtered observations and task history for \(studio.remoteTarget) will go to \(studio.remoteRecipients.joined(separator: " and ")). \(studio.remoteImages ? "Sanitised images are enabled." : "Images are off.") Provider charges may apply."
             )
         }
     }
@@ -224,7 +299,12 @@ public struct CommandBar: View {
         HStack(spacing: 5) {
             if !listening {
                 IconButton(
-                    studio.microphoneActive ? "Finish dictation" : "Start voice interaction",
+                    studio.cloudVoice.awaitingSend
+                        ? "Cancel dictation"
+                        : studio.microphoneActive
+                            ? "Finish dictation"
+                            : studio.cloudVoice.enabled
+                                ? "Record for OpenAI" : "Start voice interaction",
                     studio.microphoneActive ? "stop.circle.fill" : "mic.fill",
                     color: studio.microphoneActive ? .red : Ink.accent
                 ) { studio.talk() }
@@ -241,7 +321,8 @@ public struct CommandBar: View {
             }
             .disabled(
                 !listening
-                    && (!studio.canDispatch || studio.microphoneActive || studio.followupUnavailable)
+                    && (!studio.canDispatch || studio.microphoneActive || studio.followupUnavailable
+                        || studio.cloudVoice.enabled)
             )
             .alert("Keep listening between commands?", isPresented: $studio.listeningReview) {
                 Button("Cancel", role: .cancel) {}

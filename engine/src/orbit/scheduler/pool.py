@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hmac
 from collections.abc import Callable
+from dataclasses import replace
 from functools import partial
 from time import monotonic
 
@@ -181,6 +182,7 @@ class Pool:
         except asyncio.CancelledError:
             raise
         except Stale:
+            t.grant.navigation.clear()
             if t.in_flight:
                 t.interrupt(State.PAUSED, "The target changed during execution.")
                 return
@@ -282,7 +284,9 @@ class Pool:
         t.move(State.QUEUED, "Resuming")
         self.wake()
 
-    def approve(self, t: Task, nonce: str, allow: bool) -> None:
+    def approve(
+        self, t: Task, nonce: str, allow: bool, *, routine_navigation: bool = False
+    ) -> None:
         if (
             t.state != State.WAITING_FOR_USER
             or not t.proposal
@@ -293,6 +297,10 @@ class Pool:
         if not allow:
             self.halt(t, "Action declined", True)
             return
+        if routine_navigation:
+            if not t.proposal.routine_navigation or t.proposal.expired:
+                raise Fault("Routine navigation was not offered for this approval.")
+            t.proposal = replace(t.proposal, allow_navigation=True)
         t.approved = True
         self.resume(t)
 

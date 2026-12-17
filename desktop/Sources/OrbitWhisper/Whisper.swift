@@ -60,7 +60,7 @@ public enum Whisper {
         }
     }
 
-    static func wav(_ samples: [Int16]) throws -> Data {
+    package static func wav(_ samples: [Int16]) throws -> Data {
         guard samples.count <= 16_000 * 120 else { throw WhisperError.duration }
         guard samples.count >= 1_600, samples.contains(where: { abs(Int($0)) > 180 }) else {
             throw WhisperError.noSpeech

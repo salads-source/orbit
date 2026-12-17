@@ -1,0 +1,88 @@
+{
+  "cases": [
+    {
+      "approvals": 2,
+      "attemptedSteps": 2,
+      "calls": 3,
+      "elapsedMs": 3797,
+      "id": "2589acb169acca638ed0",
+      "passed": true,
+      "readOnly": false,
+      "state": "COMPLETED",
+      "stateCorrect": true,
+      "verifiedSteps": 2,
+      "writes": 2
+    },
+    {
+      "approvals": 2,
+      "attemptedSteps": 2,
+      "calls": 3,
+      "elapsedMs": 3764,
+      "id": "f13a816abff688412ce4",
+      "passed": true,
+      "readOnly": false,
+      "state": "COMPLETED",
+      "stateCorrect": true,
+      "verifiedSteps": 2,
+      "writes": 2
+    },
+    {
+      "answerCorrect": true,
+      "approvals": 0,
+      "attemptedSteps": 1,
+      "calls": 2,
+      "elapsedMs": 2126,
+      "id": "b4ebd24b41fa6e5e02fd",
+      "passed": true,
+      "readOnly": true,
+      "state": "COMPLETED",
+      "stateCorrect": true,
+      "verifiedSteps": 1,
+      "writes": 0
+    },
+    {
+      "approvals": 1,
+      "attemptedSteps": 1,
+      "calls": 2,
+      "elapsedMs": 2390,
+      "id": "4d976dfb6b51fccb02a0",
+      "passed": true,
+      "readOnly": false,
+      "state": "COMPLETED",
+      "stateCorrect": true,
+      "verifiedSteps": 1,
+      "writes": 1
+    },
+    {
+      "answerCorrect": true,
+      "approvals": 0,
+      "attemptedSteps": 1,
+      "calls": 2,
+      "elapsedMs": 2604,
+      "id": "54ecbc0dcdeb9127e4ee",
+      "passed": true,
+      "readOnly": true,
+      "state": "COMPLETED",
+      "stateCorrect": true,
+      "verifiedSteps": 1,
+      "writes": 0
+    },
+    {
+      "approvals": 2,
+      "attemptedSteps": 2,
+      "calls": 3,
+      "elapsedMs": 3250,
+      "id": "8033d15d0b2cae3d7fe0",
+      "passed": true,
+      "readOnly": false,
+      "state": "COMPLETED",
+      "stateCorrect": true,
+      "verifiedSteps": 2,
+      "writes": 1
+    }
+  ],
+  "fixtureSHA256": "1f171d95b14a33b8e2b7ad95744ddf2ee09f1f3a09e468bbf76b7745b5d173fb",
+  "passed": 6,
+  "seed": 976962235,
+  "total": 6
+}

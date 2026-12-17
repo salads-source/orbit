@@ -141,6 +141,145 @@ function orbitPage(command) {
   const width = innerWidth,
     height = innerHeight;
   if (!width || !height) return { code: "lost" };
+  const concealed =
+    '[hidden],[inert],[aria-hidden="true" i],script,style,template,noscript,option';
+  const editing = '[contenteditable]:not([contenteditable="false" i])';
+  const boundary =
+    'a,area,label,button,form,input,select,textarea,summary,[role="link"],[role="button"]';
+  const embedded = "iframe,frame,embed,object,portal,fencedframe,foreignObject";
+  const svgRoles = new Set([
+    "button",
+    "checkbox",
+    "switch",
+    "radio",
+    "tab",
+    "option",
+    "menuitem",
+    "menuitemcheckbox",
+    "menuitemradio",
+    "treeitem",
+  ]);
+  const widget =
+    boundary +
+    ",[tabindex],[onclick]," +
+    Array.from(svgRoles, (name) => "[role=" + name + "]").join(",");
+  function visible(el) {
+    return (
+      !el.closest(concealed) &&
+      !el.parentElement?.closest(editing) &&
+      el.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+    );
+  }
+  function safeHost(host) {
+    // A shadow child cannot use closest() to discover an enclosing form,
+    // label or link outside its tree. Do not cross such a boundary.
+    return (
+      !host.closest(concealed + "," + boundary + "," + editing) &&
+      !host.assignedSlot &&
+      !host.closest("[disabled],[aria-disabled=true i]")
+    );
+  }
+  function ancestry(el) {
+    const hosts = [];
+    let root = el.getRootNode();
+    while (root instanceof ShadowRoot) {
+      if (root.mode !== "open" || hosts.length >= 6 || !safeHost(root.host))
+        return null;
+      hosts.push(root.host);
+      root = root.host.getRootNode();
+    }
+    return root === document ? hosts : null;
+  }
+
+  // A matching rectangle in a shadow tree is insufficient. Check that the
+  // same host is topmost in each enclosing tree at the point being used.
+  function hit(el, x, y) {
+    const hosts = ancestry(el);
+    if (!hosts) return false;
+    for (const host of hosts)
+      if (host.getRootNode().elementFromPoint(x, y) !== host) return false;
+    const top = el.getRootNode().elementFromPoint(x, y);
+    return !!top && el.contains(top);
+  }
+
+  function serialOf(el) {
+    if (!state.nodes.has(el)) state.nodes.set(el, ++state.sequence);
+    return state.nodes.get(el);
+  }
+
+  // A row inside overflow:auto may be entirely inside the window yet
+  // outside its panel. Work in viewport points, memoising each ancestor's
+  // clip once per scan. Never walk from a component into a projected slot.
+  const root = document.scrollingElement;
+  const pageStyle = getComputedStyle(document.documentElement);
+  const bodyPropagates = pageStyle.overflowY === "visible";
+  const rootOverflow = bodyPropagates
+    ? getComputedStyle(document.body).overflowY
+    : pageStyle.overflowY;
+  const viewport = { left: 0, top: 0, right: width, bottom: height };
+  const clips = new WeakMap();
+  function parentOf(el) {
+    return el.parentElement || el.getRootNode().host;
+  }
+  function clipFor(el) {
+    let node = parentOf(el);
+    const owners = [];
+    while (
+      node &&
+      node !== document.documentElement &&
+      node !== root &&
+      !(node === document.body && bodyPropagates) &&
+      !clips.has(node)
+    ) {
+      if (owners.length >= 128) return null;
+      owners.push(node);
+      node = parentOf(node);
+    }
+    let clip = clips.get(node) || viewport;
+    for (const owner of owners.reverse()) {
+      if (owner instanceof HTMLElement) {
+        const s = getComputedStyle(owner);
+        const x = s.overflowX !== "visible",
+          y = s.overflowY !== "visible";
+        if ((x || y) && s.display !== "contents" && s.display !== "inline") {
+          const r = owner.getBoundingClientRect();
+          const sx = r.width / (owner.offsetWidth || 1);
+          const sy = r.height / (owner.offsetHeight || 1);
+          const left = r.x + owner.clientLeft * sx;
+          const top = r.y + owner.clientTop * sy;
+          clip = {
+            left: x ? Math.max(clip.left, left) : clip.left,
+            top: y ? Math.max(clip.top, top) : clip.top,
+            right: x
+              ? Math.min(clip.right, left + owner.clientWidth * sx)
+              : clip.right,
+            bottom: y
+              ? Math.min(clip.bottom, top + owner.clientHeight * sy)
+              : clip.bottom,
+          };
+        }
+      }
+      clips.set(owner, clip);
+    }
+    return clip;
+  }
+  function within(r, box) {
+    return (
+      box &&
+      r.left >= box.left &&
+      r.top >= box.top &&
+      r.right <= box.right &&
+      r.bottom <= box.bottom
+    );
+  }
+
+  // Resolve only identifiers, never a page-provided selector. Duplicate
+  // references cannot name an element across observations or components.
+  function unique(root, id) {
+    if (!id || id.length > 128 || /[\u0000-\u0020]/.test(id)) return null;
+    const found = root.querySelectorAll("#" + CSS.escape(id));
+    return found.length === 1 && found[0].id === id ? found[0] : null;
+  }
   // Resolve at most four weak handles from the immediately preceding DOM
   // scan. The controller cannot pass selectors or inspect other AX nodes.
   function eligible(el) {
@@ -155,12 +294,7 @@ function orbitPage(command) {
     if (!held || held.fingerprint !== command.fingerprint) return null;
     const el = held.nodes.get(command.axNode)?.deref();
     held.nodes.delete(command.axNode);
-    if (
-      !el?.isConnected ||
-      !eligible(el) ||
-      el.closest("[hidden],[inert],[aria-hidden=true]") ||
-      !el.checkVisibility({ visibilityProperty: true, opacityProperty: true })
-    )
+    if (!el?.isConnected || !eligible(el) || !ancestry(el) || !visible(el))
       return null;
     const box = el.getBoundingClientRect();
     if (
@@ -207,6 +341,10 @@ function orbitPage(command) {
   }
   function roleOf(el) {
     const explicit = el.getAttribute("role");
+    if (el instanceof SVGElement) {
+      if (svgRoles.has(explicit)) return explicit;
+      return el.matches("text,tspan") ? "text" : "image";
+    }
     if (explicit && /^[a-z-]{1,32}$/.test(explicit)) return explicit;
     const tags = {
       A: "link",
@@ -214,7 +352,11 @@ function orbitPage(command) {
       TEXTAREA: "textbox",
       SELECT: "combobox",
       TABLE: "table",
-      TH: "columnheader",
+      TH: ["row", "rowgroup"].includes(
+        el.getAttribute("scope")?.trim().toLowerCase(),
+      )
+        ? "rowheader"
+        : "columnheader",
       TD: "cell",
       IMG: "image",
       LABEL: "label",
@@ -230,24 +372,86 @@ function orbitPage(command) {
     return tags[el.tagName] || "text";
   }
   function sensitive(el) {
+    if (el.matches("input[type=password],input[type=file],input[type=hidden]"))
+      return true;
+    if (getComputedStyle(el).webkitTextSecurity !== "none") return true;
     const field =
       el instanceof HTMLInputElement ||
       el instanceof HTMLTextAreaElement ||
       el instanceof HTMLSelectElement ||
       el.isContentEditable;
     if (!field) return false;
+    const credential =
+      /password|passcode|passphrase|secret|private[-_ ]?key|cc-|credit|card.number|cvv|otp|one-time-code|auth[-_ ]?(token|code)|api[-_ ]?key|cvc|pin[-_ ]?code/i;
     const attributes = [
       "type",
       "autocomplete",
       "name",
       "id",
       "aria-label",
+      "aria-labelledby",
       "placeholder",
     ];
+    if (credential.test(attributes.map((x) => el.getAttribute(x)).join(" ")))
+      return true;
+    // A slider's visible number or a checkbox state is independent of any
+    // hidden accessible name. These controls cannot hold a typed credential.
+    if (
+      el instanceof HTMLInputElement &&
+      [
+        "range",
+        "checkbox",
+        "radio",
+        "button",
+        "submit",
+        "reset",
+        "image",
+        "color",
+      ].includes(el.type)
+    )
+      return false;
+    // An untyped credential field may be identified entirely by a separate
+    // HTML label. Use labels only to withhold such fields, never to copy a
+    // possibly masked sibling into another element's name.
+    const labels = el.labels;
+    if (labels?.length) {
+      if (command.learning || labels.length > 4) return true;
+      for (const label of labels) {
+        if (
+          !visible(label) ||
+          label.getRootNode() !== el.getRootNode() ||
+          label.textContent.length > 450 ||
+          credential.test(label.textContent)
+        )
+          return true;
+      }
+    }
+    const references = el.getAttribute("aria-labelledby");
+    if (!references) return false;
+    if (command.learning || references.length > 450) return true;
+    const ids = references.trim().split(/\s+/);
     return (
-      /password|passcode|passphrase|secret|private[-_ ]?key|cc-|credit|card.number|cvv|otp|one-time-code|auth[-_ ]?(token|code)|api[-_ ]?key|cvc|pin[-_ ]?code/i.test(
-        attributes.map((x) => el.getAttribute(x)).join(" "),
-      ) || getComputedStyle(el).webkitTextSecurity !== "none"
+      ids.length > 4 ||
+      ids.some((id) => {
+        const label = unique(el.getRootNode(), id);
+        return (
+          !label ||
+          !label.matches("span,label,div,p,strong") ||
+          label.childElementCount ||
+          !visible(label) ||
+          label.isContentEditable ||
+          label.textContent.length > 450 ||
+          credential.test(label.textContent)
+        );
+      })
+    );
+  }
+  function directText(el) {
+    return compact(
+      Array.from(el.childNodes)
+        .filter((n) => n.nodeType === Node.TEXT_NODE)
+        .map((n) => n.nodeValue)
+        .join(" "),
     );
   }
   function labelOf(el, role, protect) {
@@ -264,7 +468,9 @@ function orbitPage(command) {
       el instanceof HTMLSelectElement ||
       el.isContentEditable;
     if (editable) {
-      let value = el.isContentEditable ? el.textContent : el.value;
+      // A composite editor may contain hidden spans or unrelated controls.
+      // Keep only its direct text, just like ordinary HTML containers.
+      let value = el.isContentEditable ? directText(el) : el.value;
       if (role === "checkbox" || role === "radio")
         value = el.checked ? "checked" : "unchecked";
       if (el instanceof HTMLSelectElement)
@@ -272,15 +478,176 @@ function orbitPage(command) {
       return [label, compact(value)].filter(Boolean).join(": ");
     }
     if (label) return label;
-    return compact(
-      Array.from(el.childNodes)
-        .filter((n) => n.nodeType === Node.TEXT_NODE)
-        .map((n) => n.nodeValue)
-        .join(" "),
+    return directText(el);
+  }
+  function inside(el, child) {
+    if (
+      !el.contains(child) ||
+      !visible(child) ||
+      sensitive(child) ||
+      child.closest(editing) ||
+      child.shadowRoot ||
+      child.assignedSlot
+    )
+      return false;
+    // A child label inside a different button belongs to that button,
+    // even when an outer container references it by ID.
+    const nested = child.closest(widget);
+    if (nested && nested !== el && el.contains(nested)) return false;
+    const owner = el.getBoundingClientRect();
+    const r = child.getBoundingClientRect();
+    return (
+      r.width > 0 &&
+      r.height > 0 &&
+      within(r, clipFor(child)) &&
+      r.left >= Math.max(0, owner.left) &&
+      r.top >= Math.max(0, owner.top) &&
+      r.right <= Math.min(width, owner.right) &&
+      r.bottom <= Math.min(height, owner.bottom) &&
+      hit(child, r.x + r.width / 2, r.y + r.height / 2)
     );
   }
-  function refFor(el, role, label, protect) {
-    if (command.fixture && /^[a-zA-Z][\w-]{0,60}$/.test(el.id)) return el.id;
+  function containedName(el) {
+    // Never copy arbitrary AX names or textContent. A separate labelledby
+    // sibling can be independently masked. Every character we reuse must
+    // belong to this same visible control and its single protected box.
+    const single = el.childElementCount === 1 && el.firstElementChild;
+    const graphic = el instanceof SVGElement ? el : single;
+    const source = el.getAttribute("aria-labelledby");
+    if (source && source.length > 450) return "";
+    const references = compact(source);
+    if (references) {
+      const ids = references.split(" ");
+      if (ids.length > 4 || new Set(ids).size !== ids.length) return "";
+      const labels = [];
+      for (const id of ids) {
+        const label = unique(el.getRootNode(), id);
+        if (label instanceof SVGTitleElement)
+          return ids.length === 1 ? graphicTitle(el, graphic, label) : "";
+        if (
+          !label ||
+          label === el ||
+          label.childElementCount ||
+          !label.matches("span,strong,b,em,small,text,tspan") ||
+          label.closest("input,textarea,select," + editing) ||
+          !inside(el, label)
+        )
+          return "";
+        const text = directText(label);
+        if (!text) return "";
+        labels.push(text);
+      }
+      return compact(labels.join(" "));
+    }
+    if (
+      single &&
+      single.matches("span,strong,b,em,small") &&
+      !single.childElementCount &&
+      inside(el, single)
+    )
+      return directText(single);
+    if (graphic === el && !el.querySelector(":scope > title")) {
+      const captions = el.querySelectorAll(":scope > text");
+      if (
+        captions.length === 1 &&
+        !captions[0].childElementCount &&
+        inside(el, captions[0])
+      )
+        return directText(captions[0]);
+    }
+    return graphicTitle(el, graphic);
+  }
+  const cells = new Set(["columnheader", "rowheader", "cell", "gridcell"]);
+  function plainFragments(owner) {
+    // A short label can be split across formatting spans or accompanied
+    // by a decorative icon. Reject composite widgets and partial names.
+    let visited = 0;
+    const fragments = [];
+    function append(node, depth) {
+      if (depth > 4) return false;
+      const separated = /flex|grid/.test(getComputedStyle(node).display);
+      for (const child of node.childNodes) {
+        if (++visited > 20) return false;
+        if (child.nodeType === Node.TEXT_NODE) {
+          if (child.length > 450) return false;
+          fragments.push(child.nodeValue);
+        } else if (child instanceof Element) {
+          if (child.matches('[hidden],[aria-hidden="true" i]')) continue;
+          if (
+            !child.matches(
+              "span,strong,b,em,small,i,u,mark,abbr,code,time,div",
+            ) ||
+            child.matches(
+              "[role],[tabindex],[onclick],[aria-label],[aria-labelledby]",
+            ) ||
+            !inside(owner, child)
+          )
+            return false;
+          // Adjacent inline spans often split a single word or number.
+          const gap = separated || getComputedStyle(child).display === "block";
+          if (gap) fragments.push(" ");
+          if (!append(child, depth + 1)) return false;
+          if (gap) fragments.push(" ");
+        }
+      }
+      return true;
+    }
+    if (!append(owner, 0)) return "";
+    const name = fragments.join("").replace(/\s+/g, " ").trim();
+    return name.length <= 450 ? name : "";
+  }
+  function graphicTitle(el, graphic, reference) {
+    if (
+      !(graphic instanceof SVGElement) ||
+      graphic.querySelector("a,use,image,foreignObject") ||
+      (graphic !== el &&
+        (!(graphic instanceof SVGSVGElement) || !inside(el, graphic)))
+    )
+      return "";
+    // SVG title is non-rendering metadata. Only accept a single plain title
+    // of the visible graphic itself. Other descendants are never flattened.
+    const titles = graphic.querySelectorAll(":scope > title");
+    if (titles.length !== 1 || (reference && titles[0] !== reference))
+      return "";
+    const title = titles[0];
+    return !title.childElementCount &&
+      !title.matches("[hidden],[inert],[aria-hidden],[style],[class]")
+      ? directText(title)
+      : "";
+  }
+  function checkedState(el, item) {
+    if (
+      el instanceof HTMLInputElement ||
+      !item.text ||
+      ![
+        "checkbox",
+        "radio",
+        "switch",
+        "menuitemcheckbox",
+        "menuitemradio",
+      ].includes(item.role)
+    )
+      return "";
+    switch (el.getAttribute("aria-checked")) {
+      case "true":
+        return "checked";
+      case "false":
+        return "unchecked";
+      case "mixed":
+        return "mixed";
+      default:
+        return "";
+    }
+  }
+  function refFor(el, role, label, protect, hosts = ancestry(el)) {
+    if (!hosts) return "";
+    if (
+      command.fixture &&
+      !hosts.length &&
+      el instanceof HTMLElement &&
+      /^[a-zA-Z][\w-]{0,60}$/.test(el.id)
+    )
+      return el.id;
     const attributes = [
       "id",
       "name",
@@ -291,6 +658,15 @@ function orbitPage(command) {
     ];
     const signature = attributes.map((a) => el.getAttribute(a) || "");
     const anchors = [];
+    if (hosts.length || el instanceof SVGElement) {
+      // The same ID may legitimately occur in every web component instance.
+      // A missing or duplicate scoped ID is only a temporary node reference.
+      for (const node of [el, ...hosts]) {
+        if (unique(node.getRootNode(), node.id) !== node) return "";
+      }
+      for (const host of hosts)
+        anchors.push(["#shadow", host.tagName, host.id]);
+    }
     for (
       let node = el.parentElement;
       node && anchors.length < 4;
@@ -396,23 +772,76 @@ function orbitPage(command) {
   const rows = [],
     counts = new Map(),
     controls = new Map();
-  const walker = document.createTreeWalker(
-    document.body,
-    NodeFilter.SHOW_ELEMENT,
-  );
+  const incompleteBoxes = new WeakSet();
+  const panels = [];
+  let clipped = false;
+  let framed = false;
   let walked = 0;
-  for (
-    let node = walker.nextNode();
-    node && rows.length < 280 && walked++ < 12000;
-    node = walker.nextNode()
-  ) {
-    const el = node;
+  let components = 0;
+  function* scan(root, depth = 0) {
+    // The body and every reachable open root share a single traversal
+    // budget. Never walk both light children and their projected copies.
+    if (root.querySelector(embedded)) framed = true;
+    for (let el = root.firstElementChild; el;) {
+      if (rows.length >= 280 || ++walked > 12000) {
+        framed = true;
+        return;
+      }
+      if (el.shadowRoot) {
+        if (depth >= 6 || ++components > 64 || !safeHost(el)) framed = true;
+        else yield* scan(el.shadowRoot, depth + 1);
+      } else if (el instanceof HTMLSlotElement || el.matches(embedded)) {
+        // No cross-tree slot association and no capture of embedded scopes.
+        framed = true;
+      } else {
+        // A custom leaf with no accessible tree may be painting a closed
+        // implementation. Do not send its pixels or try to pierce that root.
+        if (
+          el instanceof HTMLElement &&
+          el.localName.includes("-") &&
+          !el.firstElementChild
+        )
+          framed = true;
+        yield el;
+        if (el.firstElementChild) {
+          el = el.firstElementChild;
+          continue;
+        }
+      }
+      while (el && el !== root && !el.nextElementSibling) el = el.parentElement;
+      el = el && el !== root ? el.nextElementSibling : null;
+    }
+  }
+  function visualNode(el) {
     if (
-      !(el instanceof HTMLElement) ||
-      el.matches("script,style,template,noscript,option") ||
-      el.closest("[hidden],[inert],[aria-hidden=true]") ||
-      el.parentElement?.closest("[contenteditable=true]")
+      !(el instanceof SVGElement) ||
+      !(
+        el instanceof SVGSVGElement ||
+        el instanceof SVGGElement ||
+        el instanceof SVGGeometryElement ||
+        el.matches("text,tspan")
+      ) ||
+      el.closest(
+        "a,button,defs,mask,pattern,clipPath,symbol,marker,foreignObject,filter",
+      ) ||
+      el.parentElement?.closest("[role=button],[role=link]")
     )
+      return false;
+    const role = el.getAttribute("role");
+    if (svgRoles.has(role))
+      return !el.querySelector(
+        "a,use,image,foreignObject,[role=button],[role=link]",
+      );
+    return (
+      el.matches("text,tspan") ||
+      (el instanceof SVGSVGElement &&
+        (role === "img" ||
+          el.hasAttribute("aria-label") ||
+          el.querySelector(":scope > title")))
+    );
+  }
+  for (const el of scan(document.body)) {
+    if ((!(el instanceof HTMLElement) && !visualNode(el)) || el.assignedSlot)
       continue;
     const rect = el.getBoundingClientRect();
     if (
@@ -421,17 +850,57 @@ function orbitPage(command) {
       rect.right <= 0 ||
       rect.bottom <= 0 ||
       rect.top >= height ||
-      rect.left >= width
+      rect.left >= width ||
+      !visible(el)
     )
       continue;
-    if (
-      !el.checkVisibility({ visibilityProperty: true, opacityProperty: true })
-    )
+    const hosts = ancestry(el);
+    if (!hosts) continue;
+    const clip = clipFor(el);
+    if (!clip) {
+      framed = true;
       continue;
+    }
     const role = roleOf(el);
+    const nestedClip =
+      (clip !== viewport || cells.has(role)) && !within(rect, clip);
+    if (nestedClip) {
+      clipped = true;
+      if (
+        rect.right <= clip.left ||
+        rect.bottom <= clip.top ||
+        rect.left >= clip.right ||
+        rect.top >= clip.bottom ||
+        clip.right <= clip.left ||
+        clip.bottom <= clip.top
+      ) {
+        // Out-of-flow descendants can escape a containing block. Withhold
+        // pixels if a protected field's rendered extent is uncertain.
+        if (sensitive(el)) framed = true;
+        continue;
+      }
+      incompleteBoxes.add(el);
+    }
+    if (
+      el instanceof HTMLElement &&
+      el !== root &&
+      ["auto", "scroll"].includes(getComputedStyle(el).overflowY) &&
+      el.clientHeight > 0 &&
+      el.scrollHeight > el.clientHeight
+    )
+      panels.push(el);
+    if (
+      (el instanceof SVGElement || hosts.length) &&
+      !hit(el, rect.x + rect.width / 2, rect.y + rect.height / 2)
+    ) {
+      // A covered field can still have visible pixels around the occluder.
+      // Exclude its text while retaining a sensitive field's entire region.
+      if (!sensitive(el)) continue;
+    }
     const protect = sensitive(el);
     // Recording never samples field contents, page labels or keyboard data.
-    const text = command.learning ? "" : labelOf(el, role, protect);
+    const text =
+      command.learning || nestedClip ? "" : labelOf(el, role, protect);
     if (
       !text &&
       !protect &&
@@ -440,35 +909,71 @@ function orbitPage(command) {
       !el.matches("a,button,input,select,textarea,[tabindex]")
     )
       continue;
-    const ref = refFor(el, role, text, protect);
+    const ref = refFor(el, role, text, protect, hosts);
     counts.set(ref, (counts.get(ref) || 0) + 1);
-    if (!state.nodes.has(el)) state.nodes.set(el, ++state.sequence);
-    const serial = state.nodes.get(el);
-    const x = Math.max(0, Math.floor(rect.x)),
-      y = Math.max(0, Math.floor(rect.y));
+    const serial = serialOf(el);
+    const edge = protect ? viewport : clip;
+    const x = Math.floor(Math.max(edge.left, rect.left)),
+      y = Math.floor(Math.max(edge.top, rect.top));
     const bounds = {
       x,
       y,
-      width: Math.min(width, Math.ceil(rect.right)) - x,
-      height: Math.min(height, Math.ceil(rect.bottom)) - y,
+      width: Math.ceil(Math.min(edge.right, rect.right)) - x,
+      height: Math.ceil(Math.min(edge.bottom, rect.bottom)) - y,
     };
     rows.push({
       el,
       serial,
+      hostPath: hosts.map(serialOf),
       item: { id: ref, role, text, bounds, sensitive: protect },
     });
   }
-  const revision = [document.baseURI, baseTarget];
-  for (const { el, serial, item } of rows) {
-    if (counts.get(item.id) !== 1) {
+  const revision = [document.baseURI, baseTarget, framed, clipped];
+  for (const { el, serial, hostPath, item } of rows) {
+    if (!item.id || counts.get(item.id) !== 1) {
       // Never persist an ambiguous identity across page loads or node reuse.
-      item.id = "tmp_" + referenceDigest(state.nonce + serial);
+      item.id =
+        "tmp_" + referenceDigest(state.nonce + [serial, ...hostPath].join(":"));
+    }
+    // Keep the original opaque references for existing HTML controls. Names
+    // discovered here still participate in stale-plan fingerprint checks.
+    if (
+      !command.learning &&
+      !item.sensitive &&
+      !incompleteBoxes.has(el) &&
+      !item.text &&
+      (el instanceof SVGElement ||
+        el.matches("button,a[href]") ||
+        svgRoles.has(item.role) ||
+        cells.has(item.role))
+    )
+      item.text = containedName(el);
+    if (
+      !command.learning &&
+      !incompleteBoxes.has(el) &&
+      !item.sensitive &&
+      el instanceof HTMLElement &&
+      el.childElementCount &&
+      !el.isContentEditable &&
+      !el.matches(
+        "input,textarea,select,[aria-label],[aria-labelledby],[title],[alt]",
+      ) &&
+      (el.matches("button,a[href]") ||
+        svgRoles.has(item.role) ||
+        cells.has(item.role))
+    )
+      item.text = plainFragments(el) || item.text;
+    if (hostPath.length || el instanceof SVGElement) {
+      const status = checkedState(el, item);
+      if (status) item.text += ": " + status;
     }
     const destination = destinations(el).scope;
     const restriction = writeRestriction(destination);
     if (restriction) item.write_restriction = restriction;
     revision.push([
       serial,
+      hostPath,
+      incompleteBoxes.has(el),
       el.tagName,
       el.getAttribute("type"),
       el.hasAttribute("multiple"),
@@ -480,8 +985,160 @@ function orbitPage(command) {
       el.getAttribute("aria-checked"),
       el.getAttribute("aria-expanded"),
       el.getAttribute("aria-pressed"),
+      el.getAttribute("aria-controls"),
     ]);
     controls.set(item.id, el);
+  }
+  // Offer evidence for one narrowly typed, local paging control. This is
+  // never a permission. Include it in the very same fingerprint checked
+  // synchronously by the click path. No selectors or URLs leave this world.
+  if (
+    !framed &&
+    !clipped &&
+    !panels.length &&
+    !command.learning &&
+    !command.fixture
+  ) {
+    const directions =
+      /^(?:show )?(?:next|previous) (?:page|slide|image|photo|result|item|chapter|section|panel|step)$/i;
+    const risky =
+      /delete|remove|install|payment|checkout|purchase|transfer|order|submit|confirm|send|share|publish|download|upload|authorize|sign[-_ ]?in|password|billing|account|subscribe|donate|manage|private|confidential|credential|reset|accept|approve|register|modify|pay\b|buy\b/i;
+    const candidates = rows.filter(
+      ({ el, item, hostPath }) =>
+        !hostPath.length &&
+        el instanceof HTMLButtonElement &&
+        el.getAttribute("type") === "button" &&
+        el.hasAttribute("aria-controls") &&
+        item.role === "button" &&
+        directions.test(item.text),
+    );
+    if (
+      candidates.length &&
+      candidates.length <= 8 &&
+      !document.querySelector('dialog[open],[aria-modal="true" i]') &&
+      !rows.some(
+        ({ item }) =>
+          item.sensitive ||
+          ["alert", "alertdialog", "dialog", "progressbar"].includes(
+            item.role,
+          ) ||
+          risky.test(item.text),
+      )
+    ) {
+      const byNode = new Map(rows.map(({ el, item }) => [el, item]));
+      for (const { el, serial, item } of candidates) {
+        const panel = unique(document, el.getAttribute("aria-controls"));
+        const region = byNode.get(panel);
+        if (
+          el.form ||
+          !el.parentElement ||
+          (el.hasAttribute("role") && el.getAttribute("role") !== "button") ||
+          el.parentElement.closest(boundary + "," + editing) ||
+          el.childElementCount ||
+          el.labels?.length ||
+          el.closest(
+            "dialog,[role=dialog],[aria-busy=true i],[aria-haspopup],[onclick],[jsaction],[data-action]",
+          ) ||
+          item.write_restriction ||
+          !item.id.startsWith("e_") ||
+          unique(document, el.id) !== el ||
+          rows.some(
+            (other) =>
+              other.el !== el &&
+              other.item.role === item.role &&
+              other.item.text.toLowerCase() === item.text.toLowerCase(),
+          ) ||
+          directText(el) !== item.text ||
+          Array.from(el.attributes).some(
+            ({ name, value }) =>
+              ![
+                "id",
+                "class",
+                "role",
+                "type",
+                "aria-controls",
+                "aria-label",
+                "title",
+                "disabled",
+                "aria-disabled",
+              ].includes(name) ||
+              value.length > 128 ||
+              risky.test(value) ||
+              (["aria-label", "title"].includes(name) && value !== item.text),
+          ) ||
+          !(panel instanceof HTMLElement) ||
+          !region?.id.startsWith("e_") ||
+          !panel.matches("div,section,article,ul,ol") ||
+          !["region", "group", "list", "tabpanel"].includes(region.role) ||
+          panel.contains(el) ||
+          panel.closest(
+            boundary + "," + editing + ",dialog,[aria-busy=true i]",
+          ) ||
+          panel.querySelector(
+            boundary +
+              "," +
+              editing +
+              ",[tabindex],[onclick],[jsaction],[data-action],time,progress,meter,[role=timer],[role=progressbar],[aria-busy=true i]",
+          ) ||
+          !hit(
+            el,
+            item.bounds.x + item.bounds.width / 2,
+            item.bounds.y + item.bounds.height / 2,
+          )
+        )
+          continue;
+        const content = rows.filter(
+          ({ el: node, item: row, hostPath }) =>
+            !hostPath.length &&
+            panel.contains(node) &&
+            row.text &&
+            [
+              "text",
+              "heading",
+              "paragraph",
+              "listitem",
+              "region",
+              "group",
+              "tabpanel",
+            ].includes(row.role) &&
+            row.text === directText(node) &&
+            hit(
+              node,
+              row.bounds.x + row.bounds.width / 2,
+              row.bounds.y + row.bounds.height / 2,
+            ),
+        );
+        if (
+          !content.length ||
+          content.length > 32 ||
+          content.some(({ item: row }) => !row.id.startsWith("e_"))
+        )
+          continue;
+        item.navigation = {
+          binding: digest(
+            JSON.stringify([
+              state.nonce,
+              location.href,
+              serial,
+              serialOf(panel),
+              serialOf(el.parentElement),
+              Array.from(el.attributes, ({ name, value }) => [
+                name,
+                value,
+              ]).filter(
+                ([name]) => !["disabled", "aria-disabled"].includes(name),
+              ),
+              region.id,
+              region.role,
+            ]),
+          ),
+          panel: region.id,
+          content: content.map(({ item: row }) => row.id),
+          enabled:
+            !el.matches(":disabled") && !el.closest("[aria-disabled=true i]"),
+        };
+      }
+    }
   }
   if (command.learning) {
     const { masks, hidden_ids, expires_ms } = command.learning;
@@ -538,7 +1195,11 @@ function orbitPage(command) {
         !hidden.every(valid)
       )
         return invalidate();
-      if (!(event.target instanceof HTMLElement)) return;
+      if (
+        !(event.target instanceof HTMLElement) ||
+        event.composedPath()[0]?.getRootNode() !== document
+      )
+        return;
       const el = event.target.closest("button,input,select,textarea");
       if (
         !el ||
@@ -608,7 +1269,119 @@ function orbitPage(command) {
     });
     return { verified: true };
   }
-  const elements = rows.map((row) => row.item);
+  // Preserve individual boxes and IDs (including those used by masks).
+  // Keep the cells of a simple table contiguous for consumers validating
+  // column alignment. Never flatten nested tables, controls or edited rows.
+  function tableOrder() {
+    if (framed) return rows;
+    const output = [];
+    for (let i = 0; i < rows.length; i++) {
+      const owner = rows[i];
+      output.push(owner);
+      if (
+        !["table", "grid"].includes(owner.item.role) ||
+        owner.el.isContentEditable
+      )
+        continue;
+      let end = i + 1;
+      while (end < rows.length && owner.el.contains(rows[end].el)) end++;
+      const body = rows.slice(i + 1, end);
+      const data = body.filter(({ item }) => cells.has(item.role));
+      const cols = data.findIndex(({ item }) => item.role !== "columnheader");
+      if (
+        cols < 2 ||
+        cols > 16 ||
+        data.length % cols ||
+        data.slice(cols).some(({ item }) => item.role === "columnheader") ||
+        body.some(
+          ({ el, item }) =>
+            item.sensitive ||
+            item.write_restriction ||
+            incompleteBoxes.has(el) ||
+            !within(el.getBoundingClientRect(), viewport) ||
+            el.matches(
+              boundary +
+                "," +
+                editing +
+                ",[onclick],[tabindex],[rowspan],[colspan],[aria-rowspan],[aria-colspan]",
+            ) ||
+            (cells.has(item.role)
+              ? !item.text
+              : ["row", "rowgroup"].includes(item.role)
+                ? !!item.text
+                : item.role !== "text" ||
+                  !item.text ||
+                  !data.some(
+                    (cell) =>
+                      cell.el.contains(el) &&
+                      cell.item.text.includes(item.text),
+                  )),
+        )
+      )
+        continue;
+      output.push(...data, ...body.filter(({ item }) => !cells.has(item.role)));
+      i = end - 1;
+    }
+    return output;
+  }
+  const elements = tableOrder().map((row) => row.item);
+  // Scrolling has no element target. The document always takes precedence,
+  // even at its edge. A fixed shell may have a single main viewport instead.
+  // Do not guess between widgets, editors, embedded scopes or split panes.
+  const pageHeight = Math.min(height, root?.clientHeight || height);
+  const pageRange = Math.max(0, (root?.scrollHeight || 0) - pageHeight);
+  function scrollViewport() {
+    if (!root) return null;
+    if (pageRange || scrollY)
+      return ["clip", "hidden"].includes(rootOverflow) ? null : root;
+    if (
+      framed ||
+      panels.length !== 1 ||
+      document.querySelector('dialog[open],[aria-modal="true" i]') ||
+      document.querySelectorAll('main,[role="main"]').length !== 1
+    )
+      return null;
+    const pane = panels[0];
+    if (
+      pane.getRootNode() !== document ||
+      !pane.matches('main:not([role]),[role="main"]') ||
+      pane.closest(
+        boundary +
+          "," +
+          editing +
+          ",dialog,[role=dialog],[disabled],[aria-disabled=true i]",
+      ) ||
+      pane.clientHeight < height / 2 ||
+      pane.clientWidth < width / 2 ||
+      !within(pane.getBoundingClientRect(), clipFor(pane)) ||
+      !hit(pane, width / 2, height / 2)
+    )
+      return null;
+    const style = getComputedStyle(pane);
+    return style.writingMode === "horizontal-tb" &&
+      style.flexDirection !== "column-reverse"
+      ? pane
+      : null;
+  }
+  const pane = scrollViewport();
+  // Do not silently switch scroll owners between steps in the same document.
+  const scrollable =
+    !!pane && (!state.scroller || state.scroller.deref() === pane);
+  const scrollHeight = pane && pane !== root ? pane.clientHeight : pageHeight;
+  const range =
+    pane && pane !== root ? pane.scrollHeight - scrollHeight : pageRange;
+  revision.push([
+    rootOverflow,
+    pageRange,
+    scrollable,
+    pane && serialOf(pane),
+    scrollHeight,
+    range,
+    pane?.scrollLeft,
+    pane?.scrollTop,
+    pane?.clientWidth,
+    pane && pane !== root ? pane.getBoundingClientRect().toJSON() : null,
+  ]);
   const fingerprint = digest(
     JSON.stringify([
       state.nonce,
@@ -660,10 +1433,7 @@ function orbitPage(command) {
     return { fingerprint };
   }
   if (!command.action) {
-    const framed = !!document.querySelector(
-      "iframe,frame,embed,object,portal,fencedframe",
-    );
-    const result = { width, height, elements, fingerprint, framed };
+    const result = { width, height, elements, fingerprint, framed, scrollable };
     const candidates =
       command.inspectAX || command.axRoles
         ? rows.filter(({ el }) => eligible(el)).slice(0, 4)
@@ -702,6 +1472,9 @@ function orbitPage(command) {
   function resultRows(scope) {
     const target = scope.target.deref();
     const region = scope.region?.deref();
+    const tree = scope.tree.deref();
+    if (!tree || (tree instanceof ShadowRoot && !tree.host.isConnected))
+      return null;
     if (
       target?.closest('[aria-busy="true"]') ||
       region?.closest('[aria-busy="true"]')
@@ -711,6 +1484,7 @@ function orbitPage(command) {
     const output = [];
     for (const { el: node, serial, item } of rows) {
       if (
+        node.getRootNode() !== tree ||
         item.sensitive ||
         node.closest(
           'time,progress,meter,[role="timer"],[role="progressbar"],[aria-busy="true"]',
@@ -756,17 +1530,22 @@ function orbitPage(command) {
   }
 
   function dispatchOnce(send) {
+    const tree = el.getRootNode();
     const selector =
       "section,article,aside,dialog,details,fieldset,li,tr,[role=region],[role=group],[role=dialog],[role=listitem],[role=row]";
     const owner = el.closest(selector);
-    const root = owner || form?.parentElement || el.parentElement;
+    const root =
+      owner ||
+      form?.parentElement ||
+      el.parentElement ||
+      (tree instanceof ShadowRoot ? tree : null);
     const names = (el.getAttribute("aria-controls") || "")
       .trim()
       .split(/\s+/)
       .filter(Boolean);
     const linked = names
       .slice(0, 8)
-      .map((id) => document.getElementById(id))
+      .map((id) => unique(tree, id))
       .filter(Boolean)
       .map((node) => new WeakRef(node));
     const pending = {
@@ -774,6 +1553,7 @@ function orbitPage(command) {
         state.nonce + ":" + (state.dispatch = (state.dispatch || 0) + 1),
       ),
       target: new WeakRef(el),
+      tree: new WeakRef(tree),
       selector,
       region: root && new WeakRef(root),
       owner: owner && new WeakRef(owner),
@@ -845,13 +1625,20 @@ function orbitPage(command) {
   if (action === "read" || action === "extract" || action === "wait")
     return elements.length ? ok : denied;
   if (action === "scroll") {
-    if (!["up", "down"].includes(value)) return denied;
-    const initial = scrollY;
-    scrollBy({
-      top: Math.floor(height * (value === "down" ? 0.65 : -0.65)),
+    if (target || !["up", "down"].includes(value)) return denied;
+    const uncertain = { code: "uncertain" };
+    if (!scrollable) return uncertain;
+    const direction = value === "down" ? 1 : -1;
+    const initial = pane.scrollTop;
+    if (direction > 0 ? initial >= range : initial <= 0) return uncertain;
+    state.scroller = new WeakRef(pane);
+    (pane === root ? window : pane).scrollBy({
+      top: direction * Math.max(1, Math.floor(scrollHeight * 0.65)),
       behavior: "instant",
     });
-    return scrollY !== initial ? ok : { code: "uncertain" };
+    return pane.isConnected && (pane.scrollTop - initial) * direction > 0
+      ? ok
+      : uncertain;
   }
   if (action === "navigate") {
     const url = new URL(value);
@@ -868,28 +1655,58 @@ function orbitPage(command) {
   if (!el) return denied;
   if (action === "highlight")
     return { highlight: elements.find((e) => e.id === target.id).bounds };
-  if (el.matches(":disabled,[readonly],[aria-disabled=true]")) return denied;
+  if (
+    incompleteBoxes.has(el) ||
+    el.matches("[readonly]") ||
+    el.closest(":disabled,[aria-disabled=true i]")
+  )
+    return denied;
+  if (
+    el instanceof SVGElement &&
+    (action !== "click" ||
+      !svgRoles.has(el.getAttribute("role")) ||
+      !visualNode(el))
+  )
+    return denied;
   const {
     x,
     y,
     width: w,
     height: h,
   } = elements.find((e) => e.id === target.id).bounds;
-  const topElement = document.elementFromPoint(x + w / 2, y + h / 2);
-  if (!topElement || !el.contains(topElement)) return { code: "stale" };
+  const clientX = x + w / 2,
+    clientY = y + h / 2;
+  if (!hit(el, clientX, clientY)) return { code: "stale" };
+  const inner = el
+    .getRootNode()
+    .elementFromPoint(clientX, clientY)
+    ?.closest(widget);
+  if (inner && inner !== el && el.contains(inner)) return denied;
+  const owner = el.parentElement?.closest(
+    "a[href],button,label,[role=button],[role=link]",
+  );
+  if (owner && incompleteBoxes.has(owner)) return denied;
   const { form, scope: destination } = destinations(el);
   if (writeRestriction(destination)) return denied;
-  if (
-    el.matches("input[type=file],input[type=hidden],input[type=password]") ||
-    el
-      .closest("label")
-      ?.control?.matches("input[type=file],input[type=password]")
-  )
-    return denied;
+  const labelled = el.closest("label")?.control;
+  if (labelled && sensitive(labelled)) return denied;
 
   if (expired()) return { code: "lost" };
   switch (action) {
     case "click":
+      if (el instanceof SVGElement)
+        return dispatchOnce(() =>
+          el.dispatchEvent(
+            new MouseEvent("click", {
+              bubbles: true,
+              cancelable: true,
+              composed: true,
+              detail: 1,
+              clientX,
+              clientY,
+            }),
+          ),
+        );
       return dispatchOnce(() => el.click());
     case "double_click":
       return dispatchOnce(() =>

@@ -7,6 +7,7 @@ flowchart LR
     User --> Mac["SwiftUI and AppKit"]
     Mac <--> Native["AX, ScreenCaptureKit, Vision, Quartz"]
     Mac <--> Speech["Apple Speech, local Whisper, synthesis"]
+    Mac -->|Explicit approval of one clip| Dictation["OpenAI transcription"]
     Mac <--> Keys["Keychain"]
     Mac <-->|"Private v1 control socket"| Engine["Agent runtime and scheduler"]
     Engine <--> Store["SQLite WAL and private recovery files"]
@@ -36,6 +37,11 @@ flowchart LR
 flowchart LR
     U[Typed command or final speech] --> R[Local intent parser]
     R -->|Named site| I[Fresh browser]
+    R -->|Multiple destinations or files| Q[Review ordered steps]
+    Q -->|One step at a time| P
+    Q -->|Choose folder and file| F[Local filtered excerpt]
+    F --> E[Select evidence]
+    E --> B[Display answer or review unsent draft]
     R -->|Signed-in opt-in| C[New inactive Chrome tab]
     R -->|Existing Chrome page| T[Pin current document once]
     R -->|Named or focused app| A[Exact application and window]
@@ -43,6 +49,8 @@ flowchart LR
     I & C & T & A & W --> P[Access and provider review]
     P --> L[Observe, plan, check, act, verify]
     L -->|Verified private turn| H[Ready, no polling]
+    L -->|Verified step| Q
+    Q -->|End of reviewed sequence| E
     H -->|Next command| W
     H -->|Done or idle timeout| D[Release browser]
 ```
@@ -53,11 +61,23 @@ flowchart LR
 
 [Current tab resolution](extension/src/debugger/current.ts) returns a binding or a reason for stopping. The active tab is never consulted during an already bound action. A per-command selection UUID ties automatic resolution to one first read, including when the user was reviewing model access. The page script keeps local references and a bounded effect check. Browser adapters perform later read-only checks, verify the observed effect against a filtered frame and discard stale evidence on intervention or navigation.
 
+### Cross-application work
+
+[OrderedCommand](desktop/Sources/OrbitCore/OrderedCommand.swift) parses two to eight explicit destinations, respecting quoted text. [TaskOutline](desktop/Sources/OrbitCore/TaskOutline.swift) checks an optional model proposal of one to six typed steps. The desktop can ask for a plan before resolving the front window. It filters the instruction and substitutes website aliases. Other sources are unavailable at this stage. A proposed website must resolve to an exact address from the request. An application must pass normal local resolution. The user reviews the proposal before execution.
+
+[OrderedExecution](desktop/Sources/OrbitUI/OrderedExecution.swift) runs each destination as a separate task. It checks the saved scope, policy revision, session and credential revision before starting a child. Time, steps, retries, reported tokens and estimated costs consume a [single budget](desktop/Sources/OrbitUI/SequenceBudget.swift). A missing receipt, stop, changed scope or missing usage can prevent subsequent steps. Independently started agents remain eligible for concurrent scheduling.
+
+A plan may include a [folder search](docs/FIND.md) and a final [answer or draft](docs/SUGGESTIONS.md). The folder path and file selection come from the desktop. Earlier reads are referenced by task ID and a digest until explicitly selected. Their contents never populate later action parameters. A selected file is checked again against its stamp and the reviewed excerpt. The final generation has no action tools. A Mail handoff is a separate, explicit approval. Answers remain in the review panel.
+
 ### Which decisions use a model?
 
 [Direct browser scrolling](engine/src/orbit/planner/scroll.py) has a closed vocabulary and a bounded count. The desktop recognises the whole instruction before any key lookup. The engine revalidates it, observes the selected page and verifies every movement. An invalid shortcut cannot fall back to remote planning.
 
+For a straightforward comparison of two to five exact website addresses, the client constructs a read-only outline locally and shows it for review. Each website contributes up to 1,500 filtered characters without vision or a model request. After collection the user chooses which excerpts to include. The bounded synthesis call receives the filtered question and selected evidence. Ambiguous goals can still use the ordinary proposal flow.
+
 For an open-ended goal, the planner receives filtered controls on each turn and chooses a supported operation or answer. Where the user supplied an unambiguous ordered instruction, [sequence checks](engine/src/orbit/planner/sequence.py) can limit a proposal to the next matching control. An optional planner-selected [text reference](engine/src/orbit/providers/grounding.py) can keep the planner looking for an item beyond the first visible section. These hints do not contain fixture answers or choose a website. The [offline mock](engine/src/orbit/providers/mock.py) has a narrow scripted vocabulary for reproducible tests. The user must select a real configured provider for flexible planning.
+
+[Progress tracking](engine/src/orbit/planner/progress.py) carries a compact record of verified actions across changing observations. [Required effects](engine/src/orbit/execution/requirements.py) can veto a premature completion when explicit steps lack receipts. These checks are conservative and cover a subset of language. The [routine navigation gate](engine/src/orbit/execution/navigation.py) can authorise a bounded repeat of a specific reviewed control only after independent verification of the related region.
 
 ## Lifecycle and execution
 

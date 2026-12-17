@@ -1,8 +1,8 @@
 # Orbit
 
-A keyboard and voice assistant for macOS. Press Control–Option–Space, name a website or app, or ask about the window in front of you. Orbit chooses a target locally and keeps each task on that target as you switch apps. SwiftUI and AppKit own the command bar, voice controls and emergency stop. A Python child process plans and verifies one action at a time.
+A native keyboard and voice assistant for macOS. Press Control–Option–Space and tell Orbit what you want to do. You can name a website, work in an app, ask about the front window, or find a file in a folder you choose. Once a step starts, its target stays fixed when you switch away. SwiftUI and AppKit own the command bar, voice controls and emergency stop. The local Python engine authorises and verifies one action at a time.
 
-**Local developer preview.** Start with the offline fixture. Live changes require review. Browser interaction, masking, the Swift client and file recovery have automated fixture coverage. Using your own accounts, authorising native controls and contacting a model provider are separate decisions. See [test evidence and limitations](IMPLEMENTATION_STATUS.md) before enabling those features.
+**Local developer preview · 0.1.7.** Start with the offline fixture. Live changes normally require review. Browser interaction, masking, the Swift client and file recovery have automated fixture coverage. Using your own accounts, authorising native controls and contacting a model provider are separate decisions. See [test evidence and limitations](IMPLEMENTATION_STATUS.md) before enabling those features.
 
 <img src="docs/images/automatic.png" alt="Orbit’s floating bar with Automatic targeting, voice controls and Dry run" width="646">
 
@@ -46,6 +46,19 @@ The app spawns and supervises its own engine. Do not start a second engine on th
 
 Set **Settings → General → New agent mode** to **Background** for new commands that should act immediately after applicable reviews. **Start with floating command bar** controls startup. You can always keep the default **Dry run**. [The desktop guide](docs/DESKTOP.md) explains the supported English destination phrases and exceptions.
 
+### Work across apps and files
+
+With **Automatic** and **Background** selected, try one of these from the command bar.
+
+- `Open Calculator, then open example.org and read the heading.` Check the destinations in order. Each step starts only after its predecessor finishes successfully.
+- `Find the latest project notes file on this Mac and tell me the deadline.` Choose a folder and select one of the matches. Review the filtered excerpt before asking for an answer.
+- `Compare the headings on example.org and example.net.` Review both sites, then select the results to use. A direct comparison can collect both excerpts locally without invoking a planner. The final answer uses your selected model.
+- `Compare the dates in Calendar and in Mail.` Open both apps first. Check the proposed windows and select the excerpts to share. See [commands across apps](docs/COMMANDS.md#compare-apps).
+
+For a less structured request, use **Plan** or enable **Settings → Agents → Plan open-ended requests before using the front window**. Check the proposed tools, destinations and steps before proceeding. An answer is display-only. You can separately request an editable draft and review a handoff to Mail. Orbit never sends that draft automatically. See [multi-step commands](docs/COMMANDS.md), [file search](docs/FIND.md) and [model requests](docs/SUGGESTIONS.md) for the exact limits.
+
+<img src="docs/images/tools-dark.png" alt="Reviewing proposed steps in Orbit's command bar" width="646">
+
 ### Scroll without repeated prompts
 
 For an existing Chrome page, enable **Use current tab** in the Orbit extension once, then choose **Automatic** and **Background**. Open the hand menu in the command bar and choose **Scroll permissions…**, or go to **Settings → Permissions**.
@@ -53,7 +66,9 @@ For an existing Chrome page, enable **Use current tab** in the Orbit extension o
 - **Scroll without asking** lets you say or type `Scroll down three times`. Orbit handles the exact command locally, even with a cloud planner selected. It needs no API key or model call.
 - **Include AI-planned scrolling** also lets the planner move up to ten times per instruction on the same page. Try `Find the section about refunds farther down and summarise it`. Subsequent filtered views can go to the selected provider. The usual model consent and usage costs apply.
 
-Both options start off. Loading more of a page can trigger site activity. Live clicks, edits and submissions still require review. [How scrolling works](docs/DESKTOP.md#browser-scrolling).
+Both options start off. Loading more of a page can trigger site activity. A separate [routine navigation allowance](docs/ROUTINE_NAVIGATION.md) can repeat a reviewed Next or Previous control in the same document. It does not cover general clicks, edits or submissions. See [scroll controls](docs/DESKTOP.md#browser-scrolling) and [supported web controls](docs/VISUAL-WEB.md).
+
+For a simple browsing command, try `Click Next page until you see “Release notes”`. Orbit can use that final phrase as a local stopping condition. This grants no extra clicks. When the page qualifies you can choose **Allow repeats** for that single control. See [limits and verification](docs/ROUTINE_NAVIGATION.md#stopping-at-text).
 
 ## Use your own target
 
@@ -75,7 +90,7 @@ Both options start off. Loading more of a page can trigger site activity. Live c
 
 For a read-only trial with a configured model, try `Read this page and summarise it in one sentence. Do not click anything.` In **Agents → Activity**, look for **Model response** and **Read the result**. The read checks that the permitted source stayed the same. Review the answer against **What Orbit sees**. A remote model may charge for the request.
 
-**Orbit 0.1.6** uses the same **0.1.2** extension as 0.1.5. If Chrome already shows **0.1.2**, no reload is needed for this update. For an older version, choose **Chrome → Update registration** to refresh the packaged export, then reload the existing **Orbit · Assigned tabs** entry at `chrome://extensions` once. No extension is required for fresh private websites.
+**Orbit 0.1.7 ships extension 0.1.3.** If Chrome shows an older version, choose **Chrome → Update registration** in Orbit. Then click the reload arrow on the existing **Orbit · Assigned tabs** entry at `chrome://extensions` once. Check that Chrome shows **0.1.3**. No extension is required for fresh private websites.
 
 [Browser setup, troubleshooting and demonstration recording](docs/BROWSER.md) cover host registration, temporary profiles, popup restrictions and real browser tests.
 
@@ -91,13 +106,13 @@ For a read-only trial with a configured model, try `Read this page and summarise
 - In **Autonomous**, use `Search for London using the search box and button.` Set the magnifying glass check to `Results for London`.
 - Try the same query in **Background** on a Chrome tab assigned to the local fixture. Review the exact text and button before each change.
 
-This small on-device model can pick an incorrect control, request clarification or need an explicit completion check. Its search aid expects a unique field and button labelled Search. [Local model behavior and limits](docs/GATEWAY.md#apple-on-device) include the exact tests for this Mac.
+Apple’s on-device model can choose the wrong control, request clarification or need a required result. Orbit can compare visible cells and check named options on the Mac. [Local model behavior and limits](docs/GATEWAY.md#apple-on-device) and [measured outcomes](BENCHMARKS.md) describe what was tested.
 
 **Mock** understands the fixture search, `Read`, `Click <exact label>`, `Highlight <exact label>` and `Type "text" into <exact label>`. Exact scroll, focus, app and shortcut commands are parsed locally where supported. For broader natural language support choose a planner in **Settings → Models**. Set the model ID and capabilities for the deployment you use. Start with a local Ollama instance if available. No models are started or fetched automatically.
 
 Provider adapters support OpenAI, Anthropic, Gemini, OpenRouter, Ollama and compatible chat-completions servers. For a remote endpoint, review the destination, enable remote use explicitly, enter credentials via the native settings and confirm any category grants. Credentials are stored in Keychain. Use a single planner or configure an advisory decision model. Both destinations must be trusted. You can enter input and output prices for the selected models and set a combined estimated spending limit for new tasks. Providers report usage after a request, so an individual call can exceed that limit. [Provider notes](docs/GATEWAY.md) describe configuration and the offline transport tests.
 
-Choose **Settings → Voice** to configure on-device speech. The default voice shortcut is Control-Option-V. Grant microphone access only when you intend to dictate. See [local Whisper](docs/WHISPER.md) for optional runtime compilation, model size, download and verification. Apple network speech recognition is a separate, session-only opt-in with a warning about unfiltered audio. Leave local-only mode on for local speech.
+Choose **Settings → Voice** for Apple Speech, optional [local Whisper](docs/WHISPER.md) or separately approved OpenAI transcription. The default voice shortcut is Control–Option–V. Microphone access, continuous listening and network transcription are separate choices. The OpenAI option requires its own credential and approval of each audio clip. You can edit the result before sending it. For English, Base matched 8 of 10 synthetic commands on the test Mac and Tiny matched 7. Tiny was faster. See the [comparison](docs/VOICE_COMPARISON.md) and [voice controls](docs/VOICE.md).
 
 ### Native apps, privacy and recovery
 
@@ -124,10 +139,16 @@ Choose **Settings → Voice** to configure on-device speech. The default voice s
 | `make test-integration` | Real temporary browser and IPC fixtures, interrupted workers, Swift-to-engine integration |
 | `make rehearse-openai` | Repeat the London sequence in two clean Chrome windows with a local model simulator. [Provider check and optional paid test](docs/GATEWAY.md#repeat-the-london-check) |
 | `make test-apple` | Opt-in, real Apple on-device planning and advisory tests on synthetic pages and assigned Chrome. Requires macOS 26.4+ and the available model. |
+| `make test-sources` | Opt-in, use Apple's on-device model to answer from reviewed sources including two independent synthetic websites |
+| `make test-general` | Opt-in, run six synthetic tasks with Apple on device. Use `ORBIT_UNSEEN_SEED` to vary the test inputs. |
+| `make test-benchmark` | Check the benchmark checksums and six scorer tests without a model |
+| `make test-board rehearse-board` | Local board fixtures and a scripted planner rehearsal with no accounts or external inference |
+| `make rehearse-general` | Exercise the comparison harness with a simulated OpenAI endpoint |
+| `make compare-voice` | Opt-in, compare two temporary Whisper models on ten synthesised clips without recording a microphone |
 | `make test-voice-files` | Opt-in, downloads temporary tiny.en weights. Exercises synthetic dictation, an approved scratch-file move and undo without a planner. |
 | `make test-voice` | Opt-in, downloads a temporary verified 78 MB Whisper model. Synthesised speech, local transcription, Apple planner and assigned Chrome. No microphone. |
 | `make test-profiles` | Render provider options, credential controls, scroll permissions and restart guidance at minimum width in light and dark mode. No network calls. |
-| `make test-ui` | Rebuild debug app, open its synthetic UI harness and render its own windows in `build/ui-check/` |
+| `make test-ui` | Build a temporary debug app, open its synthetic UI harness and render its windows in `build/ui-check/` |
 | `make fixture-desktop` | Build and run the self-contained native test fixture |
 | `make lint` / `make format` | Check or format Python, TypeScript and Swift |
 | `make benchmark` | Time local privacy filtering, isolated searches and parallel execution |

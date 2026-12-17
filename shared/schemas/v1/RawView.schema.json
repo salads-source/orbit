@@ -20,6 +20,17 @@
           "title": "Id",
           "type": "string"
         },
+        "navigation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NavigationHint"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "role": {
           "maxLength": 128,
           "minLength": 1,
@@ -61,6 +72,44 @@
         "text"
       ],
       "title": "Element",
+      "type": "object"
+    },
+    "NavigationHint": {
+      "additionalProperties": false,
+      "description": "Local browser evidence only. No labels, selectors or destination addresses.",
+      "properties": {
+        "binding": {
+          "pattern": "^[0-9a-f]{32}$",
+          "title": "Binding",
+          "type": "string"
+        },
+        "content": {
+          "items": {
+            "pattern": "^e_[0-9a-f]{32}$",
+            "type": "string"
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "title": "Content",
+          "type": "array"
+        },
+        "enabled": {
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "panel": {
+          "pattern": "^e_[0-9a-f]{32}$",
+          "title": "Panel",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "panel",
+        "content",
+        "enabled"
+      ],
+      "title": "NavigationHint",
       "type": "object"
     },
     "Rect": {
@@ -160,6 +209,18 @@
       "maximum": 16,
       "title": "Scale",
       "type": "number"
+    },
+    "scrollable": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Scrollable"
     },
     "source": {
       "maxLength": 512,

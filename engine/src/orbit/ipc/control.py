@@ -271,10 +271,17 @@ class Controller:
                     "undo_prepare",
                     "undo_commit",
                     "files_list",
+                    "search_files",
+                    "inspect_file",
+                    "check_local_text",
+                    "suggest_goal",
                     "clear_history",
                     "reset_data",
                 }:
-                    if len(pending) >= 4:
+                    # Keep one slot for cleanup so a full set of model and
+                    # file requests cannot prevent a reset from cancelling them.
+                    limit = 5 if req.method in {"clear_history", "reset_data"} else 4
+                    if len(pending) >= limit:
                         session.send(
                             {
                                 "id": req.id,
@@ -285,9 +292,14 @@ class Controller:
                     job = asyncio.create_task(self.respond(session, req))
                     pending.add(job)
                     job.add_done_callback(pending.discard)
-                    if req.method == "current_tab":
-                        # Register the gesture before accepting a coalesced
-                        # pause or cancellation. No browser I/O is awaited.
+                    if req.method in {
+                        "current_tab",
+                        "search_files",
+                        "inspect_file",
+                        "suggest_goal",
+                    }:
+                        # Register cancellation before accepting a coalesced
+                        # pause or stop. No browser or file I/O is awaited.
                         await asyncio.sleep(0)
                 else:
                     await self.respond(session, req)

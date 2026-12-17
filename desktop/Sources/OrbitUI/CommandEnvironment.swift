@@ -11,9 +11,28 @@ struct CommandApp: Equatable, Sendable {
 }
 
 @MainActor struct CommandEnvironment {
+    /// A definite miss is different from an ambiguous, restricted or
+    /// otherwise unresolvable app. Only definite misses may be ordinary nouns.
+    struct MissingApplication: LocalizedError {
+        var errorDescription: String? {
+            "Name one installed application exactly, or choose the application from the target menu."
+        }
+    }
     var foreground: () throws -> CommandApp
     var installed: (String) async throws -> CommandApp
     var focusedWindow: (NativeTarget, pid_t) async throws -> WindowChoice
+    var runningPreview: (app: CommandApp, message: String)?
+
+    nonisolated static let mailURL = URL(fileURLWithPath: "/System/Applications/Mail.app")
+
+    func named(_ name: String) async throws -> CommandApp {
+        let mail = CommandIntent.isMailAlias(name)
+        let app = try await installed(mail ? "Mail" : name)
+        guard !mail || (app.url.path == Self.mailURL.path && app.bundle == "com.apple.mail") else {
+            throw UserIssue("Apple Mail is unavailable. Name the exact installed app instead.")
+        }
+        return app
+    }
 
     static var unavailable: Self {
         let error = UserIssue("Desktop context is unavailable in the test environment.")
@@ -62,6 +81,13 @@ struct CommandApp: Equatable, Sendable {
     }
 
     nonisolated private static func installedURL(named wanted: String) throws -> URL {
+        if CommandIntent.isMailAlias(wanted) {
+            let app = mailURL.standardizedFileURL.resolvingSymlinksInPath()
+            guard app.path == mailURL.path, Bundle(url: app)?.bundleIdentifier == "com.apple.mail" else {
+                throw UserIssue("Apple Mail is unavailable. Name the exact installed app instead.")
+            }
+            return app
+        }
         let manager = FileManager.default
         let roots = [
             "/System/Applications", "/System/Applications/Utilities", "/Applications",
@@ -88,12 +114,41 @@ struct CommandApp: Equatable, Sendable {
                 matches.insert(resolved)
             }
         }
+        guard !matches.isEmpty else { throw MissingApplication() }
         guard matches.count == 1, let result = matches.first else {
             throw UserIssue(
                 "Name one installed application exactly, or choose the application from the target menu."
             )
         }
         return result
+    }
+}
+
+extension Studio {
+    var canShowRunningApplication: Bool {
+        guard !isTesting, !emergency, let info = environment.runningPreview else { return false }
+        return routePreview == info.message && !preferences.excludedApps.contains(info.app.bundle)
+    }
+
+    func showRunningApplication() {
+        guard canShowRunningApplication, let app = environment.runningPreview?.app else { return }
+        showRunningApplication(app)
+    }
+
+    /// Only an explicit user click may activate an existing process. Never
+    /// launch a replacement after a PID, bundle or application path changes.
+    func showRunningApplication(_ app: CommandApp) {
+        guard !isTesting, canDispatch, !preferences.excludedApps.contains(app.bundle),
+            let pid = app.pid, let current = try? CommandEnvironment.app(at: app.url), current == app,
+            let process = NSRunningApplication(processIdentifier: pid),
+            process.bundleIdentifier == app.bundle, !process.isTerminated,
+            process.bundleURL?.standardizedFileURL.resolvingSymlinksInPath() == app.url,
+            process.activate(options: [])
+        else {
+            notify("Couldn’t show the original app. Check that it is still open and permitted.")
+            return
+        }
+        routePreview = nil
     }
 }
 

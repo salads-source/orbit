@@ -5,12 +5,46 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+import regex  # type: ignore[import-untyped]
 from pydantic import Field
 
 from orbit.contracts import Action
 from orbit.privacy.text import REPLACEMENT
 
 from .base import ProviderError
+
+_LOCATE = re.compile(r"(?i)\b(?:find|locate|look|search|scroll|scan|until)\b")
+_OTHER_INTENT = re.compile(
+    r"(?i)\b(?:skip|past|beyond|ignore|except|not|avoid|after|before|between|or|versus|compare)\b"
+)
+_LITERAL = re.compile(
+    r"(?i:\b(?:find|locate|see|reach|until|to|for)\s+)"
+    r'(?:["“]([^"“”\n]{2,120})["”]|([A-Z][\w’-]+(?:[ \t]+[A-Z][\w’-]+)+))'
+)
+
+
+def _single_locator(instruction: str) -> tuple[int, int] | None:
+    """Recover an omitted search hint, never a command, answer, or permission."""
+    if not _LOCATE.search(instruction) or _OTHER_INTENT.search(instruction):
+        return None
+    candidates = list(_LITERAL.finditer(instruction))
+    if len(candidates) != 1:
+        return None
+    match = candidates[0]
+    # A coordinated subject could be two different things to locate.
+    if re.match(r"\s+and\s+(?:[A-Z]|[“\"])", instruction[match.end() :]):
+        return None
+    return match.span(1 if match[1] else 2)
+
+
+def _literal_pattern(text: str) -> regex.Pattern:
+    # Unicode word boundaries keep decimal numbers intact and also work for
+    # scripts written without spaces. Do not cache literal user requests.
+    return regex.compile(
+        r"\b" + regex.escape(text) + r"\b",
+        regex.WORD | regex.V1 | regex.IGNORECASE,
+        cache_pattern=False,
+    )
 
 
 class BrowserProposal(Action):
@@ -59,8 +93,8 @@ class Grounding:
         return self.instruction[self.prior.start : self.prior.end] if self.prior else None
 
     def matches(self, text: str) -> list[int]:
-        folded = text.casefold()
-        return [n for n, row in enumerate(self.text, 1) if folded in row.casefold()]
+        pattern = _literal_pattern(text)
+        return [n for n, row in enumerate(self.text, 1) if pattern.search(row)]
 
     def advance(self, action: Action, suggestion: str | None) -> Landmark | None:
         if phrase := self.phrase:
@@ -76,9 +110,13 @@ class Grounding:
                 return self.prior
         if action.action != "scroll":
             return None
-        if self.prior or not suggestion:
+        if self.prior:
             return self.prior
-        text = suggestion.strip().strip('"“”')
+        text = (suggestion or "").strip().strip('"“”')
+        # A single explicit name outranks a model hint such as the *attribute*
+        # being sought. Activation still requires a verified scroll here.
+        if span := _single_locator(self.instruction):
+            text = self.instruction[slice(*span)]
         if (
             not 2 <= len(text) <= 120
             or not any(c.isalnum() for c in text)
@@ -86,5 +124,5 @@ class Grounding:
             or self.matches(text)
         ):
             return None
-        match = re.search(re.escape(text), self.instruction, re.IGNORECASE)
+        match = _literal_pattern(text).search(self.instruction)
         return Landmark(self.binding, *match.span()) if match else None

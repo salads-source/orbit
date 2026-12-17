@@ -53,6 +53,27 @@ def search_view(*, extra: int = 0) -> SanitizedObservation:
     return safe
 
 
+def test_progress_is_filtered_and_is_not_an_action_receipt() -> None:
+    receipts = ["type · VERIFIED"]
+    hint = "Verified actions on this document: type (redacted@example.invalid)"
+    request = encode(provider("openai", True), Action, GOAL, search_view(), receipts, progress=hint)
+    payload = json.loads(request.body["input"][0]["content"][0]["text"])
+    assert payload["history"] == receipts
+    assert payload["progress"].startswith("Verified actions on this document:")
+    assert "redacted@example.invalid" not in str(request.body)
+    assert receipts == ["type · VERIFIED"]
+
+
+def test_priced_official_requests_select_standard_tier() -> None:
+    priced = provider("openai", True, input_usd_per_million=1, output_usd_per_million=2)
+    unpriced = provider("openai", True)
+    custom = priced.model_copy(update={"endpoint": "https://synthetic.invalid/v1"})
+    body = encode(priced, Action, GOAL, search_view(), []).body
+    assert body["service_tier"] == "default" and body["max_output_tokens"] == 4096
+    for profile in [custom, unpriced]:
+        assert "service_tier" not in encode(profile, Action, GOAL, search_view(), []).body
+
+
 def test_transport_is_per_request_without_changing_the_provider() -> None:
     profile = provider("openai", True)
     source = search_view()

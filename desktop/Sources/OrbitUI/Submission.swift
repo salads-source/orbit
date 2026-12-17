@@ -280,6 +280,8 @@ extension Studio {
     }
 
     func updateLivePolicies(scope: String? = nil) {
+        endDestinations(
+            "Privacy settings changed. Review the remaining destinations.", cancelChild: true)
         policyRevision += 1
         if connection == .online {
             revokeUnpublished(scope: scope)
@@ -359,6 +361,22 @@ extension Studio {
         case "stop", "stop all", "emergency stop": emergencyStop()
         case "pause all": pauseAll()
         case "pause", "continue", "resume", "cancel":
+            if command == "cancel", inquiry != nil {
+                closeInquiry()
+                return true
+            }
+            if command == "cancel", orderedRun != nil {
+                endDestinations("Command cancelled.", cancelChild: true)
+                return true
+            }
+            if let batch = orderedRun, batch.child == nil {
+                if command == "pause" {
+                    endDestinations("Stopped before the next destination opened.")
+                } else {
+                    notify("There is no paused step to resume.")
+                }
+                return true
+            }
             let task = commandAgent ?? inspected
             guard let task, !task.state.isTerminal else {
                 notify("There’s no active task to \(command).")
@@ -382,6 +400,14 @@ extension Studio {
                 ? "Read"
                 : demo ? "Search for Orbit" : draft.trimmingCharacters(in: .whitespacesAndNewlines)
         if !local && controlPhrase(goal) { draft = ""; return }
+        if let batch = orderedRun {
+            if allowRemote, batch.phase == .consent, let route = pendingRemote?.route, canDispatch {
+                prepareDestination(route, in: batch, consent: true)
+            } else {
+                notify("Finish or stop this command before sending another.")
+            }
+            return
+        }
         guard canDispatch, !goal.isEmpty else { return }
         routePreview = nil
         problem = nil
@@ -398,6 +424,10 @@ extension Studio {
             return
         }
         if !allowRemote && pendingRemote != nil { return }
+        if inquiry != nil {
+            notify("Review the proposed steps or edit your instruction.")
+            return
+        }
         let send: @MainActor (ResolvedCommand?) -> Void = { [self] route in
             submitPrepared(
                 route: route, goal: local ? goal : route?.goal ?? goal,
@@ -405,17 +435,28 @@ extension Studio {
                 localPreview: localPreview, livePreview: livePreview)
         }
         if target == "automatic", !demo, followup == nil, !allowRemote {
-            prepareAutomatic(
-                goal: goal, localPreview: localPreview, livePreview: livePreview, send: send)
+            destinations = nil
+            let request = local ? draft : goal
+            let proceed: @MainActor () -> Void = { [self] in
+                if consultTools(request, preview: local) { return }
+                if beginDestinations(request, preview: local) { return }
+                prepareAutomatic(
+                    goal: goal, localPreview: localPreview, livePreview: livePreview, send: send)
+            }
+            if let candidates = CommandIntent.comparisonCandidates(request) {
+                reviewComparison(request, candidates: candidates, preview: local, fallback: proceed)
+            } else {
+                proceed()
+            }
         } else {
             send(allowRemote ? pendingRemote?.route : nil)
             if !launching && pendingRemote == nil { cancelTabSelection() }
         }
     }
 
-    private func submitPrepared(
+    func submitPrepared(
         route: ResolvedCommand?, goal: String, allowRemote: Bool, demo: Bool,
-        executeDemo: Bool, localPreview: Bool, livePreview: Bool
+        executeDemo: Bool, localPreview: Bool, livePreview: Bool, batch: DestinationRun? = nil
     ) {
         let local = demo || localPreview || livePreview
         let offlineDemo = route?.target == "demo"
@@ -424,6 +465,11 @@ extension Studio {
         let previousTask = snapshot.tasks.first { $0.id == context.followup }
         let destination = previousTask?.target ?? selectedTarget
         let browser = destination == "web" || destination.hasPrefix("chrome:")
+        // This exact source step uses an engine read of filtered semantics.
+        // No credential, image or decision model is needed for collection.
+        let excerptOnly =
+            batch != nil && (browser || batch?.comparisonApps.isEmpty == false)
+            && goal == "Read the visible text" && !local
         let scrollGoal = !local && browser ? CommandIntent.browserScroll(goal) : nil
         let directScroll: ScrollReview? =
             scrollGoal == nil ? nil : (preferences.quickScroll ? .immediate : .review)
@@ -431,7 +477,7 @@ extension Studio {
         let scrollEpoch = quickScrollEpoch
         let actionMode = previousTask?.mode ?? route?.mode ?? mode
         let plannerScroll =
-            !local && browser && directScroll == nil && route?.openOnly != true
+            !local && browser && directScroll == nil && route?.openOnly != true && !excerptOnly
             && preferences.quickScroll && preferences.plannerScroll && !preferences.readOnly
             && (actionMode == .background || actionMode == .autonomous)
         let usesScrollPermission = directScroll == .immediate || plannerScroll
@@ -461,7 +507,9 @@ extension Studio {
                 problem = "The task changed. Review the instruction and destination again."
                 return
             }
-        } else if !local && !offlineDemo && directScroll == nil && !context.endpoints.isEmpty {
+        } else if !local && !offlineDemo && !excerptOnly && directScroll == nil
+            && !context.endpoints.isEmpty
+        {
             guard !preferences.localOnly else {
                 problem = "Local-only mode is on. Choose a local provider in Models."
                 return
@@ -491,13 +539,16 @@ extension Studio {
             }
             return
         }
-        let settings = preferences
+        let budget = batch?.budget ?? route?.remainingBudget
+        let settings = budget?.limits ?? preferences
         let target = selectedTarget
         let mode =
             livePreview
             ? Mode.guide : local ? (executeDemo ? Mode.autonomous : .dryRun) : route?.mode ?? mode
         let url = target == "web" ? route?.url ?? address : nil
-        let expected = verifyText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let expected =
+            batch.map { $0.last ? $0.finalCheck : "" }
+            ?? verifyText.trimmingCharacters(in: .whitespacesAndNewlines)
         if !local && expected.unicodeScalars.count > 256 {
             problem = "Use up to 256 characters for the final text check."
             return
@@ -507,11 +558,14 @@ extension Studio {
         let previous = cancellationGeneration
         let revision = policyRevision
         launching = true
-        run { [self] in
+        runForDestination(batch) { [self] in
             defer {
-                launching = false
-                if route != nil { cancelTabSelection() }
+                if batch == nil || orderedRun === batch {
+                    launching = false
+                    if route != nil { cancelTabSelection() }
+                }
             }
+            if let batch, !batch.authorized(self) { throw CancellationError() }
             if target.hasPrefix("native:") {
                 guard let chosen, target == "native:" + chosen.bundle, AXIsProcessTrusted() else {
                     throw UserIssue("Choose an application and allow Accessibility in Permissions.")
@@ -541,7 +595,7 @@ extension Studio {
             guard (url?.unicodeScalars.count ?? 0) <= 2048 else {
                 throw UserIssue("Use up to 2,048 characters for the starting URL.")
             }
-            if !local && !offlineDemo && directScroll == nil {
+            if !local && !offlineDemo && !excerptOnly && directScroll == nil {
                 try checkFixtureProvider(settings.provider)
                 if let decision = settings.decision { try checkFixtureProvider(decision) }
             }
@@ -553,10 +607,11 @@ extension Studio {
             request.livePreview = livePreview
             request.directScroll = directScroll
             request.plannerScroll = plannerScroll
-            if directScroll != nil { request.policy.shareImage = false }
+            if directScroll != nil || excerptOnly { request.policy.shareImage = false }
             request.openOnly = route?.openOnly == true && !local
             request.keepReady =
-                settings.keepWebsiteReady && route?.target == "web" && directScroll == nil
+                batch == nil && settings.keepWebsiteReady && route?.target == "web"
+                && directScroll == nil
                 && mode == .autonomous && !local && expected.isEmpty && route?.openInChrome == false
             request.allowWwwRedirect = route?.wwwAlias != nil && route?.openInChrome != true
             request.launchIfNeeded = route?.launchIfNeeded == true && !local
@@ -564,7 +619,7 @@ extension Studio {
             if !local {
                 if !expected.isEmpty {
                     request.verifyText = expected
-                    request.finishOnMatch = context.finishOnMatch
+                    request.finishOnMatch = !excerptOnly && (batch?.finishEarly ?? context.finishOnMatch)
                 }
                 if display == nil {
                     request.labels = labels
@@ -573,16 +628,18 @@ extension Studio {
             }
             request.maxSteps = settings.maxSteps
             request.allowVisualInput =
-                target.hasPrefix("native:") && settings.allowVisualInput
+                target.hasPrefix("native:") && settings.allowVisualInput && !excerptOnly
                 && (mode == .dryRun || mode == .companion)
             request.maxTokens = settings.maxTokens
             request.maxRetries = settings.maxRetries
             request = try await ProviderAccess.configure(
-                request, settings: settings, offline: local || offlineDemo || directScroll != nil,
+                request, settings: settings,
+                offline: local || offlineDemo || excerptOnly || directScroll != nil,
                 credentials: credentials
             ) {
                 !emergency && previous == cancellationGeneration && revision == policyRevision
                     && connection == .online
+                    && (batch?.authorized(self) ?? true)
                     && ((local && route == nil) || context == CommandScope(self, route: route))
             }
             let selected = request.provider
@@ -595,6 +652,10 @@ extension Studio {
                     preferences.openSitesInChrome, try permittedSite(url) == scope,
                     context == CommandScope(self, route: route)
                 else { throw CancellationError() }
+                guard batch?.authorized(self) ?? true else { throw CancellationError() }
+                // The RPC can create a real tab. Drain its reply even on
+                // cancellation so that we can retire a late attachment.
+                batch?.preparation = nil
                 let (tab, pin) = try await bindChrome(allowed: policy.allowedOrigins, opening: url)
                 request.selectionId = pin
                 guard policy.allowedOrigins.contains(tab.origin) else {
@@ -614,20 +675,30 @@ extension Studio {
             }
             guard !emergency, previous == cancellationGeneration, revision == policyRevision,
                 connection == .online,
+                batch?.authorized(self) ?? true,
                 local && route == nil || context == CommandScope(self, route: route),
                 !preferences.localOnly
                     || (!selected.allowRemote && request.decision?.allowRemote != true)
             else {
                 throw CancellationError()
             }
+            if let budget { request.ttlSeconds = try budget.remainingSeconds() }
+            if excerptOnly { request.readOnly = true }
+            // Losing the create reply could strand an unowned child. Once
+            // dispatched we cancel using the returned ID instead.
+            batch?.preparation = nil
             let id = try await client.create(request)
-            if provisionalTab?.target == request.target { provisionalTab = nil }
+            if (batch == nil || orderedRun === batch), provisionalTab?.target == request.target {
+                provisionalTab = nil
+            }
             if previous != cancellationGeneration || revision != policyRevision
+                || batch?.authorized(self) == false
                 || (usesScrollPermission && scrollEpoch != quickScrollEpoch)
                 || preferences.localOnly
                     && (selected.allowRemote || request.decision?.allowRemote == true)
             {
                 try? await client.control(.cancel, id: id)
+                if batch != nil { throw CancellationError() }
                 return
             }
             if target.hasPrefix("native:"), let chosen {
@@ -640,6 +711,7 @@ extension Studio {
                 displayTitles[id] = display.title
             }
             registerWorkspace(id, scope: scope, request: request)
+            if let batch { destinationStarted(id, in: batch) }
             if route != nil && !local && !offlineDemo {
                 automaticTasks[id] = ContinuationAuthority(context)
             }
@@ -701,6 +773,10 @@ extension Studio {
     }
 
     func beginFollowup(_ task: Agent) {
+        guard orderedRun == nil else {
+            notify("Finish or stop this command before giving a follow-up.")
+            return
+        }
         guard snapshot.tasks.first(where: { $0.id == task.id })?.canFollowUp == true else { return }
         followup = task.id
         activeCommand = task.id

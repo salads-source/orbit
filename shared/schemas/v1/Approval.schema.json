@@ -15,6 +15,11 @@
       "pattern": "^[a-f0-9]{48}$",
       "title": "Nonce",
       "type": "string"
+    },
+    "routine_navigation": {
+      "default": false,
+      "title": "Routine Navigation",
+      "type": "boolean"
     }
   },
   "required": [
