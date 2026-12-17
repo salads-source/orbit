@@ -10,7 +10,8 @@ enum PointInput {
         else { throw UserIssue("Return to the assigned window before using companion input.") }
     }
 
-    static func verify(_ point: CGPoint, in tree: NativeTree) throws {
+    @discardableResult
+    static func verify(_ point: CGPoint, in tree: NativeTree) throws -> AXUIElement {
         try requireFocus(tree)
         guard point.x.isFinite, point.y.isFinite, tree.frame.contains(point) else {
             throw UserIssue("The point is outside the assigned window.")
@@ -21,6 +22,7 @@ enum PointInput {
             let hit, hit.pid == tree.process.processIdentifier, !hit.protected,
             let owning = hit.element(kAXWindowAttribute), CFEqual(owning, tree.window)
         else { throw UserIssue("Another window covers this point or the control is protected.") }
+        return hit
     }
 
     static func click(at point: CGPoint, twice: Bool, tree: NativeTree, gate: NativeGate, epoch: Int)

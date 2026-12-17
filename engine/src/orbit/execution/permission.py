@@ -8,7 +8,7 @@ from typing import Any
 
 from orbit.browser.wire import web_origin
 from orbit.configuration.run import Run
-from orbit.contracts import READ, Action, Stale, WriteRestriction
+from orbit.contracts import READ, Action, Rect, Stale, WriteRestriction
 from orbit.execution.navigation import RoutineNavigation
 from orbit.execution.provenance import ProposedBy
 from orbit.observation.buffer import Frame
@@ -94,6 +94,40 @@ def capabilities(spec: Run, available: frozenset[str]) -> frozenset[str]:
                 "double_click",
             }
     return verbs & READ if spec.mode == "guide" or spec.read_only else verbs
+
+
+def _native_selection(a: Action, view: dict[str, Any]) -> bool:
+    """AX selects the referenced item itself. Its full label must fit in review."""
+    value = a.value
+    if (
+        not a.target
+        or not value
+        or not value.strip()
+        or not value.isprintable()
+        or len(value) > 160
+    ):
+        return False
+    rows = [
+        e
+        for e in view["elements"]
+        if e.get("role") in {"AXRow", "AXCell"} and e.get("text") == value
+    ]
+    if (
+        len(rows) != 1
+        or rows[0]["id"] != a.target.id
+        or rows[0].get("sensitive")
+        or sum(e["id"] == a.target.id for e in view["elements"]) != 1
+    ):
+        return False
+    try:
+        bounds = Rect.model_validate(rows[0].get("bounds"))
+    except ValueError:
+        return False
+    width, height = view.get("width", 0), view.get("height", 0)
+    return (
+        0 <= bounds.x < bounds.x + bounds.width <= width
+        and 0 <= bounds.y < bounds.y + bounds.height <= height
+    )
 
 
 class PermissionEvaluator:
@@ -240,6 +274,12 @@ class PermissionEvaluator:
         if t and t.type == "element":
             if not any(t.id == e["id"] for e in view["elements"]):
                 raise Denied("The element is hidden, ambiguous or no longer visible.")
+            if (
+                a.action == "select"
+                and self.spec.target.startswith("native:")
+                and not _native_selection(a, view)
+            ):
+                raise Denied("Choose one visible row or cell with the exact requested text.")
         if (
             t
             and t.type == "application"
@@ -252,6 +292,7 @@ class PermissionEvaluator:
             if (
                 self.spec.mode not in {"dry_run", "companion"}
                 or not self.spec.allow_visual_input
+                or (isinstance(view, SanitizedObservation) and view.get("allow_points") is not True)
                 or not view.get("image")
                 or t.x is None
                 or t.y is None

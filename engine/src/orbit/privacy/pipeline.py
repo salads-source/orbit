@@ -161,17 +161,21 @@ class PrivacyFilter:
             return "%" not in decoded and self.redact(decoded) == decoded
         return self.redact(value) == value
 
-    def sanitize(self, raw: RawView, observation_id: str) -> SanitizedObservation:
+    def sanitize(
+        self, raw: RawView, observation_id: str, *, allow_points: bool = False
+    ) -> SanitizedObservation:
         with self.lock:
             # Even a failed observation invalidates a previous plan.
             self.revision += 1
             try:
-                return self._filter(raw, observation_id)
+                return self._filter(raw, observation_id, allow_points=allow_points)
             except PrivacyBlocked:
                 self.metrics["privacy_blocked"] += 1
                 raise
 
-    def _filter(self, raw: RawView, observation_id: str) -> SanitizedObservation:
+    def _filter(
+        self, raw: RawView, observation_id: str, *, allow_points: bool
+    ) -> SanitizedObservation:
         policy = self._policy
         policy.check_scope(raw)
         if not re.fullmatch(r"[\w.:-]{1,512}", observation_id):
@@ -270,6 +274,15 @@ class PrivacyFilter:
                     labels.update(infer(line.text))
             data["image"], data["scale"] = rendered
             categories.append("screen_image")
+            # Seeing an image and being allowed to point into it are separate
+            # grants. Seal this with the image so prompt text cannot opt in.
+            if (
+                allow_points
+                and raw.target.startswith("native:")
+                and data["source"] in {"native", "accessibility"}
+                and data["source"] == raw.source
+            ):
+                data["allow_points"] = True
         elif policy.share_image:
             self.metrics["images_withheld"] += 1
         data["labels"] = sorted(labels)

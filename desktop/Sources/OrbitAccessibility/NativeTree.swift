@@ -5,6 +5,31 @@ import Foundation
 import OrbitCapture
 import OrbitCore
 
+extension AXUIElement {
+    /// Use the same representation during observation and immediately before
+    /// selecting a row. A placeholder does not identify a selectable item.
+    func observedText(role: String, sensitive: Bool) -> (label: String, content: String) {
+        var label = text(kAXTitleAttribute)
+        if label.isEmpty { label = text(kAXDescriptionAttribute) }
+        if label.isEmpty && role != kAXRowRole && role != kAXCellRole {
+            label = text(kAXPlaceholderValueAttribute)
+        }
+        var value = ""
+        if !sensitive {
+            let raw = attribute(kAXValueAttribute)
+            if let string = raw as? String {
+                value = String(string.prefix(1200))
+            } else if let number = raw as? NSNumber {
+                value = String(number.doubleValue)
+            }
+        }
+        let content =
+            value.isEmpty || value == label
+            ? label : (label.isEmpty ? value : label + ": " + value)
+        return (label, String(content.prefix(1400)))
+    }
+}
+
 enum NativeIdentity {
     /// Letters avoid a hash being misidentified as a payment card or phone number.
     static func identifier(_ seed: String, stable: Bool) -> String {
@@ -94,6 +119,8 @@ struct NativeTree {
                 throw UserIssue("A dialog must be reviewed before continuing.")
             }
             guard item.pid == pid, !role.isEmpty, role.count < 128 else { continue }
+            // AXChildren can include hidden rows when AXVisibleChildren is unavailable.
+            if (role == kAXRowRole || role == kAXCellRole) && item.bool("AXHidden") { continue }
             let sensitive = item.protected
             if depth >= 14 || frontier.count >= limit { clipped = true }
             if !sensitive && depth < 14 && frontier.count < limit {
@@ -112,22 +139,7 @@ struct NativeTree {
             }
             let visible = geometry.intersection(frame).offsetBy(dx: -frame.minX, dy: -frame.minY)
             let identifier = String(item.text(kAXIdentifierAttribute).prefix(256))
-            let label =
-                [
-                    item.text(kAXTitleAttribute), item.text(kAXDescriptionAttribute),
-                    item.text(kAXPlaceholderValueAttribute),
-                ].first { !$0.isEmpty } ?? ""
-            var value = ""
-            if !sensitive {
-                if let string = item.attribute(kAXValueAttribute) as? String {
-                    value = String(string.prefix(1200))
-                } else if let number = item.number(kAXValueAttribute) {
-                    value = String(number)
-                }
-            }
-            let content = String(
-                (value.isEmpty || value == label
-                    ? label : (label.isEmpty ? value : label + ": " + value)).prefix(1400))
+            let (label, content) = item.observedText(role: role, sensitive: sensitive)
             let controls: Set<String> = [
                 kAXButtonRole, kAXCheckBoxRole, kAXRadioButtonRole, kAXTextFieldRole,
                 kAXTextAreaRole, kAXScrollBarRole, kAXSliderRole, kAXMenuItemRole, kAXRowRole,

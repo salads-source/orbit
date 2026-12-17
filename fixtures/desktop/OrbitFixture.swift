@@ -39,6 +39,8 @@ final class OrbitFixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     button.action = #selector(run)
     button.setAccessibilityIdentifier("fixture-submit")
     result.setAccessibilityIdentifier("fixture-result")
+    button.setAccessibilityLinkedUIElements([result])
+    search.setAccessibilityLinkedUIElements([result])
     result.isSelectable = true
     toggle.setAccessibilityIdentifier("fixture-flag")
     secret.stringValue = "dummy-fixture-only"

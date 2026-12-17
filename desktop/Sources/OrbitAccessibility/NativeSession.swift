@@ -143,6 +143,24 @@ public actor NativeSession {
         guard AXIsProcessTrusted(), tree.window.frame == tree.frame else {
             throw UserIssue("The window moved or access was revoked.")
         }
+        // A hover or overlay can trigger a new layout while the actor yields.
+        if let bounds, action.action.mutates, gate.mode == .companion {
+            guard let fresh = try read(epoch), fresh.fingerprint == fingerprint,
+                generation == expected, bounds.intersects(fresh.frame)
+            else { throw UserIssue("The target changed during the action preview.") }
+            if let id = action.target?.id, let control {
+                guard let current = fresh.handles[id], CFEqual(current, control)
+                else { throw UserIssue("The control changed during the action preview.") }
+            }
+        }
+        var witnessControl = control
+        if action.target?.type == .point, let bounds, action.action.mutates {
+            witnessControl = try PointInput.verify(
+                CGPoint(x: bounds.midX, y: bounds.midY), in: tree)
+        }
+        let witnesses = NativeWitness.capture(
+            action: action, control: witnessControl, tree: tree, explicitMasks: explicitMasks)
+        var scrollReceipt: NativeScrollReceipt?
         let validate = {
             try self.gate.check(epoch)
             guard AXIsProcessTrusted(), !tree.process.isTerminated else {
@@ -167,10 +185,17 @@ public actor NativeSession {
             }
             try control.set(kAXValueAttribute, text as CFString, validate: validate)
         case .select:
-            guard let control, [kAXRowRole, kAXCellRole].contains(control.role) else {
-                throw UserIssue("Select a row or cell.")
+            guard let control, tree.matchesSelection(action, control: control) else {
+                throw UserIssue("Choose one visible row or cell with the exact requested text.")
             }
-            try control.set(kAXSelectedAttribute, kCFBooleanTrue, validate: validate)
+            try control.set(kAXSelectedAttribute, kCFBooleanTrue) {
+                // Marking the target and checking whether it is settable both
+                // give the app time to recycle its rows or change the selection.
+                guard let fresh = try read(epoch), fresh.fingerprint == fingerprint,
+                    fresh.matchesSelection(action, control: control)
+                else { throw UserIssue("The requested row or cell changed before selection.") }
+                try validate()
+            }
         case .click, .doubleClick:
             if action.action == .click, let control {
                 try control.perform(kAXPressAction, validate: validate)
@@ -194,26 +219,54 @@ public actor NativeSession {
             }
             try PointInput.press(key, in: tree, gate: gate, epoch: epoch)
         case .scroll:
-            try scroll(control: control, direction: action.value, tree: tree, epoch: epoch)
+            scrollReceipt = try scroll(
+                action, control: control, tree: tree, epoch: epoch, explicitMasks: explicitMasks)
         default: throw UserIssue("This native action is unsupported.")
         }
-        return try await verify(action, tree: tree, control: control, epoch: epoch)
+        return try await verify(
+            action, tree: tree, control: control, epoch: epoch,
+            witnesses: witnesses, scroll: scrollReceipt)
     }
 
-    private func scroll(control: AXUIElement?, direction: String?, tree: NativeTree, epoch: Int) throws {
-        guard let direction, ["up", "down"].contains(direction) else {
+    private func scroll(
+        _ action: Action, control: AXUIElement?, tree: NativeTree, epoch: Int, explicitMasks: Bool
+    ) throws -> NativeScrollReceipt? {
+        guard let direction = action.value, ["up", "down"].contains(direction),
+            action.target == nil || (action.target?.type == .element && control != nil)
+        else {
             throw UserIssue("Invalid scroll.")
         }
-        let scrollbars = tree.handles.values.filter {
-            $0.role == kAXScrollBarRole
-                && $0.text(kAXOrientationAttribute) == kAXVerticalOrientationValue
+        func vertical(_ item: AXUIElement) -> Bool {
+            item.role == kAXScrollBarRole
+                && item.text(kAXOrientationAttribute) == kAXVerticalOrientationValue
         }
-        let selected =
-            control?.element(kAXVerticalScrollBarAttribute)
-            ?? (scrollbars.count == 1 ? scrollbars.first : nil)
-        if let selected, selected.pid == tree.process.processIdentifier,
-            selected.role == kAXScrollBarRole, !selected.protected,
-            let area = selected.frame, area.intersects(tree.frame),
+        func linkedBar() -> AXUIElement? {
+            guard let control else { return nil }
+            if vertical(control) { return control }
+            return control.element(kAXVerticalScrollBarAttribute)
+        }
+        let selected = try NativeControlRules.scrollbar(
+            targeted: action.target != nil, linked: linkedBar(),
+            inWindow: tree.handles.values.filter(vertical),
+            allowPointer: gate.allowVisual && !explicitMasks && !tree.clipped)
+        guard let selected else {
+            // Untargeted companion scrolling only. PointInput verifies focus,
+            // ownership and accessibility hit testing before posting the wheel.
+            try PointInput.scroll(direction, in: tree, gate: gate, epoch: epoch)
+            return nil
+        }
+        func validBar() -> Bool {
+            guard selected.pid == tree.process.processIdentifier, vertical(selected),
+                !selected.protected, !selected.bool("AXHidden"),
+                let owner = selected.element(kAXWindowAttribute), CFEqual(owner, tree.window),
+                let area = selected.frame, area.intersects(tree.frame)
+            else { return false }
+            if control != nil {
+                guard let current = linkedBar(), CFEqual(current, selected) else { return false }
+            }
+            return true
+        }
+        if validBar(),
             let value = selected.number(kAXValueAttribute), value.isFinite
         {
             let minimum = selected.number(kAXMinValueAttribute) ?? 0
@@ -224,11 +277,14 @@ public actor NativeSession {
                 throw UserIssue("Scroll range is invalid.")
             }
             try selected.set(kAXValueAttribute, NSNumber(value: min(max(next, minimum), maximum))) {
+                guard AXIsProcessTrusted(), tree.window.frame == tree.frame, validBar(),
+                    selected.number(kAXValueAttribute) == value
+                else { throw UserIssue("The scrollbar changed before the action.") }
                 try gate.check(epoch)
-                guard AXIsProcessTrusted() else { throw CancellationError() }
             }
+            return NativeScrollReceipt(handle: selected, previous: value)
         } else {
-            try PointInput.scroll(direction, in: tree, gate: gate, epoch: epoch)
+            throw UserIssue("The selected scrollbar is unavailable.")
         }
     }
 
@@ -253,20 +309,50 @@ public actor NativeSession {
         return Receipt(.inconclusive, "No assigned window appeared.")
     }
 
-    private func verify(_ action: Action, tree: NativeTree, control: AXUIElement?, epoch: Int)
+    private func verify(
+        _ action: Action, tree: NativeTree, control: AXUIElement?, epoch: Int,
+        witnesses: [NativeWitness], scroll: NativeScrollReceipt?
+    )
         async throws -> Receipt
     {
         for _ in 0..<4 {
             try await Task.sleep(for: .milliseconds(85))
             try gate.check(epoch)
-            guard let fresh = try read(epoch) else { break }
+            guard let fresh = try read(epoch), CFEqual(tree.window, fresh.window),
+                fresh.process.processIdentifier == tree.process.processIdentifier
+            else { break }
             let verified: Bool
             switch action.action {
-            case .type: verified = control?.text(kAXValueAttribute) == action.value
-            case .select: verified = control?.bool(kAXSelectedAttribute) == true
+            case .type:
+                guard let control, !control.protected, let id = action.target?.id,
+                    let field = fresh.handles[id], CFEqual(field, control)
+                else { return Receipt(.inconclusive, "The edited field changed.") }
+                verified = field.text(kAXValueAttribute) == action.value
+            case .select:
+                guard let control, fresh.matchesSelection(action, control: control) else {
+                    return Receipt(.inconclusive, "The requested row or cell changed.")
+                }
+                verified = control.bool(kAXSelectedAttribute)
             case .focusWindow: verified = (try? PointInput.requireFocus(fresh)) != nil
-            default: verified = fresh.fingerprint != tree.fingerprint
+            case .scroll:
+                guard let direction = action.value else { continue }
+                if let scroll {
+                    verified = scroll.verifies(direction, in: fresh)
+                } else {
+                    verified =
+                        action.target == nil && !fresh.clipped && tree.frame == fresh.frame
+                        && NativeEffect.scrolled(tree.elements, to: fresh.elements, direction: direction)
+                }
+            case .press where action.value?.lowercased() == "tab":
+                guard let old = tree.selected, let next = fresh.selected else { continue }
+                verified =
+                    !CFEqual(old, next) && (try? PointInput.requireFocus(fresh)) != nil
+                    && fresh.handles.values.contains(where: { CFEqual($0, next) })
+            case .click, .doubleClick, .drag, .press:
+                verified = witnesses.contains(where: { $0.verifies(action, in: fresh) })
+            default: verified = false
             }
+            try gate.check(epoch)
             if verified { return Receipt(.verified, "The assigned window responded.") }
         }
         return Receipt(.inconclusive, "No change could be verified.")

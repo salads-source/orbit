@@ -91,7 +91,15 @@ class Runner:
             privacy, flow, goal, history = t.filter, t.flow, t.goal, t.model_history()
 
             def prepare() -> tuple[SanitizedObservation, str]:
-                view = privacy.sanitize(raw, observation_id or uuid4().hex)
+                view = privacy.sanitize(
+                    raw,
+                    observation_id or uuid4().hex,
+                    allow_points=t.spec.allow_visual_input
+                    and t.spec.mode in {"companion", "dry_run"}
+                    and not t.spec.read_only
+                    and not t.answer_requested
+                    and not t.spec.live_preview,
+                )
                 instruction = privacy.redact(goal)
                 observed = Classified("", frozenset(view["labels"]))
                 flow.check_local(
@@ -110,6 +118,10 @@ class Runner:
                 t.prior_question = None
                 raise Denied("The previous page changed. Ask a complete question on the new page.")
             available = capabilities(t.spec, t.backend.capabilities)
+            if t.spec.target.startswith("native:") and (
+                not safe.get("allow_points") or safe.get("masked_regions")
+            ):
+                available -= {"drag"}
             if raw.scrollable is False and not t.scroll and not t.replay:
                 available -= {"scroll"}
             if t.open_only:

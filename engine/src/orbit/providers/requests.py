@@ -40,8 +40,8 @@ _PLANNER = (
     "Browser scroll has no target. Only the current viewport is visible. When looking farther "
     "through a page, scroll one step at a time. Recheck the new evidence before scrolling again. "
     "Stop once the requested content is visible. Browser press needs an element and Enter, Escape or an arrow key. "
-    "A native shortcut applies to the focused window and has no target. Use points only on "
-    "authorised native images. For a drag supply the destination as 'x,y' in viewport points. "
+    "A native shortcut applies to the focused window and has no target. Only use coordinates "
+    "when the observation explicitly allows point targets. "
     "For read or extract, select a visible element when possible. For ask_user, put the "
     "question in expected_result. Describe the expected observable effect, never internal "
     "reasoning. Ask if a step is ambiguous or blocked. Propose finish only with observed "
@@ -148,18 +148,31 @@ def _schema(model: type[Action | Decision | ViewAnswer | Suggestion]) -> Json:
     return adapt(original)
 
 
+def _visual_target(view: Json) -> bool:
+    return (
+        view.get("allow_points") is True
+        and view.get("source") in {"native", "accessibility"}
+        and "screen_image" in view.get("shared_categories", [])
+        and bool(
+            {"click", "double_click", "drag", "highlight"}.intersection(
+                view.get("available_actions", ())
+            )
+        )
+    )
+
+
 def _openai_action_schema(schema: Json, view: Json, step: BrowserStep | None) -> None:
     """Restrict generated actions to capabilities and opaque references from this view."""
     fields = schema["properties"]
     fields["observation_id"]["enum"] = [view["observation_id"]]
     if verbs := view.get("available_actions"):
         fields["action"]["enum"] = sorted(set(verbs))
-    # Never invite coordinate input on an assigned tab or a text-only view.
-    # Keep the existing nullable Target contract for native visual requests.
-    if view.get("source") == "native" and "screen_image" in view.get("shared_categories", []):
-        return
     target = next(t for t in fields["target"]["anyOf"] if t["type"] == "object")
     kinds = ["element", "application"] if "open_application" in (verbs or []) else ["element"]
+    if _visual_target(view):
+        # Keep nullable id, x and y fields only for an authorised native view.
+        target["properties"]["type"]["enum"] = [*kinds, "point"]
+        return
     target["properties"] = {
         "type": {"type": "string", "enum": kinds},
         "id": {"type": "string"},
@@ -289,6 +302,15 @@ def encode(
                     )
             else:
                 system += " If nothing has run, first use read to verify the evidence."
+            if image and _visual_target(snapshot):
+                system += (
+                    " This native window allows point targets as a fallback when no visible "
+                    "element represents the requested control. For click, double_click, drag or "
+                    "highlight only, use type point with null id. Use the observation width and "
+                    "height in window points, origin top-left, x rightward and y downward. "
+                    "Do not use image pixel coordinates or multiply by scale. Never aim at "
+                    "a masked region. For an available drag, give the destination as 'x,y'."
+                )
             if (
                 not step
                 and "scroll" in verbs
