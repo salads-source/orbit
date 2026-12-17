@@ -116,8 +116,8 @@ class TextFilter:
         # when mandatory characters (such as @) are absent in a long string.
         rules = [_URLS, *(rule for name, rule in _RULES.items() if name in active)]
         self._rules = [regex.compile(p, regex.I | regex.V0) for p in rules]
-        self._rules.extend(regex.compile(p, regex.I | regex.V1) for p in policy.patterns)
-        self._custom_patterns = bool(policy.patterns)
+        self._custom_patterns = tuple(regex.compile(p, regex.I | regex.V1) for p in policy.patterns)
+        self._rules.extend(self._custom_patterns)
         self._key = os.urandom(32)
         self._protected: set[bytes] = set()
         self._prefixes: dict[int, int] = {}
@@ -136,12 +136,14 @@ class TextFilter:
         check only rules still possible anywhere in this block. A hit sends
         the original window through the complete, unchanged policy checks.
         """
-        if self._custom_patterns:
-            return lambda _: True
         try:
             candidates = [rule for rule, probe in _PROBES if probe.search(joined, timeout=0.025)]
         except (TimeoutError, RecursionError):
             raise PrivacyBlocked("Privacy pattern exceeded its time budget") from None
+        # User patterns can depend on the exact window boundaries (e.g. ^…$).
+        # Always search the original pattern on every window. A hit is checked
+        # again by the full policy, including zero-width and match-count guards.
+        candidates.extend(self._custom_patterns)
         if not candidates and not label_rules:
             return None
 

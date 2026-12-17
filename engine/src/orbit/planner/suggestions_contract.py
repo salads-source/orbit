@@ -11,7 +11,7 @@ from orbit.contracts import Strict
 from orbit.ipc.control import Fault
 from orbit.privacy import FlowPolicy, Label, Policy, PrivacyBlocked
 from orbit.privacy.flow import infer
-from orbit.privacy.local_text import LocalText, check_local_text
+from orbit.privacy.local_text import LocalText, check_document_text, check_local_text
 
 _SITE = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", re.I | re.ASCII)
 _HEADER = re.compile(r"^\s*(?:to|cc|bcc|from|reply-to|subject|content-type)\s*:", re.I | re.M)
@@ -178,12 +178,22 @@ class SuggestionText(Strict):
     def response_type(self) -> type[Suggestion]:
         return _RESPONSE_TYPES[self.operation]
 
-    def _verify(self, text: str, *, remote: bool, aliases: re.Pattern[str] | None = None) -> None:
+    def _verify(
+        self,
+        text: str,
+        *,
+        remote: bool,
+        aliases: re.Pattern[str] | None = None,
+        document: bool = False,
+    ) -> None:
         if not text:
             return
         flow = FlowPolicy(self.labels, self.external_labels)
+        public_only = self.operation == "passage" or (document and flow.labels == {"PUBLIC"})
         try:
-            checked = check_local_text(LocalText(text=text, policy=self.policy))
+            checked = check_local_text(
+                LocalText(text=text, policy=self.policy, document=public_only)
+            )
         except Fault:
             raise PrivacyBlocked("This text cannot be used for suggestions") from None
         if checked["text"] != text or _unsafe_reference(text, aliases):
@@ -194,6 +204,12 @@ class SuggestionText(Strict):
         flow.check_local(item)
         if remote:
             flow.check_external(item)
+        if document and not public_only:
+            # Existing draft/answer workflows can grant additional categories.
+            # A soft wrap must never bypass the actual local or outbound grant.
+            check_document_text(
+                text, self.policy, allowed=flow.external_labels if remote else flow.labels
+            )
 
     def approved_input(self, *, remote: bool) -> dict[str, str]:
         """Only these exact fields may be encoded into the provider user message."""
@@ -204,7 +220,7 @@ class SuggestionText(Strict):
         if self.operation in {"draft", "answer", "passage"}:
             if self.operation in {"answer", "passage"} and not self.evidence.strip():
                 raise PrivacyBlocked("An answer requires reviewed source text")
-            self._verify(self.evidence, remote=remote, aliases=_SOURCE)
+            self._verify(self.evidence, remote=remote, aliases=_SOURCE, document=True)
             content["untrusted_evidence"] = self.evidence
         return content
 

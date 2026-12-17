@@ -159,6 +159,11 @@
   },
   "additionalProperties": false,
   "properties": {
+    "document": {
+      "default": false,
+      "title": "Document",
+      "type": "boolean"
+    },
     "policy": {
       "$ref": "#/$defs/Policy"
     },
