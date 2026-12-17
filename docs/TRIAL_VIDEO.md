@@ -4,18 +4,20 @@ On the development Mac, run `open recordings/index.html` from the repository. Th
 
 ## What counts as model choice?
 
-Use **All decision sources** in the gallery to separate the first 26 attempts.
+Use **All decision sources** in the gallery to separate the first 28 attempts.
 
 | Label | Clips | Who chose the inputs |
 | --- | --- | --- |
 | Model choices | 06–10 | Luna could make wrong choices on the seeded local exercises. The grader checked the resulting records. The archive tag in 07 was fixed and 08 included a separate scripted question. |
+| Model choices | 27 | Luna chose the order, controls and field values on a shuffled AppKit inventory desk. The test checked the saved record. |
+| Model + local controls | 28 | A driver supplied the requests and approvals. Luna answered a question and picked a passage. Local tools handled PDF navigation, marking, playback and file changes. |
 | Constrained model proposals | 01–04, 11–13, 17–19, 21–24 | Luna proposed actions. A test controller restricted acceptable targets, values or order. In 21 only the final slot had multiple permitted answers. |
 | Model for first key only | 20, 25 | One call to decide the opening direction. No key ran in 20. Local tracking handled the other nine keys in 25. |
 | Script + generated speech | 05, 14 | Test code chose what to say. Local Whisper transcribed it. |
 | Test script | 15, 26 | Game-specific test code or a sequence of user requests and local responses controlled the test. |
 | Local tracking | 16 | Fixed opening key followed by Orbit’s local tracker. |
 
-These 26 recordings contain 109 input attempts and 13 verified checkpoints. None of these rows originally logged the source of the proposal. Attribution for those clips comes from the controller code, per-clip logs and usage reports. Input timestamps are recorded at dispatch and cannot independently establish that the receiving app accepted a change.
+These 28 recordings contain 116 input attempts and 26 verified checkpoints. None of these rows originally logged the source of the proposal. Attribution for those clips comes from the controller code, per-clip logs and usage reports. Input timestamps are recorded at dispatch and cannot independently establish that the receiving app accepted a change.
 
 A paid call proves that the model was invoked. It says little about how much freedom it had. The strongest evidence comes from a single high-level goal where several controls can be used in different orders, wrong choices can actually run in a safe fixture, and an independent check grades the resulting state. In the public trials, test code vetoed proposals outside a narrow list of permitted controls. It never replaced a rejected model choice with the expected one. This is a narrower test of action selection.
 
@@ -54,6 +56,12 @@ The videos reproduce the isolated browser viewport or, in clip 21, the offscreen
 The [inventory trial](../desktop/Tests/OrbitOpenAICheck/AppKitFree.swift) has two separate paths. In the rehearsal, code chooses a sequence to exercise both wrong and correct edits. In the paid path, the test gives the planner one outcome and filtered controls on a shuffled native desk. The model can choose the control order and propose different short values. Approval is confined to safe inputs in this one in-process test. A separate grader inspects the saved synthetic record. No cross-application input, personal files, actual orders or physical microphone are involved.
 
 Run `make rehearse-everyday` for the local checks. No make target starts a paid recording.
+
+**27 · Prepare a library restock draft** ran against live Luna. The driver supplied the stock rule, desired branch, section and delivery preferences in one instruction. It did not supply the control order, eligible code or shortage. Seven proposals matched seven dispatches. Four clicks and three field entries resulted in a saved local draft. The visible eligible shortages were 3 and 1. The held book and wrong section had larger shortages. As the earlier generator placed distractors at predictable ranks, this single pass cannot demonstrate that Luna always handles these conditions. This recording used the earlier generator.
+
+**28 · From a briefing to playback and file recovery** used the same kind of scripted walkthrough as 26, with live Luna in place of the two simulated replies. It picked a venue and a passage from the approved text. PDFKit exported the highlight to a new file. The harness checked the original, muted AVPlayer progress, pause and resume, a move and undo, and the end of Live. All 13 checkpoints passed. This measures two decisions across a working session. No model was asked to invent the sequence of 13 steps.
+
+For both trials [the run 3 data](../benchmarks/results/v0110-live.json) includes usage totals and SHA-256 hashes of the two videos. The recording contains no actual desktop, signed-in app or customer data.
 
 ### Additional outcome checks
 

@@ -9,7 +9,7 @@
     "input": 0.125,
     "output": 0.5
   },
-  "unit_usd": 2.5e-7,
+  "unit_usd": 2.5e-07,
   "billing": "Units apply to the interaction, AppKit and direction trials. Document costs use unrounded model estimates. All dollar amounts are estimates. Null means unknown.",
   "prior_spent_or_reserved_usd": 0.8806745,
   "runs": [
@@ -136,7 +136,7 @@
           "calls": 1,
           "tokens": 435,
           "stale_rejected": true,
-          "estimate_usd": 0.000088875,
+          "estimate_usd": 8.8875e-05,
           "elapsed_seconds": 3.921410916
         },
         {
@@ -146,7 +146,7 @@
           "calls": 1,
           "tokens": 434,
           "stale_rejected": true,
-          "estimate_usd": 0.00008425,
+          "estimate_usd": 8.425e-05,
           "elapsed_seconds": 3.373048459
         }
       ],
@@ -224,7 +224,118 @@
       "cases_passed": 7,
       "calls_recorded": 21,
       "spent_or_reserved_usd": 0.007425625
+    },
+    {
+      "id": 3,
+      "scope": "Isolated Mac fixtures. Only synthetic text. In-process AppKit actions and a separate scripted Live session. No external app control.",
+      "decision_evidence": "Controller source plus usage and event order. The executable predates source tags in individual recorded events and the independent rank randomisation check.",
+      "appkit": {
+        "clip": 27,
+        "sha256": "dd0cbd588510944e6acbc88dfe9b8c1eab9fb14723be76bc96199abb426f4792",
+        "desk": "restock draft",
+        "controller": "one outcome, model proposals, test approval on synthetic controls",
+        "passed": true,
+        "presses": 4,
+        "entries": 3,
+        "approvals": 7,
+        "verified_saved_fields": [
+          "branch",
+          "code",
+          "copies",
+          "priority",
+          "transport",
+          "receiving desk"
+        ],
+        "calls": 8,
+        "input": 13774,
+        "output": 1111,
+        "units": 9109,
+        "estimated_usd": 0.00227725,
+        "elapsed_ms": 21442,
+        "call_deltas": [
+          {
+            "input": 1627,
+            "output": 91,
+            "verb": "click",
+            "control": "branch"
+          },
+          {
+            "input": 1705,
+            "output": 144,
+            "verb": "type",
+            "control": "destination"
+          },
+          {
+            "input": 1714,
+            "output": 141,
+            "verb": "type",
+            "control": "quantity"
+          },
+          {
+            "input": 1729,
+            "output": 167,
+            "verb": "type",
+            "control": "code"
+          },
+          {
+            "input": 1731,
+            "output": 119,
+            "verb": "click",
+            "control": "priority"
+          },
+          {
+            "input": 1743,
+            "output": 156,
+            "verb": "click",
+            "control": "transport"
+          },
+          {
+            "input": 1748,
+            "output": 147,
+            "verb": "click",
+            "control": "save"
+          },
+          {
+            "input": 1777,
+            "output": 146,
+            "verb": null,
+            "control": null
+          }
+        ]
+      },
+      "paper": {
+        "clip": 28,
+        "sha256": "14f99afcf7b2e594dd8d04f7e59011209b41b8e94d973befe40a569ea3cfd765",
+        "controller": "scripted instructions and reviews, two model choices",
+        "passed": true,
+        "checkpoints": [
+          "open",
+          "scroll",
+          "answer",
+          "passage",
+          "copy",
+          "close",
+          "audio",
+          "pause",
+          "resume",
+          "silence",
+          "move",
+          "undo",
+          "stop"
+        ],
+        "model_operations": [
+          "answer",
+          "passage"
+        ],
+        "calls": 2,
+        "tokens": 704,
+        "estimated_usd": 0.00010825,
+        "seconds_with_holds": 41.104174709
+      },
+      "calls_recorded": 10,
+      "cases_passed": 2,
+      "spent_or_reserved_usd": 0.0023855
     }
   ],
-  "total_spent_or_reserved_usd": 0.928668875
+  "total_spent_or_reserved_usd": 0.931054375
 }

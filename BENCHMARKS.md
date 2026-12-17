@@ -2,7 +2,7 @@
 
 ## Orbit 0.1.10 · Decision sources and desktop sessions
 
-18 December 2026 in Singapore. Apple M5 Pro, macOS 26.6.2 arm64, Python 3.12.14, Playwright 1.66.0. [Live samples](benchmarks/results/v0110-live.json) include both runs and the missing cost estimate. [Local samples](benchmarks/results/v0110-macos-arm64.json) were measured separately. The [recording guide](docs/TRIAL_VIDEO.md) identifies the controller for each clip.
+18 December 2026 in Singapore. Apple M5 Pro, macOS 26.6.2 arm64, Python 3.12.14, Playwright 1.66.0. [Live samples](benchmarks/results/v0110-live.json) include the reported usage and the earlier missing cost estimate. [Local samples](benchmarks/results/v0110-macos-arm64.json) were measured separately. The [recording guide](docs/TRIAL_VIDEO.md) identifies the controller for each clip.
 
 ### Live OpenAI trials
 
@@ -21,6 +21,15 @@ The [everyday harness](desktop/Tests/OrbitOpenAICheck/EverydayCheck.swift) used 
 The first attempt passed **3 of 6**. After changes the second passed **7 of 7** with 21 model calls. The latter included nine verified browser inputs across three sites in 51.370 s plus the separate game, native and document cases. Cases, prompts and constraints differed between runs. Neither fraction estimates the probability of completing an arbitrary Mac task without help. For examples graded by final state with wrong choices available, see recordings 06–10. The scripted native walkthrough in 26 uses zero paid calls.
 
 The second run cost an estimated US$0.007425625 at the configured rates. The first office stage did not return usage. Its full US$0.035 allowance remains counted. The local ledger includes previous trials and reservations. The [machine-readable results](benchmarks/results/v0110-live.json) give the subtotal through these two runs. Local estimates cannot verify a billing statement.
+
+### Additional Mac trials with live Luna
+
+| Recording | Model decisions | Independent checks | Time | Estimated US$ |
+| --- | --- | --- | ---: | ---: |
+| 27 · Library inventory | One instruction and eight model calls. Luna proposed four clicks and three text entries on a shuffled native desk. | Saved branch, catalogue code, copies, priority, transport and receiving desk all matched. The earlier generator varied the data but kept the relative rank of the distractors predictable. | 21.442 s | 0.00227725 |
+| 28 · Briefing and playback | Two model calls to answer and select a passage. A driver supplied each command and approval. | 13 checks passed, including a highlighted copy with unchanged source, real muted audio playback, moving a temporary file and restoring it. | 41.104 s including viewing holds | 0.00010825 |
+
+Both used in-process native controls and synthetic data. The times exclude Keychain approval. Inventory usage was 13,774 input and 1,111 output tokens. The PDF steps reported 704 combined tokens. Usage and proposals were checked against the recordings. This executable predates per-event proposal attribution. The running estimate through these two recordings is **US$0.931054375** including prior reserves.
 
 ### Spoken desktop session
 
