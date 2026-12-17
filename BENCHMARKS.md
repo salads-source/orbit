@@ -8,6 +8,8 @@
 
 The [Swift harness](desktop/Tests/OrbitOpenAICheck/InteractionTrial.swift) used Orbit's planner, grants and execution loop with filtered text. Public trials ran in disposable browsers without personal profiles. The harness supplied narrowly defined approvals and evaluated the resulting controls and text independently of the model's completion claim. It rejected unexpected proposals. Only the synthetic tasks had a local test server. Remote inference received no screenshots, recordings or microphone data.
 
+In the live results, `inputs` counts interactive steps. A read can appear in `verified_inputs` without changing the page. A null list means there was no complete verified sequence for that attempt. Even a verified sequence can fail the task if the wrong choice was made or the requested answer was missing.
+
 The final public session passed **6/6** across five sites. It took 60.414 s including setup, with 24 Luna calls and 15 verified inputs. The estimated cost was US$0.0140715.
 
 | Live site | Required outcome | Verified inputs |
@@ -34,7 +36,7 @@ The original book retest was separate, with one verified read for an estimated U
 | Trial | Result | Who supplied the action |
 | --- | --- | --- |
 | Public 2048 | An initial run stopped on moving tiles. Three subsequent runs verified 12 moves each. The recorded run had median dispatch 217.5 ms and verification 603 ms after the phrase ended. | A test driver picked legal directions. Synthetic speech went through local Whisper. An independent checker validated the board after each move. |
-| Two private browser players | With 1.6 s per cue the first spoken player hit 8/10. After preparing speech files before the clock began, both hit 10/10. Median cue-to-input times were 46 ms direct and 950.5 ms spoken, including playback. Direct won 10–0. | Two test controllers with an independent [referee](benchmarks/rally/). No human opponents. |
+| Two private browser players | With 1.6 s per cue the spoken seat responded correctly but second eight times and missed two cues. After preparing speech files before the clock began, both seats supplied all ten correct directions. Median cue-to-input times were 46 ms direct and 950.5 ms spoken, including playback. Direct arrived first on every cue and won both matches 10–0. | Two test controllers with an independent [referee](benchmarks/rally/). No human opponents. |
 | Public Arrow Hero | Two early runs lacked timely evidence. After allowing rereads without duplicate input, runs scored 13 with three keys and 11 with two. The latter missed the three-key minimum. A longer run verified ten keys and scored 51. | A [test-only driver](engine/tests/rhythm_trial.py) selected directions from rendered frames locally. |
 
 The game checks measure input delivery, timing and verification. They do not establish autonomous real-time strategy, a physical microphone result, Flappy Bird support or online competitive play.
