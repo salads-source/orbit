@@ -199,6 +199,7 @@ import UniformTypeIdentifiers
         guard pinned || command == .focus else {
             throw UserIssue("Choose Show PDF to continue with this document.")
         }
+        if command == .focus { try studio.live.selectDocument(in: studio) }
         try await perform(command, grant: grant, studio: studio, typed: true)
         return true
     }

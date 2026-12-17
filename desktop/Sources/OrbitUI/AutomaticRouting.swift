@@ -42,6 +42,7 @@ struct ResolvedCommand: Equatable, Sendable {
     var readyAt: Double?
     var readyOrigin: String?
     var native: NativeTarget?
+    var launchReference: UUID?
     var openOnly = false
     var followCues = false
     var launchIfNeeded = false
@@ -119,6 +120,7 @@ extension Studio {
     }
 
     func readyTurnStillCurrent(_ route: ResolvedCommand?) -> Bool {
+        guard live.appWindow.valid(route, in: self) else { return false }
         guard let route, let expected = route.readyAt else { return true }
         guard let task = readyAutomaticWorkspace, task.id == route.continuation,
             task.target == route.target, task.updatedAt == expected,
@@ -148,6 +150,16 @@ extension Studio {
         case .current: question = preview ? draft : goal
         case .followup(let next): question = next
         case .website, .application, .demo: question = nil
+        }
+        if let question, live.appWindow.engaged, !LiveRequest.explicitScreen(question) {
+            guard !preview else {
+                problem = "Release the opened window before starting a separate preview."
+                return
+            }
+            do {
+                send(try live.appWindow.route(CommandIntent.followupBody(question), in: self))
+            } catch { report(error) }
+            return
         }
         var ready: Agent?
         if let question, !(live.active && LiveRequest.explicitScreen(question)),
@@ -230,6 +242,14 @@ extension Studio {
             launching = false
             guard let route, original == CommandScope(self), canDispatch else { return }
             _ = try scope(route.target, route: route)
+            if route.alreadyRunning != nil, live.active, orderedRun == nil {
+                // No new task, model request or application activation.
+                activeCommand = nil
+                readyWorkspace = nil
+                live.appWindow.remember(route, task: nil, in: self)
+                if draft == original.draft { draft = "" }
+                return
+            }
             send(route)
         }
     }
@@ -414,6 +434,17 @@ extension Studio {
                     // The exact installed application is already running.
                     // No launch, AX access or model call is needed.
                     route.alreadyRunning = app
+                    return route
+                }
+                if live.active && mode == .background && verifyText.isEmpty {
+                    route.alreadyRunning = app
+                    if !preferences.shareImage {
+                        // Capture only the identity of this exact process and
+                        // window. Missing identity leaves a visible routing fence.
+                        if let window = try? await environment.focusedWindow(initial, pid) {
+                            route.native?.window = try? await environment.sealLaunch(window)
+                        }
+                    }
                     return route
                 }
                 previewingWebsite = false

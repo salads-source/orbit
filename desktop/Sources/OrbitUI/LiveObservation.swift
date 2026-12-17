@@ -134,7 +134,7 @@ struct LiveWindowPreview: Identifiable, Sendable {
             || studio.liveToolReview || studio.reader.pinned
             || !studio.live.choices.isEmpty
             || studio.orderedRun != nil || studio.inquiry != nil || studio.pickingDisplays
-            || studio.followup != nil || studio.readyWorkspace != nil
+            || studio.followup != nil || studio.readyWorkspace != nil || studio.live.appWindow.engaged
             || (studio.activeCommand != nil && studio.commandAgent?.state.isTerminal != true)
             || studio.active.contains(where: {
                 $0.confirmation != nil || $0.target.hasPrefix("native:")

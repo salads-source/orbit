@@ -193,6 +193,13 @@ import OrbitPrivacy
                         approvalNonce: request.approvalNonce,
                         explicitMasks: !policy.masks.isEmpty || !policy.hiddenIds.isEmpty)
                     try Task.checkCancellation()
+                    if action.action == .openApplication, response.verified == .verified,
+                        studio.live.appWindow.opening == id
+                    {
+                        let opened = try? await native.launchedTarget()
+                        try Task.checkCancellation()
+                        studio.live.appWindow.received(opened, id: id, in: studio)
+                    }
                     try await client.nativeResult(request, response)
                 default: throw IPCError.badFrame
                 }

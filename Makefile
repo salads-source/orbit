@@ -62,7 +62,7 @@ check-native-session: fixture-desktop
 	$(SWIFT) run OrbitOpenAICheck --check-native-session
 
 test-native-background: fixture-desktop
-	$(SWIFT) test --scratch-path .build/fixture-ax -Xswiftc -DORBIT_NATIVE_FIXTURE_TEST --filter BackgroundFixtureTests
+	$(SWIFT) test --scratch-path .build/fixture-ax -Xswiftc -DORBIT_ENGINE_TEST -Xswiftc -DORBIT_NATIVE_FIXTURE_TEST --filter 'BackgroundFixtureTests|ExternalWindowContinuityTests'
 
 test-sustained:
 	test -x build/whisper/whisper-cli || $(MAKE) whisper
@@ -89,7 +89,7 @@ rehearse-board: fixtures/chess/node_modules/chess.js/package.json
 .PHONY: test-live test-live-idle rehearse-everyday check-everyday-pages test-live-speech test-live-speech-strict
 LIVE_TEST_FLAGS := -Xswiftc -DORBIT_ENGINE_TEST -Xswiftc -DORBIT_OFFICE_TRIAL -Xswiftc -DORBIT_PUBLIC_DAY
 test-live:
-	$(SWIFT) test $(LIVE_TEST_FLAGS) --filter 'Live(Session|Observation|Request|Lookup|Native.*|Files.*|Activity.*|IntentBoundary)Tests|DocumentOpening(Engine)?Tests|MusicPlayback(Protocol)?Tests|LocalAudio(Engine)?Tests|PDF.*Tests|OfficeDayEngineTests|MixedDraftTests|FileComparisonTests|ContinuousVoiceTests'
+	$(SWIFT) test $(LIVE_TEST_FLAGS) --filter 'Live(Session|Observation|Request|Lookup|AppWindow|Native.*|Files.*|Activity.*|IntentBoundary)Tests|DocumentOpening(Engine)?Tests|MusicPlayback(Protocol)?Tests|LocalAudio(Engine)?Tests|PDF.*Tests|OfficeDayEngineTests|MixedDraftTests|FileComparisonTests|ContinuousVoiceTests'
 	cd engine && .venv/bin/python -m pytest -q tests/test_live_*.py tests/test_native_ready.py
 
 test-live-idle:

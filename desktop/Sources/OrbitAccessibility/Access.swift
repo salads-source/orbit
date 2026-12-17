@@ -9,6 +9,46 @@ public struct WindowChoice: Identifiable, @unchecked Sendable {
     public let title: String
     let owner: pid_t
     let window: AXUIElement
+    // Optional short-lived handoff for a verified launch. No title or
+    // document URL crosses the module boundary.
+    var identityDigest: String?
+
+    package var boundToDocument: Bool { identityDigest != nil }
+
+    package func matchesLaunch(owner: pid_t, document: String, title: String, identifier: String)
+        -> Bool
+    {
+        guard let identityDigest, owner == self.owner else { return false }
+        return identityDigest == Self.digest(document: document, title: title, identifier: identifier)
+    }
+
+    static func digest(document: String, title: String, identifier: String) -> String? {
+        guard !document.isEmpty || !title.isEmpty || !identifier.isEmpty else { return nil }
+        return try? NativeIdentity.fingerprint([document, title, identifier])
+    }
+
+    /// Called off the main actor. Store a digest of the identified window
+    /// only. No descendants, pixels or control values are requested.
+    func bound() throws -> Self {
+        func sample() -> String? {
+            Self.digest(
+                document: window.text(kAXDocumentAttribute), title: window.text(kAXTitleAttribute),
+                identifier: window.text(kAXIdentifierAttribute))
+        }
+        guard AXIsProcessTrusted(), window.pid == owner, window.role == kAXWindowRole,
+            !window.bool(kAXMinimizedAttribute), !window.bool(kAXModalAttribute),
+            let digest = sample(), sample() == digest, window.pid == owner
+        else {
+            throw UserIssue("I couldn’t confirm the same document. Name the app in your next request.")
+        }
+        var copy = self
+        copy.identityDigest = digest
+        return copy
+    }
+
+    package func forLiveLaunch() async throws -> Self {
+        try await Task.detached { try self.bound() }.value
+    }
 
     /// Lookups have fresh UI identifiers. Compare the underlying pin without
     /// exposing AX handles, titles or geometry outside this module.

@@ -33,6 +33,7 @@ struct CommandScope: Equatable {
     let route: ResolvedCommand?
     let session: UUID
     let liveID: UUID?
+    let openedWindow: UUID?
     let readerTurn: UUID?
     let arrowTurn: UUID?
     private(set) var foreground: UUID?
@@ -72,6 +73,7 @@ struct CommandScope: Equatable {
         self.route = route
         session = studio.commandSession
         liveID = studio.live.id
+        openedWindow = studio.live.appWindow.revision
         readerTurn = studio.reader.turn
         arrowTurn = studio.arrows.turn
         readyWorkspace = studio.readyWorkspace

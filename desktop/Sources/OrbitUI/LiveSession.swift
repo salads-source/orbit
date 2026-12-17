@@ -23,6 +23,7 @@ import OrbitIPC
     }
 
     var reviewing = false
+    let appWindow = LiveAppWindow()
     let observation = LiveObservation()
     private(set) var lookupAllowed = false
     private(set) var sharing: [String] = []
@@ -150,6 +151,26 @@ import OrbitIPC
 
     func owns(_ task: String) -> Bool { active && jobs.contains(task) }
 
+    /// An explicitly named document becomes the new recipient. An idle
+    /// agent remains inspectable in Agents until its own grant ends. Leave
+    /// unfinished work and pending approvals under their existing controls.
+    func selectDocument(in studio: Studio) throws {
+        guard active, appWindow.opening == nil, studio.followup == nil,
+            studio.arrows.turn == nil, studio.pendingRemote == nil,
+            !studio.snapshot.tasks.contains(where: { $0.canContinue && $0.confirmation != nil })
+        else { throw UserIssue("Finish the current review before opening a document.") }
+        if let key = studio.readyWorkspace {
+            guard studio.activeCommand == key, owns(key), let task = studio.commandAgent,
+                task.state.isTerminal || task.awaitingInstruction == true
+            else { throw UserIssue("Wait for the current step or pause it before switching.") }
+            studio.activeCommand = nil
+        }
+        if appWindow.engaged {
+            appWindow.clear(studio)
+            studio.activeCommand = nil
+        }
+    }
+
     func send(_ direction: DirectArrow, in studio: Studio) {
         guard let session = id, owns(direction.id), studio.arrows.canRequest(studio) else { return }
         let original = CommandScope(studio)
@@ -168,6 +189,7 @@ import OrbitIPC
 
     func stop(_ studio: Studio, restore: Bool = true, cancelWork: Bool = true) {
         reviewing = false
+        appWindow.clear(studio)
         guard active else { return }
         id = nil
         activity.removeAll()

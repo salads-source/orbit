@@ -15,6 +15,7 @@ public actor NativeSession {
     private var generation = 0
     private var imageDigest: SHA256.Digest?
     private var absenceObserved = false
+    private var checkingLaunch = false
 
     public init(
         _ target: NativeTarget, gate: NativeGate,
@@ -26,6 +27,7 @@ public actor NativeSession {
         window = target.window?.window
         pid = target.window?.owner
         absenceObserved = target.requireStopped
+        checkingLaunch = target.window?.boundToDocument == true
     }
 
     private var wireTarget: String { "native:" + target.bundle }
@@ -49,8 +51,10 @@ public actor NativeSession {
             throw UserIssue("The app restarted. Select a new target.")
         }
         let tree = try NativeTree.read(
-            process: process, pinned: window, bundle: target.bundle, trackFocus: gate.mode == .companion)
+            process: process, pinned: window, bundle: target.bundle, trackFocus: gate.mode == .companion,
+            launchWindow: checkingLaunch ? target.window : nil)
         try gate.check(epoch)
+        checkingLaunch = false
         if window == nil { generation += 1 }
         window = tree.window
         pid = process.processIdentifier
@@ -286,6 +290,22 @@ public actor NativeSession {
         } else {
             throw UserIssue("The selected scrollbar is unavailable.")
         }
+    }
+
+    /// Return the already verified handle to the desktop. Never look up the
+    /// newly active application to resolve a follow-up after a launch.
+    package func launchedTarget() throws -> NativeTarget {
+        let epoch = try gate.begin()
+        guard gate.mode == .background, target.requireStopped, let pid, let window,
+            try target.process()?.processIdentifier == pid
+        else {
+            throw UserIssue("The launched window is no longer available.")
+        }
+        let choice = try WindowChoice(
+            id: UUID(), title: "Opened window", owner: pid, window: window
+        ).bound()
+        try gate.check(epoch)
+        return NativeTarget(bundle: target.bundle, application: target.application, window: choice)
     }
 
     private func launch(_ epoch: Int) async throws -> Receipt {

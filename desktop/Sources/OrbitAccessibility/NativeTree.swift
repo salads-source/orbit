@@ -70,7 +70,8 @@ struct NativeTree {
     }
 
     static func read(
-        process: NSRunningApplication, pinned: AXUIElement?, bundle: String, trackFocus: Bool
+        process: NSRunningApplication, pinned: AXUIElement?, bundle: String, trackFocus: Bool,
+        launchWindow: WindowChoice? = nil
     ) throws
         -> NativeTree
     {
@@ -89,15 +90,21 @@ struct NativeTree {
             throw UserIssue("The assigned window is unavailable or a dialog needs your attention.")
         }
         let title = window.text(kAXTitleAttribute)
+        let document = window.text(kAXDocumentAttribute)
+        let identifier = window.text(kAXIdentifierAttribute)
+        if let launchWindow {
+            guard CFEqual(window, launchWindow.window),
+                launchWindow.matchesLaunch(
+                    owner: pid, document: document, title: title, identifier: identifier)
+            else { throw UserIssue("That window changed. Name the app and try again.") }
+        }
         var handles: [String: AXUIElement] = [:]
         var elements: [Element] = []
         // Companion actions are sensitive to foreground focus. Background AX grants
         // remain associated with the pinned window when the user changes applications.
         // A window can retain its title and AX handle while displaying a
         // different document. Only the digest leaves this local snapshot.
-        var extra: [String] = [
-            window.text(kAXDocumentAttribute), window.text(kAXIdentifierAttribute),
-        ]
+        var extra: [String] = [document, identifier]
         if trackFocus {
             let isFocused = app.element(kAXFocusedWindowAttribute).map { CFEqual($0, window) } ?? false
             extra.append("\(process.isActive):\(isFocused)")
@@ -178,6 +185,12 @@ struct NativeTree {
             let focused = selected.map { CFEqual(item, $0) } ?? false
             extra.append(
                 "\(item.bool(kAXEnabledAttribute)):\(item.bool(kAXSelectedAttribute)):\(focused)")
+        }
+        if launchWindow != nil {
+            guard window.text(kAXDocumentAttribute) == document,
+                window.text(kAXTitleAttribute) == title,
+                window.text(kAXIdentifierAttribute) == identifier
+            else { throw UserIssue("The document changed before the first observation.") }
         }
         let digest = Digest(
             owner: pid, window: Rect(frame), title: title, elements: elements, extraState: extra)

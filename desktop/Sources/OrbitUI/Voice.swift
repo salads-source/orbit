@@ -117,11 +117,17 @@ extension Studio {
     /// a live, specific recipient already shown in the command bar.
     private func addressedFollowupQuestion(_ text: String, initial: CommandScope) -> Bool {
         let ready = initial.target == "automatic" ? initial.readyWorkspace : nil
-        guard let id = initial.followup ?? ready, let task = commandAgent,
-            task.id == id, task.canFollowUp, task.confirmation == nil,
-            initial.followup != nil || task.awaitingInstruction == true,
-            (try? CommandIntent.parse(text)) == .current
-        else { return false }
+        guard (try? CommandIntent.parse(text)) == .current else { return false }
+        if initial.openedWindow != nil && initial.followup == nil {
+            guard initial.openedWindow == live.appWindow.revision, live.appWindow.ready,
+                (try? live.appWindow.route(text, in: self)) != nil
+            else { return false }
+        } else {
+            guard let id = initial.followup ?? ready, let task = commandAgent,
+                task.id == id, task.canFollowUp, task.confirmation == nil,
+                initial.followup != nil || task.awaitingInstruction == true
+            else { return false }
+        }
         let name = NSRegularExpression.escapedPattern(for: Brand.name)
         let introduction = #"^(?:(?:hey|hi|hello)[!,.\s]+)?"# + name + #"[!,.:?\s]+"#
         guard let prefix = text.range(of: introduction, options: [.regularExpression, .caseInsensitive])
@@ -164,10 +170,14 @@ extension Studio {
         guard initial.liveID == live.id else { return }
         switch event {
         case .partial(let text):
-            guard initial.arrowTurn == arrows.turn, initial.readerTurn == reader.turn else { return }
+            guard initial.arrowTurn == arrows.turn, initial.readerTurn == reader.turn,
+                initial.openedWindow == live.appWindow.revision
+            else { return }
             voiceTranscript = String(text.prefix(4096))
         case .failed(let message):
-            guard initial.arrowTurn == arrows.turn, initial.readerTurn == reader.turn else { return }
+            guard initial.arrowTurn == arrows.turn, initial.readerTurn == reader.turn,
+                initial.openedWindow == live.appWindow.revision
+            else { return }
             if arrows.turn == nil && !voiceTranscript.isEmpty && draft.isEmpty {
                 draft = voiceTranscript
             }
@@ -194,7 +204,9 @@ extension Studio {
                 _ = controlPhrase(local)
                 return
             }
-            guard initial.readerTurn == reader.turn else { return }
+            guard initial.readerTurn == reader.turn,
+                initial.openedWindow == live.appWindow.revision
+            else { return }
             if live.active, let prompt = music.artistPromptID {
                 if command == "cancel" { music.cancel(); return }
                 guard confident, initial == CommandScope(self), draft.isEmpty, canDispatch,

@@ -84,7 +84,8 @@ struct ProtectedText: Decodable, Sendable {
             if !compose, !answer, (try? OrderedCommand.parse(instruction)) != nil { return false }
             let openRequest =
                 preferences.planOpenRequests && preferences.provider != .mock
-                && readyWorkspace == nil && CommandIntent.browserScroll(instruction) == nil
+                && readyWorkspace == nil && !live.appWindow.engaged
+                && CommandIntent.browserScroll(instruction) == nil
                 && !CommandIntent.needsPriorWorkspace(instruction)
                 && (try? CommandIntent.parse(instruction)) == .current
             guard mixed || answer || openRequest else { return false }

@@ -119,6 +119,13 @@ import OrbitCore
         guard !needsReview else { throw UserIssue("Finish the document review first.") }
         status = nil
         let request = try DocumentOpeningRequest.parse(text)
+        if request != nil {
+            if request?.application == .reader, studio.reader.visible {
+                throw UserIssue(
+                    "Close the current PDF before opening another. Save any highlights first.")
+            }
+            try studio.live.selectDocument(in: studio)
+        }
         let destination = request?.application ?? application
         // Opening a folder picker may activate Orbit. This authorization
         // names a system app, so the current foreground has no role in it.
@@ -128,9 +135,6 @@ import OrbitCore
         let scope = CommandScope(studio, route: route)
         if let grant, !grant.valid(scope) || grant.application != destination { cancel() }
         guard let request else { return false }
-        if request.application == .reader, studio.reader.visible {
-            throw UserIssue("Close the current PDF before opening another. Save any highlights first.")
-        }
         application = destination
         let deadline = grant?.expires ?? SequenceBudget(studio.preferences).deadline
         let turn = Turn(request: request, scope: scope, expires: deadline)

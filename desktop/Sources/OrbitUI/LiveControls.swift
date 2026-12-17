@@ -137,6 +137,18 @@ struct LiveControls: View {
             LiveActivityButton(studio: studio).id(live.id)
         }
         .font(.callout).foregroundStyle(.secondary)
+        if live.appWindow.engaged {
+            HStack {
+                Label(live.appWindow.message, systemImage: "macwindow")
+                    .lineLimit(2).foregroundStyle(live.appWindow.ready ? Ink.accent : .secondary)
+                Spacer()
+                if live.appWindow.opening == nil {
+                    Button("Release window") { live.appWindow.clear(studio) }
+                        .controlSize(.small)
+                        .disabled(studio.launching)
+                }
+            }.font(.callout)
+        }
         if expanded && live.windowEnabled {
             if let preview = observation.preview {
                 HStack(alignment: .top, spacing: 10) {

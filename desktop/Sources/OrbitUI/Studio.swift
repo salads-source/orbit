@@ -487,6 +487,7 @@ public final class Studio {
     func apply(_ next: Snapshot) {
         speakCompleted(next)
         snapshot = next
+        live.appWindow.reconcile(self)
         arrows.reconcile(self)
         if let review = inquiry,
             review.directSource.map({ reviewedResult($0) == nil }) == true

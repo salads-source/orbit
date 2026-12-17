@@ -353,7 +353,9 @@ extension Studio {
         switch command {
         case "stop listening", "cancel dictation": arrows.stop(self); cancelVoice()
         case "finish workspace", "finish this workspace":
-            if let task = commandAgent, task.awaitingInstruction == true {
+            if live.appWindow.engaged && live.appWindow.opening == nil {
+                live.appWindow.clear(self)
+            } else if let task = commandAgent, task.awaitingInstruction == true {
                 control(.finishWorkspace, task.id)
             } else {
                 notify("There’s no verified workspace waiting for a follow-up.")
@@ -775,6 +777,7 @@ extension Studio {
             }
             guard !emergency, previous == cancellationGeneration, revision == policyRevision,
                 connection == .online,
+                live.appWindow.valid(route, in: self),
                 batch?.authorized(self) ?? true,
                 local && route == nil || context == CommandScope(self, route: route),
                 !preferences.localOnly
@@ -793,6 +796,7 @@ extension Studio {
             }
             if previous != cancellationGeneration || revision != policyRevision
                 || context.liveID != live.id
+                || !live.appWindow.valid(route, in: self)
                 || batch?.authorized(self) == false
                 || (usesScrollPermission && scrollEpoch != quickScrollEpoch)
                 || preferences.localOnly
@@ -812,7 +816,11 @@ extension Studio {
                 displayTitles[id] = display.title
             }
             live.track(id, session: context.liveID)
+            live.appWindow.clear(self)
             registerWorkspace(id, scope: scope, request: request)
+            if localAppLaunch, batch == nil, !local, let route {
+                live.appWindow.remember(route, task: id, in: self)
+            }
             if let batch { destinationStarted(id, in: batch) }
             if route != nil && !local && !offlineDemo {
                 automaticTasks[id] = ContinuationAuthority(context)
