@@ -264,6 +264,7 @@ class Controller:
                 # messages and reverse native replies while waiting on those calls.
                 if req.method in {
                     "learn",
+                    "current_tab",
                     "file_prepare",
                     "file_checkpoint",
                     "file_commit",
@@ -284,6 +285,10 @@ class Controller:
                     job = asyncio.create_task(self.respond(session, req))
                     pending.add(job)
                     job.add_done_callback(pending.discard)
+                    if req.method == "current_tab":
+                        # Register the gesture before accepting a coalesced
+                        # pause or cancellation. No browser I/O is awaited.
+                        await asyncio.sleep(0)
                 else:
                     await self.respond(session, req)
         except (ValueError, ConnectionError, TimeoutError):

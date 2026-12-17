@@ -1,5 +1,37 @@
 {
   "$defs": {
+    "Access": {
+      "additionalProperties": false,
+      "description": "Display-only status. A grant is always checked inside the browser.",
+      "properties": {
+        "current": {
+          "title": "Current",
+          "type": "boolean"
+        },
+        "open_sites": {
+          "title": "Open Sites",
+          "type": "boolean"
+        },
+        "type": {
+          "const": "access",
+          "title": "Type",
+          "type": "string"
+        },
+        "version": {
+          "const": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "type",
+        "current",
+        "open_sites"
+      ],
+      "title": "Access",
+      "type": "object"
+    },
     "Assigned": {
       "additionalProperties": false,
       "properties": {
@@ -81,6 +113,62 @@
         "origin"
       ],
       "title": "Binding",
+      "type": "object"
+    },
+    "BrowserReceipt": {
+      "additionalProperties": false,
+      "description": "Transient evidence. Match it to a fresh filtered frame before journalling success.",
+      "properties": {
+        "detail": {
+          "maxLength": 2048,
+          "title": "Detail",
+          "type": "string"
+        },
+        "element": {
+          "anyOf": [
+            {
+              "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,60}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Element"
+        },
+        "fingerprint": {
+          "pattern": "^[0-9a-f]{32}$",
+          "title": "Fingerprint",
+          "type": "string"
+        },
+        "generation": {
+          "minimum": 1,
+          "title": "Generation",
+          "type": "integer"
+        },
+        "removed": {
+          "default": false,
+          "title": "Removed",
+          "type": "boolean"
+        },
+        "verified": {
+          "enum": [
+            "VERIFIED",
+            "FAILED",
+            "INCONCLUSIVE"
+          ],
+          "title": "Verified",
+          "type": "string"
+        }
+      },
+      "required": [
+        "verified",
+        "detail",
+        "generation",
+        "fingerprint"
+      ],
+      "title": "BrowserReceipt",
       "type": "object"
     },
     "Element": {
@@ -174,6 +262,19 @@
           "title": "Browser Id",
           "type": "string"
         },
+        "extension_version": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]{1,5}(\\.[0-9]{1,5}){0,3}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Extension Version"
+        },
         "type": {
           "const": "hello",
           "title": "Type",
@@ -191,6 +292,40 @@
         "browser_id"
       ],
       "title": "Hello",
+      "type": "object"
+    },
+    "Interrupted": {
+      "additionalProperties": false,
+      "description": "A retained tab is locked until the user starts work or explicitly resumes.",
+      "properties": {
+        "binding_id": {
+          "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+          "title": "Binding Id",
+          "type": "string"
+        },
+        "intervention_id": {
+          "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+          "title": "Intervention Id",
+          "type": "string"
+        },
+        "type": {
+          "const": "interrupted",
+          "title": "Type",
+          "type": "string"
+        },
+        "version": {
+          "const": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "type",
+        "binding_id",
+        "intervention_id"
+      ],
+      "title": "Interrupted",
       "type": "object"
     },
     "RawView": {
@@ -383,6 +518,9 @@
               "$ref": "#/$defs/RawView"
             },
             {
+              "$ref": "#/$defs/BrowserReceipt"
+            },
+            {
               "$ref": "#/$defs/Receipt"
             },
             {
@@ -421,14 +559,144 @@
       ],
       "title": "Result",
       "type": "object"
+    },
+    "Selected": {
+      "additionalProperties": false,
+      "maxProperties": 5,
+      "not": {
+        "required": [
+          "error",
+          "selection_id"
+        ]
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "binding": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "required": [
+            "binding"
+          ]
+        },
+        {
+          "properties": {
+            "binding_id": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "required": [
+            "binding_id"
+          ]
+        },
+        {
+          "properties": {
+            "error": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "required": [
+            "error"
+          ]
+        }
+      ],
+      "properties": {
+        "binding": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Binding"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "binding_id": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Binding Id"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "enum": [
+                "disabled",
+                "unavailable",
+                "changed",
+                "restricted"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Error"
+        },
+        "request_id": {
+          "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+          "title": "Request Id",
+          "type": "string"
+        },
+        "selection_id": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Selection Id"
+        },
+        "type": {
+          "const": "selected",
+          "title": "Type",
+          "type": "string"
+        },
+        "version": {
+          "const": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "type",
+        "request_id"
+      ],
+      "title": "Selected",
+      "type": "object"
     }
   },
   "discriminator": {
     "mapping": {
+      "access": "#/$defs/Access",
       "assigned": "#/$defs/Assigned",
       "hello": "#/$defs/Hello",
+      "interrupted": "#/$defs/Interrupted",
       "released": "#/$defs/Released",
-      "result": "#/$defs/Result"
+      "result": "#/$defs/Result",
+      "selected": "#/$defs/Selected"
     },
     "propertyName": "type"
   },
@@ -437,13 +705,22 @@
       "$ref": "#/$defs/Hello"
     },
     {
+      "$ref": "#/$defs/Access"
+    },
+    {
       "$ref": "#/$defs/Assigned"
     },
     {
       "$ref": "#/$defs/Released"
     },
     {
+      "$ref": "#/$defs/Interrupted"
+    },
+    {
       "$ref": "#/$defs/Result"
+    },
+    {
+      "$ref": "#/$defs/Selected"
     }
   ]
 }

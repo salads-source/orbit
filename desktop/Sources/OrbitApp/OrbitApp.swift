@@ -56,7 +56,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !studio.preferences.onboarded {
             windows.show(.onboarding)
         } else {
-            windows.show(studio.preferences.showCommandOnLaunch ? .command : .workspace)
+            let bar =
+                studio.preferences.showCommandOnLaunch || CommandLine.arguments.contains("--command")
+            windows.show(bar ? .command : .workspace)
         }
         Task { await studio.connect() }
     }
@@ -64,6 +66,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidHide(_ notification: Notification) { studio.cancelVoice() }
 
     private func monitorSession() {
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(frontChanged),
+            name: NSWorkspace.didActivateApplicationNotification, object: nil)
         for name in [
             NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
             NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.willPowerOffNotification,
@@ -80,6 +85,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func lockCredentials(_ notification: Notification) { studio.lockCredentials() }
+    @objc private func frontChanged(_ notification: Notification) { studio.foregroundChanged() }
 
     func applicationDidBecomeActive(_ notification: Notification) {
         if testDirectory == nil { shortcuts.refreshEscapeMonitor() }
@@ -166,10 +172,15 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func observeActivity() {
         withObservationTracking {
             let live = studio.active.contains { $0.livePreview == true }
-            let title = live ? Brand.name + " · Live preview running" : Brand.name
+            let listening = studio.microphoneActive
+            let title =
+                listening
+                ? Brand.name + " · Microphone on"
+                : live ? Brand.name + " · Live preview running" : Brand.name
             if statusItem?.button?.toolTip != title {
                 statusItem?.button?.image = NSImage(
-                    systemSymbolName: live ? "eye.circle.fill" : "circle.dotted.circle",
+                    systemSymbolName: listening
+                        ? "mic.fill" : live ? "eye.circle.fill" : "circle.dotted.circle",
                     accessibilityDescription: title)
                 statusItem?.button?.toolTip = title
             }
@@ -184,8 +195,16 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(item("Command Bar", #selector(openBar), "", "rectangle.and.pencil.and.ellipsis"))
         menu.addItem(
             item(
-                studio.microphoneActive ? "Finish Dictation" : "Start Voice Interaction",
-                #selector(toggleVoice), "", studio.microphoneActive ? "stop.fill" : "mic"))
+                studio.listeningContinuously
+                    ? "Stop Listening"
+                    : studio.microphoneActive ? "Finish Dictation" : "Start Voice Interaction",
+                #selector(toggleVoice), "",
+                studio.microphoneActive || studio.listeningContinuously ? "stop.fill" : "mic"))
+        if !studio.listeningContinuously {
+            let listen = item("Listen Continuously", #selector(toggleSession), "", "waveform.circle")
+            listen.isEnabled = studio.canDispatch && !studio.microphoneActive
+            menu.addItem(listen)
+        }
         if studio.isSpeaking {
             menu.addItem(item("Interrupt Speech", #selector(silence), "", "speaker.slash"))
         }
@@ -207,6 +226,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func toggleVoice() { studio.talk() }
+    @objc private func toggleSession() { studio.toggleVoiceSession() }
     @objc private func silence() { studio.cancelVoice() }
     @objc private func openWorkspace() { windows.show(.workspace) }
     @objc private func about() { studio.settings(.about) }

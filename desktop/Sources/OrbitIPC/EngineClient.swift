@@ -222,8 +222,11 @@ public actor EngineClient {
     ) async throws -> R {
         guard authenticated else { throw IPCError.offline }
         if stopped
-            && ["start", "resume", "approve", "followup", "bind_value", "learn", "play_workflow"]
-                .contains(method)
+            && [
+                "start", "current_tab", "resume", "approve", "followup", "bind_value", "learn",
+                "play_workflow",
+            ]
+            .contains(method)
         {
             throw IPCError.rejected(409, "Emergency stop is on.")
         }

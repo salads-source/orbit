@@ -24,6 +24,8 @@ import OrbitUI
         else {
             throw UserIssue("Setup window is unavailable.")
         }
+        root.layoutSubtreeIfNeeded()
+        root.displayIfNeeded()
         guard let bounds = studio.setupBounds[identifier], !bounds.isEmpty,
             bounds.height < 60, bounds.width < 280
         else {
@@ -47,8 +49,12 @@ import OrbitUI
         }
         // SwiftUI's global space includes the title bar. AppKit measures
         // event positions from the lower-left of the window.
-        NSApp.postEvent(try event(.leftMouseDown), atStart: false)
-        NSApp.postEvent(try event(.leftMouseUp), atStart: false)
+        // Place a matched pair at the front of this test instance's queue
+        // so a pending window update cannot split the down and up events.
+        let down = try event(.leftMouseDown)
+        let up = try event(.leftMouseUp)
+        NSApp.postEvent(up, atStart: true)
+        NSApp.postEvent(down, atStart: true)
     }
 
     func inspectCommand(_ window: NSWindow) throws {

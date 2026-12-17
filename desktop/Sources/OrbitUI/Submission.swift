@@ -5,8 +5,78 @@ import OrbitCore
 import OrbitIPC
 import UniformTypeIdentifiers
 
+enum TabUsage {
+    case ready, starting, unavailable, restricted
+    case occupied(Agent)
+
+    var label: String {
+        switch self {
+        case .ready: return "Ready"
+        case .starting: return "Starting"
+        case .unavailable: return "Unavailable"
+        case .restricted: return "Restricted"
+        case .occupied(let task):
+            if task.state == .paused || task.requiresRestart == true { return "Paused" }
+            if task.confirmation != nil { return "Needs approval" }
+            return task.state == .waitingForUser ? "Needs review" : "In use"
+        }
+    }
+
+    var issue: String? {
+        switch self {
+        case .ready: nil
+        case .occupied, .starting: "This tab is in use. Choose “Inspect” in Orbit’s Chrome pane."
+        case .restricted: "Check Chrome and website restrictions in Privacy."
+        case .unavailable: "This Chrome assignment changed. Check the assigned tabs and choose again."
+        }
+    }
+}
+
 extension Studio {
+    func assignedTab(_ target: String) -> TabBinding? {
+        guard snapshot.browserConnected, target.hasPrefix("chrome:") else { return nil }
+        let matches = snapshot.bindings.filter { $0.target == target }
+        return matches.count == 1 ? matches.first : nil
+    }
+
+    func tabUsage(_ tab: TabBinding) -> TabUsage {
+        guard assignedTab(tab.target) == tab else { return .unavailable }
+        // Paused agents and pending approvals still own their tab. Do not use
+        // the dashboard's active count to decide whether a tab can be reused.
+        if let owner = snapshot.tasks.first(where: { $0.target == tab.target && !$0.state.isTerminal }) {
+            return .occupied(owner)
+        }
+        if awaitingSnapshot.contains(where: { taskTabs[$0]?.target == tab.target }) {
+            return .starting
+        }
+        if preferences.excludesChrome
+            || (!preferences.sites.isEmpty && !preferences.sites.contains(tab.origin))
+        {
+            return .restricted
+        }
+        return .ready
+    }
+
+    func currentTab(for task: Agent) -> TabBinding? {
+        guard let tab = taskTabs[task.id], assignedTab(task.target) == tab else { return nil }
+        return tab
+    }
+
+    func reusableTab(for task: Agent) -> TabBinding? {
+        guard task.state.isTerminal, let tab = currentTab(for: task),
+            case .ready = tabUsage(tab)
+        else { return nil }
+        return tab
+    }
+
+    func inspectOwner(_ tab: TabBinding) {
+        guard case .occupied(let task) = tabUsage(tab) else { return }
+        selected = task.id
+        open(.agents)
+    }
+
     public var supportedModes: [Mode] {
+        if target == "automatic" { return [.dryRun, .guide, .background, .companion, .autonomous] }
         if target.hasPrefix("display:") { return [.dryRun, .guide] }
         if target.hasPrefix("native:") { return [.dryRun, .guide, .background, .companion] }
         if target.hasPrefix("chrome:") { return [.dryRun, .guide, .background] }
@@ -18,6 +88,7 @@ extension Studio {
     }
 
     func selectTarget(_ value: String) {
+        if target != value { endCommandEntry() }
         target = value
         adjustMode()
         present(.resizeCommand)
@@ -55,12 +126,18 @@ extension Studio {
     }
 
     func targetName(_ id: String, task: Agent? = nil) -> String {
+        if id == "automatic" { return "Automatic" }
         if id == "demo" { return "Offline demo" }
         if id.hasPrefix("display:") {
             if let task { return displayTitles[task.id] ?? id }
             return displaySelection?.title ?? "Choose displays"
         }
-        if id == "web" { return task?.preview?["origin"]?.string ?? "Isolated browser" }
+        if id == "web" {
+            if let task {
+                return task.preview?["origin"]?.string ?? activeScopes[task.id] ?? "Isolated browser"
+            }
+            return Self.webOrigin(address) ?? "Isolated browser"
+        }
         if id == "chrome" || id.hasPrefix("chrome:") {
             if let binding = snapshot.bindings.first(where: { $0.target == id }) {
                 return "\(binding.origin) · Tab \(binding.tabId)"
@@ -75,12 +152,12 @@ extension Studio {
         guard task.target.hasPrefix("chrome:") else {
             return "Check what changed before starting a new task. Request only the remaining work."
         }
-        if snapshot.bindings.contains(where: { $0.target == task.target }) {
+        if currentTab(for: task) != nil {
             return
-                "Check the tab and cancel this task. Choose “Use tab” to start a new task for any remaining work."
+                "Check the tab, then cancel this task. Start a new task for any remaining work. You don’t need to assign the tab again."
         }
         return
-            "Check the tab for changes. Assign it again in the Orbit extension, then choose “Use tab” for a new task."
+            "Check the intended tab. Use Automatic for a fresh command there, or assign it in the extension. Ask only for the remaining steps."
     }
 
     static func webOrigin(_ url: String) -> String? {
@@ -98,7 +175,7 @@ extension Studio {
         return result.string
     }
 
-    func scope(_ target: String) throws -> String {
+    func scope(_ target: String, route: ResolvedCommand? = nil) throws -> String {
         guard !damagedPreferences else {
             throw UserIssue("Restore privacy settings in Storage before granting new access.")
         }
@@ -115,12 +192,13 @@ extension Studio {
             guard !preferences.excludesChrome else {
                 throw UserIssue("Chrome is excluded in Privacy. Assigned tabs cannot be observed.")
             }
-            guard let binding = snapshot.bindings.first(where: { $0.target == target }) else {
+            guard let binding = assignedTab(target) else {
                 throw UserIssue("This Chrome tab is no longer assigned. Assign it again in Chrome.")
             }
+            if let reason = tabUsage(binding).issue { throw UserIssue(reason) }
             origin = binding.origin
         } else if target.hasPrefix("native:") {
-            guard let bundle = nativeApp, "native:" + bundle == target,
+            guard let bundle = route?.native?.bundle ?? nativeApp, "native:" + bundle == target,
                 !preferences.excludedApps.contains(bundle), bundle != Brand.bundleIdentifier
             else { throw UserIssue("Choose a permitted application.") }
             if preferences.masks.contains(where: { key, value in
@@ -139,7 +217,7 @@ extension Studio {
                 throw UserIssue("Use an assigned Chrome tab to preserve your website restrictions.")
             }
             return target
-        } else if target == "web", let site = Self.webOrigin(address) {
+        } else if target == "web", let site = Self.webOrigin(route?.url ?? address) {
             origin = site
         } else {
             throw UserIssue("Enter an HTTP or HTTPS URL without credentials, a query or a fragment.")
@@ -167,6 +245,7 @@ extension Studio {
     }
 
     var remoteTarget: String {
+        if let route = pendingRemote?.route { return route.title }
         if let followup, let assigned = snapshot.tasks.first(where: { $0.id == followup }) {
             return targetName(assigned.target, task: assigned)
         }
@@ -174,11 +253,15 @@ extension Studio {
     }
 
     var remoteImages: Bool {
-        if let followup { return runPolicy[followup]?.shareImage == true }
+        if let id = pendingRemote?.followup ?? followup { return runPolicy[id]?.shareImage == true }
         return preferences.shareImage
     }
 
     var remoteRecipients: [String] {
+        pendingRemote?.endpoints ?? recipients(for: followup)
+    }
+
+    func recipients(for followup: String?) -> [String] {
         if let followup { return remoteEndpoints[followup] ?? [] }
         let selected = [preferences.provider, preferences.decision].compactMap { $0 }
         return selected.compactMap { kind -> String? in
@@ -206,6 +289,13 @@ extension Studio {
         struct Forget: Encodable, Sendable { let id: String }
         for task in snapshot.tasks {
             guard let saved = activeScopes[task.id] else { continue }
+            if let origins = runPolicy[task.id]?.allowedOrigins, origins.count > 1,
+                scope == nil || scope.map(origins.contains) == true
+            {
+                // Avoid silently applying a mask for one candidate to another.
+                control(.revoke, task.id)
+                continue
+            }
             let matching = scope == nil || saved == scope
             let differentProjection =
                 !matching
@@ -257,14 +347,23 @@ extension Studio {
     }
 
     func controlPhrase(_ phrase: String) -> Bool {
-        let command = phrase.lowercased().trimmingCharacters(
-            in: .punctuationCharacters.union(.whitespacesAndNewlines))
+        guard let command = CommandIntent.control(phrase) else { return false }
         switch command {
+        case "stop listening", "cancel dictation": cancelVoice()
+        case "finish workspace", "finish this workspace":
+            if let task = commandAgent, task.awaitingInstruction == true {
+                control(.finishWorkspace, task.id)
+            } else {
+                notify("There’s no verified workspace waiting for a follow-up.")
+            }
         case "stop", "stop all", "emergency stop": emergencyStop()
         case "pause all": pauseAll()
         case "pause", "continue", "resume", "cancel":
             let task = commandAgent ?? inspected
-            guard let task, !task.state.isTerminal else { return false }
+            guard let task, !task.state.isTerminal else {
+                notify("There’s no active task to \(command).")
+                return true
+            }
             control(command == "pause" ? .pause : command == "cancel" ? .cancel : .resume, task.id)
         default: return false
         }
@@ -284,6 +383,8 @@ extension Studio {
                 : demo ? "Search for Orbit" : draft.trimmingCharacters(in: .whitespacesAndNewlines)
         if !local && controlPhrase(goal) { draft = ""; return }
         guard canDispatch, !goal.isEmpty else { return }
+        routePreview = nil
+        problem = nil
         guard goal.unicodeScalars.count <= 4096 else {
             problem = "Use up to 4,096 characters for the instruction."
             return
@@ -296,11 +397,44 @@ extension Studio {
             problem = "This task can’t accept a follow-up. Check the target before starting a new task."
             return
         }
+        if !allowRemote && pendingRemote != nil { return }
+        let send: @MainActor (ResolvedCommand?) -> Void = { [self] route in
+            submitPrepared(
+                route: route, goal: local ? goal : route?.goal ?? goal,
+                allowRemote: allowRemote, demo: demo, executeDemo: executeDemo,
+                localPreview: localPreview, livePreview: livePreview)
+        }
+        if target == "automatic", !demo, followup == nil, !allowRemote {
+            prepareAutomatic(
+                goal: goal, localPreview: localPreview, livePreview: livePreview, send: send)
+        } else {
+            send(allowRemote ? pendingRemote?.route : nil)
+            if !launching && pendingRemote == nil { cancelTabSelection() }
+        }
+    }
+
+    private func submitPrepared(
+        route: ResolvedCommand?, goal: String, allowRemote: Bool, demo: Bool,
+        executeDemo: Bool, localPreview: Bool, livePreview: Bool
+    ) {
+        let local = demo || localPreview || livePreview
+        let offlineDemo = route?.target == "demo"
+        let selectedTarget = demo ? "demo" : route?.target ?? target
+        let context = CommandScope(self, route: route)
+        if !demo && (local || context.followup == nil) && selectedTarget.hasPrefix("chrome:") {
+            guard let tab = assignedTab(selectedTarget), route == nil || route?.binding == tab else {
+                problem = "This Chrome tab is no longer assigned. Assign it again in Chrome."
+                return
+            }
+            if let reason = tabUsage(tab).issue {
+                problem = reason
+                return
+            }
+        }
         if !local && followup == nil && target.hasPrefix("display:") && !remoteRecipients.isEmpty {
             problem = "Display observation requires a local planner and local decision model."
             return
         }
-        let context = CommandScope(self)
         if allowRemote {
             let approved = pendingRemote
             pendingRemote = nil
@@ -309,7 +443,7 @@ extension Studio {
                 problem = "The task changed. Review the instruction and destination again."
                 return
             }
-        } else if !local && !remoteRecipients.isEmpty {
+        } else if !local && !offlineDemo && !context.endpoints.isEmpty {
             guard !preferences.localOnly else {
                 problem = "Local-only mode is on. Choose a local provider in Models."
                 return
@@ -318,11 +452,11 @@ extension Studio {
             confirmRemote = true
             return
         }
-        if let id = followup, !local {
+        if let id = context.followup, !local {
             launching = true
             run { [self] in
                 defer { launching = false }
-                guard context == CommandScope(self), !emergency, !followupUnavailable else {
+                guard context == CommandScope(self, route: route), !emergency, canContinueTask(id) else {
                     throw CancellationError()
                 }
                 let token = prepareReissue(id)
@@ -335,21 +469,26 @@ extension Studio {
             return
         }
         let settings = preferences
-        let target = demo ? "demo" : target
-        let mode = livePreview ? Mode.guide : local ? (executeDemo ? Mode.autonomous : .dryRun) : mode
-        let url = target == "web" ? address : nil
+        let target = selectedTarget
+        let mode =
+            livePreview
+            ? Mode.guide : local ? (executeDemo ? Mode.autonomous : .dryRun) : route?.mode ?? mode
+        let url = target == "web" ? route?.url ?? address : nil
         let expected = verifyText.trimmingCharacters(in: .whitespacesAndNewlines)
         if !local && expected.unicodeScalars.count > 256 {
             problem = "Use up to 256 characters for the final text check."
             return
         }
-        let chosen = nativeSelection
+        let chosen = route?.native ?? nativeSelection
         let display = target.hasPrefix("display:") ? displaySelection : nil
         let previous = cancellationGeneration
         let revision = policyRevision
         launching = true
         run { [self] in
-            defer { launching = false }
+            defer {
+                launching = false
+                if route != nil { cancelTabSelection() }
+            }
             if target.hasPrefix("native:") {
                 guard let chosen, target == "native:" + chosen.bundle, AXIsProcessTrusted() else {
                     throw UserIssue("Choose an application and allow Accessibility in Permissions.")
@@ -370,12 +509,16 @@ extension Studio {
                     throw UserIssue("Display capture supports Guide and Dry run only.")
                 }
             }
-            let scope = try scope(target)
-            let policy = policy(target: target, scope: scope)
+            var scope = try scope(target, route: route)
+            var policy = policy(target: target, scope: scope)
+            if let alternate = route?.wwwAlias {
+                guard let url, permittedAlias(url) == alternate else { throw CancellationError() }
+                policy.allowedOrigins.append(alternate)
+            }
             guard (url?.unicodeScalars.count ?? 0) <= 2048 else {
                 throw UserIssue("Use up to 2,048 characters for the starting URL.")
             }
-            if !local {
+            if !local && !offlineDemo {
                 try checkFixtureProvider(settings.provider)
                 if let decision = settings.decision { try checkFixtureProvider(decision) }
             }
@@ -385,6 +528,13 @@ extension Studio {
                 readOnly: livePreview || display != nil || (!demo && settings.readOnly),
                 ttlSeconds: settings.ttlMinutes * 60)
             request.livePreview = livePreview
+            request.openOnly = route?.openOnly == true && !local
+            request.keepReady =
+                settings.keepWebsiteReady && route?.target == "web"
+                && mode == .autonomous && !local && expected.isEmpty && route?.openInChrome == false
+            request.allowWwwRedirect = route?.wwwAlias != nil && route?.openInChrome != true
+            request.launchIfNeeded = route?.launchIfNeeded == true && !local
+            request.selectionId = route?.selectionID
             if !local {
                 if !expected.isEmpty {
                     request.verifyText = expected
@@ -402,20 +552,49 @@ extension Studio {
             request.maxTokens = settings.maxTokens
             request.maxRetries = settings.maxRetries
             request = try await ProviderAccess.configure(
-                request, settings: settings, offline: local, credentials: credentials
+                request, settings: settings, offline: local || offlineDemo, credentials: credentials
             ) {
                 !emergency && previous == cancellationGeneration && revision == policyRevision
-                    && connection == .online && (local || context == CommandScope(self))
+                    && connection == .online
+                    && ((local && route == nil) || context == CommandScope(self, route: route))
             }
             let selected = request.provider
+            var binding = context.tab
+            if route?.openInChrome == true {
+                // A new signed-in tab has a real network effect. Create it
+                // exactly once, after validating the provider and consent.
+                guard let url, !local, mode == .background, !request.readOnly,
+                    !preferences.excludesChrome,
+                    preferences.openSitesInChrome, try permittedSite(url) == scope,
+                    context == CommandScope(self, route: route)
+                else { throw CancellationError() }
+                let (tab, pin) = try await bindChrome(allowed: policy.allowedOrigins, opening: url)
+                request.selectionId = pin
+                guard policy.allowedOrigins.contains(tab.origin) else {
+                    throw UserIssue("The new tab left the requested website.")
+                }
+                scope = tab.origin
+                request.target = tab.target
+                request.policy.allowedTargets = [tab.target]
+                request.policy.allowedOrigins = [scope]
+                request.url = nil
+                binding = tab
+            }
+            if request.target.hasPrefix("chrome:") {
+                guard let tab = binding, tab.target == request.target, case .ready = tabUsage(tab) else {
+                    throw UserIssue("This tab is no longer available. Check the assignment in Chrome.")
+                }
+            }
             guard !emergency, previous == cancellationGeneration, revision == policyRevision,
-                connection == .online, local || context == CommandScope(self),
+                connection == .online,
+                local && route == nil || context == CommandScope(self, route: route),
                 !preferences.localOnly
                     || (!selected.allowRemote && request.decision?.allowRemote != true)
             else {
                 throw CancellationError()
             }
             let id = try await client.create(request)
+            if provisionalTab?.target == request.target { provisionalTab = nil }
             if previous != cancellationGeneration || revision != policyRevision
                 || preferences.localOnly
                     && (selected.allowRemote || request.decision?.allowRemote == true)
@@ -433,6 +612,9 @@ extension Studio {
                 displayTitles[id] = display.title
             }
             registerWorkspace(id, scope: scope, request: request)
+            if route != nil && !local && !offlineDemo {
+                automaticTasks[id] = ContinuationAuthority(context)
+            }
             if localPreview || livePreview {
                 open(.privacy)
             } else if demo {
@@ -450,9 +632,14 @@ extension Studio {
     func registerWorkspace(_ id: String, scope: String, request: Start) {
         let published = snapshot.tasks.first { $0.id == id }
         if published == nil { awaitingSnapshot.insert(id) }
+        if taskTabs[id] == nil { taskTabs[id] = assignedTab(request.target) }
         selected = id
         activeCommand = id
         activeScopes[id] = scope
+        if request.allowWwwRedirect {
+            pendingLandings[id] = request.policy.allowedOrigins
+            if let published { pinLanding(published) }
+        }
         recipients[id] = [request.provider, request.decision].compactMap { config in
             guard let config else { return nil }
             if config.kind == .mock || config.kind == .apple { return config.kind.title }
@@ -475,7 +662,11 @@ extension Studio {
     // Preserve an open draft if a grant ends. It must never silently become a new task.
     var followupUnavailable: Bool {
         guard let followup else { return false }
-        return snapshot.tasks.first(where: { $0.id == followup })?.canFollowUp != true
+        return !canContinueTask(followup)
+    }
+
+    func canContinueTask(_ id: String) -> Bool {
+        snapshot.tasks.first(where: { $0.id == id })?.canFollowUp == true
     }
 
     func beginFollowup(_ task: Agent) {

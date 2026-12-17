@@ -117,6 +117,20 @@ A separate [loopback transport test](../engine/tests/test_streaming_child.py) la
 
 ## Accounting and verification
 
+### Ordered requests
+
+For a short instruction to replace a named field and click one or more named controls, the [sequence recogniser](../engine/src/orbit/planner/sequence.py) compares the user’s words, verified history and the latest filtered page. A changed field, repeated label, unsupported clause or ambiguous instruction leaves the normal planner in charge. A match gives the planner a step number. OpenAI structured output also restricts proposed changes to the next verb and current element ID. The full user instruction, permitted observation and read, clarify and finish options remain available. Orbit independently checks the proposed verb, value and target against the current step. A premature finish on an identifiable unfinished step pauses the request. Every change still needs user review and fresh verification.
+
+### Repeat the London check
+
+`make rehearse-openai` is free and runs locally. It starts a temporary engine and an empty Chrome for Testing profile with the extension, then plays a scripted Responses conversation over loopback. The [Swift driver](../desktop/Tests/OrbitOpenAICheck) accepts only three exact proposals on the intercepted test site. It checks the origin, tab, verb, visible label, replacement value and current control ID. A [separate browser witness](../engine/tests/desktop_london.py) checks the input, both clicks and the delayed text change, plus the second window’s focus, contents and field value. The second window never becomes an agent target.
+
+**Paid test, explicit opt-in only.** After checking your provider account and [standard rates](https://developers.openai.com/api/docs/models/gpt-5.4-mini), use `desktop/scripts/swift.sh run OrbitOpenAICheck --approve-three-paid-openai-steps` only if you intend to spend API credit. This is a developer executable. Normal app startup, default tests, CI and packaging never invoke it. macOS can ask you to authorise this helper separately. It uses Orbit’s Keychain interface for its existing OpenAI account. Never pass a key on the command line.
+
+The paid check requires the approved official OpenAI destination, the selected GPT-5.4 mini profile, cloud modelling enabled and writable access to the synthetic site. The model and rates are pinned only for this bounded experiment. It sends a fixed goal, filtered synthetic text and verified action history. It requests no screenshots, has no decision model and allows up to three steps with no automatic retries. A local text assertion ends the run. The task’s USD 0.10 estimated threshold uses USD 0.75 per million input and USD 4.50 per million output tokens. It cannot enforce a provider-side billing limit. The helper reports numeric usage and status, never the key or a raw response.
+
+### Offline coverage
+
 The adapter records attempted generation calls, attempted screenshot transmissions, reported input and output tokens, cumulative HTTP generation time and time to the first text delta on streamed requests. A value of zero may mean a provider did not report the metric. The engine accepts `input_usd_per_million` and `output_usd_per_million` within each provider configuration and the optional `max_cost_usd` on the task. Estimates exclude special pricing, taxes and hosting charges. Incomplete or missing usage invalidates the total estimate. When a task has a cost threshold, this also blocks further inference. For compatible servers that support it, enable **Request usage in streams** before setting a threshold.
 
 Run the full gateway and privacy suite after bootstrap from the repository root.
@@ -126,7 +140,7 @@ cd engine
 .venv/bin/pytest -q tests/test_privacy*.py tests/test_provider*.py
 ```
 
-The tests inspect actual HTTP request objects using an in-process test transport, replay fragmented success and failure responses, and run synthetic browser pages through the task loop. They compare the outbound observation to the preview, check opaque pixels, reject stale permissions and verify that seeded private markers stay out of requests and local records. These tests use no live model credentials and spend no inference credits. Live service compatibility, model quality, vendor billing and remote latency remain unverified.
+The tests inspect actual HTTP request objects using an in-process test transport, replay fragmented success and failure responses, and run synthetic browser pages through the task loop. They compare the outbound observation to the preview, check opaque pixels, reject stale permissions and verify that seeded private markers stay out of requests and local records. These offline tests use no live model credentials and spend no inference credits. The separate opt-in provider run is documented in the [implementation log](../IMPLEMENTATION_STATUS.md).
 
 Run the native tests from the repository root with `desktop/scripts/swift.sh test --filter Vendor`. They verify per-provider wire fields, preference persistence, invalid values, rate and limit checks, and pending confirmation invalidation using synthetic settings.
 

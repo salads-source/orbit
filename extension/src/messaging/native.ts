@@ -1,8 +1,10 @@
 import {
   HOST,
+  isCancelCurrent,
   isCommand,
+  isCurrent,
   record,
-  type Command,
+  type Incoming,
   type Outgoing,
 } from "./protocol.js";
 
@@ -12,8 +14,9 @@ export class Connection {
   private cancelOpening?: () => void;
   ready = false;
   constructor(
-    private readonly dispatch: (command: Command) => void,
+    private readonly dispatch: (command: Incoming) => void,
     private readonly lost: () => void,
+    private readonly connected?: () => void,
   ) {}
 
   async connect(browserID: string) {
@@ -57,13 +60,19 @@ export class Connection {
           this.ready = true;
           this.cancelOpening = undefined;
           clearTimeout(timer);
+          this.connected?.();
           resolve();
-        } else if (isCommand(raw)) {
+        } else if (isCommand(raw) || isCurrent(raw) || isCancelCurrent(raw)) {
           this.dispatch(raw);
         } else fail();
       });
       try {
-        port.postMessage({ version: 1, type: "hello", browser_id: browserID });
+        port.postMessage({
+          version: 1,
+          type: "hello",
+          browser_id: browserID,
+          extension_version: chrome.runtime.getManifest().version,
+        });
       } catch {
         fail();
       }

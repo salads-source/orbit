@@ -1,8 +1,39 @@
 # Measured local performance
 
+## Orbit 0.1.5
+
+The [17 December run](benchmarks/results/automatic-macos-arm64.json) began at 05:18 UTC on the same M5 Pro with 48 GiB memory, macOS 26.6.2 arm64, CPython 3.12.14 and Playwright 1.66.0. The benchmark used local synthetic pages in real headless Chromium and deterministic offline decisions. It measured no external inference, public site, microphone or human approval latency.
+
+| Operation | Samples | Median ms | Range ms |
+| --- | ---: | ---: | ---: |
+| Verified search in a fresh private browser | 7 | 470.220 | 468.538–480.565 |
+| Same search including cleanup | 7 | 488.949 | 487.070–499.769 |
+| Three concurrent searches through verification | 4 | 752.972 | 735.466–756.234 |
+| Same batch including cleanup | 4 | 780.620 | 762.503–786.425 |
+| Filter 80 semantic controls | 50 | 4.575 | 4.518–4.932 |
+| Filter and resize a synthetic PNG with supplied OCR | 10 | 41.873 | 41.616–42.194 |
+| Latch stop and cancel three waiting tasks | 5 | 0.043 | 0.038–0.057 |
+| Stop through teardown and journal drain | 5 | 34.516 | 34.264–37.749 |
+
+All 19 timed searches verified, with zero retries, conflicts, model calls or image transmissions. Search took longer than in the previous run. Median time recorded for the browser response went from 88.298 to 197.404 ms for single searches. This build waits for stable evidence of a click before continuing. The small samples do not isolate the cost of each code change.
+
+## Live OpenAI check
+
+On 17 December 2026, a separate, explicitly approved [three-step check](docs/GATEWAY.md#repeat-the-london-check) used GPT-5.4 mini through the official OpenAI Responses API. The [raw numeric record](benchmarks/results/openai-london.json) contains cumulative usage from a single successful run. The Swift developer helper and a disposable profile in Chrome for Testing ran the local Atlas page. No personal Chrome session, microphone or user content was used. The second browser window stayed in front with its original focus and data.
+
+| Verified event | Cumulative input tokens | Cumulative output tokens | Estimated cumulative USD |
+| --- | ---: | ---: | ---: |
+| Field replaced with London | 1,237 | 183 | 0.00175125 |
+| Search clicked once | 2,480 | 282 | 0.00312900 |
+| Load messages clicked once | 3,717 | 374 | 0.00447075 |
+
+The successful task took **7,301.97 ms** through local confirmation of the final text. This includes three real model calls, automatic checks of the exact approved test actions, browser interaction and an artificial 1,350 ms inbox delay. It excludes Keychain access, fixture setup and teardown. The fixture saw one input event, one search click, one form submission and one inbox click. There were no retries or screenshots transmitted. The estimate uses [standard GPT-5.4 mini token rates](https://developers.openai.com/api/docs/models/gpt-5.4-mini) without cache discounts. Earlier interrupted trials incurred separate usage. Complete token totals for those trials were unavailable. No billing statement was accessed.
+
+## Earlier baseline
+
 The [raw run](benchmarks/results/macos-arm64.json) started 16 December 2026 at 18:35 UTC on an Apple M5 Pro with 48 GiB memory, macOS 26.6.2 arm64, CPython 3.12.14 and Playwright 1.66.0. The machine ran its normal desktop environment. Measurements use a monotonic clock and milliseconds. Sample sizes are small. These are observations of this setup, with no latency guarantee.
 
-## Results
+### Results
 
 | Operation | Samples | Median ms | Range ms |
 | --- | ---: | ---: | ---: |
@@ -17,7 +48,7 @@ The [raw run](benchmarks/results/macos-arm64.json) started 16 December 2026 at 1
 
 All 19 timed searches produced the expected result. The separate warm-up took 389.199 ms through completion. No retries, conflicts, model calls or image transmissions occurred in the search runs. The local fixture used the offline Mock provider. There are no synthetic delays to represent model speed. Remote model latency, billing, microphone latency and live desktop capture remain unmeasured.
 
-## Per-task timings
+### Per-task timings
 
 The numbers below are medians of individual tasks within each group. They come from the same local counters shown in Orbit. Work overlaps across agents. Verification also measures its re-observation, which appears in the capture and privacy columns. Do not add the rows together.
 

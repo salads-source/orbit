@@ -32,6 +32,11 @@ test-apple:
 	npm --prefix extension run build
 	$(SWIFT) test -Xswiftc -DORBIT_APPLE_MODEL_TEST --filter 'AppleModelTests|testAppleBackgroundSearch'
 
+.PHONY: rehearse-openai
+rehearse-openai:
+	npm --prefix extension run build
+	$(SWIFT) run OrbitOpenAICheck --rehearse
+
 # Explicit opt-in. Downloads tiny.en to a temporary folder and removes it after the test.
 .PHONY: test-voice test-voice-files
 test-voice:

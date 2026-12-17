@@ -17,6 +17,7 @@ extension Preferences {
         for id in awaitingSnapshot {
             guard let current = activeScopes[id] else { continue }
             if scope == nil || current == scope || current.hasPrefix("display:")
+                || (runPolicy[id]?.allowedOrigins.count ?? 0) > 1
                 || (current.hasPrefix("native:") && scope?.hasPrefix("http") == true)
                 || (current.hasPrefix("native:") && scope?.hasPrefix("display:") == true)
             {
@@ -34,10 +35,13 @@ extension Preferences {
             updateLivePolicies()
         }
         let sitesChanged = previous.sites != preferences.sites
+        let redirectRevoked = previous.allowWwwRedirect && !preferences.allowWwwRedirect
         let excluded = preferences.excludedApps.subtracting(previous.excludedApps)
         let local = !previous.localOnly && preferences.localOnly
         let revokeVisual = previous.allowVisualInput && !preferences.allowVisualInput
-        guard sitesChanged || !excluded.isEmpty || local || revokeVisual else { return }
+        guard sitesChanged || !excluded.isEmpty || local || revokeVisual || redirectRevoked else {
+            return
+        }
         policyRevision += 1
         guard connection == .online else { return }
         revokeUnpublished()
@@ -59,7 +63,10 @@ extension Preferences {
                 let scope = activeScopes[task.id] ?? task.preview?["origin"]?.string ?? ""
                 revoke =
                     (target.hasPrefix("chrome:") && preferences.excludesChrome)
-                    || (sitesChanged && !preferences.sites.contains(scope))
+                    || (redirectRevoked && pendingLandings[task.id] != nil)
+                    || (sitesChanged
+                        && (!preferences.sites.contains(scope)
+                            || (runPolicy[task.id]?.allowedOrigins.count ?? 0) > 1))
             }
             if !task.state.isTerminal {
                 let endpoints = remoteEndpoints[task.id]

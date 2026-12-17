@@ -110,6 +110,30 @@ async def test_one_completed_openai_step_has_exact_usage_and_no_resend(stream: b
         await client.close()
 
 
+@pytest.mark.parametrize("change", ["skip", "wrong_value", "wrong_target", "early_finish"])
+async def test_incompatible_ordered_step_cannot_leave_the_gateway(change: str) -> None:
+    goal = "Replace the search text with Aurora, then click Search"
+    wrong: dict[str, dict[str, Any]] = {
+        "skip": {"action": "click", "target": Target(type="element", id=BUTTON), "value": None},
+        "wrong_value": {"value": "Unauthorized replacement"},
+        "wrong_target": {"target": Target(type="element", id=BUTTON)},
+        "early_finish": {"action": "finish", "value": None, "target": None},
+    }
+    alternate = STEP.model_copy(update=wrong[change])
+
+    def reply(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=response("openai", alternate.model_dump_json()))
+
+    client = Gateway(provider("openai", True), httpx.MockTransport(reply))
+    try:
+        with pytest.raises(ProviderError, match="next requested step") as exc:
+            await client.plan(goal, search_view(), [])
+        assert client.metrics["llm_calls"] == 1
+        assert "Aurora" not in str(exc.value) and "Unauthorized" not in str(exc.value)
+    finally:
+        await client.close()
+
+
 @pytest.mark.parametrize("fault", ["sse", "incomplete", "truncated", "multiple", "refusal"])
 async def test_bad_action_body_cannot_be_retried_as_a_stream(fault: str) -> None:
     def reply(req: httpx.Request) -> httpx.Response:

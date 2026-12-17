@@ -17,6 +17,8 @@ from orbit.ipc.control import Fault
 from orbit.privacy import PrivacyBlocked
 from orbit.providers import ProviderError
 
+FOLLOWUP_SECONDS = 120
+
 
 class Pool:
     def __init__(
@@ -64,12 +66,39 @@ class Pool:
                 t.next_check, self._check_event, t
             )
         preview = t.spec.live_preview and t.state == State.WAITING_FOR_EVENT
+        if t.awaiting_instruction and t.spec.keep_ready and t.state == State.WAITING_FOR_USER:
+            # A verified website turn leaves the page available for one brief
+            # conversational pause. No polling, model call or resource lease.
+            # The original task grant, deadline and budgets still apply.
+            t.idle_timer = asyncio.get_running_loop().call_later(
+                FOLLOWUP_SECONDS, self.finish_workspace, t
+            )
         if preview or (t.state == State.WAITING_FOR_USER and t.proposal and not t.approved):
             self._unwatch(t)
             self._watching[t.id] = asyncio.create_task(self._watch(t))
         if preview or t.state in TERMINAL or t.state in {State.WAITING_FOR_USER, State.PAUSED}:
             self._persist(t)
         self.wake()
+
+    def finish_workspace(self, t: Task) -> bool:
+        if (
+            t.state != State.WAITING_FOR_USER
+            or not t.awaiting_instruction
+            or t.proposal
+            or t.in_flight
+            or t.requires_restart
+            or self.stopped
+        ):
+            return False
+        # Only Runner.finish can mark this condition after verification.
+        result = "Website verified." if t.open_only else t.summary
+        t.clear_startup()
+        t.needs_instruction = False
+        t.move(State.COMPLETED, result)
+        if t.id not in self.active:
+            self._persist(t)
+        self.wake()
+        return True
 
     def _check_event(self, t: Task) -> None:
         t.event_timer = None

@@ -21,6 +21,9 @@ class Native:
         self.capabilities = frozenset(
             {"read", "extract", "wait", "highlight", "click", "type", "select", "scroll"}
         )
+        if spec.mode == "background":
+            # Only the reviewed, stopped application. AppKit must not request activation.
+            self.capabilities |= frozenset({"open_application"})
         if spec.mode in {"dry_run", "companion"}:
             self.capabilities |= frozenset({"open_application", "focus_window", "press"})
             if spec.allow_visual_input:

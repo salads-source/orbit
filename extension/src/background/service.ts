@@ -1,10 +1,19 @@
 import { Session } from "../debugger/session.js";
+import {
+  Foreground,
+  NewTab,
+  SelectionFailure,
+  attachSelection,
+  checkOrigin,
+} from "../debugger/current.js";
 import { Connection } from "../messaging/native.js";
 import {
   isPopup,
   origin,
-  type Command,
+  type Current,
+  type Incoming,
   type Popup,
+  type SelectionMode,
   type Site,
   type Status,
 } from "../messaging/protocol.js";
@@ -14,15 +23,41 @@ const byBinding = new Map<string, Session>();
 const connecting = new Set<number>();
 const closing = new Map<number, Promise<unknown>>();
 const handled = new Set<string>();
+const openings = new Map<string, number>();
 let connectionEpoch = 0;
+const modes = ["current", "openSites"] as const;
+const consent = {
+  current: { key: "useCurrent", enabled: false, epoch: 0, unconfirmed: false },
+  openSites: { key: "openSites", enabled: false, epoch: 0, unconfirmed: false },
+};
+let writes = Promise.resolve();
+const autoConnect = () => consent.current.enabled || consent.openSites.enabled;
+let selection:
+  { id: string; mode: SelectionMode; cancel: () => void } | undefined;
+let reconnecting = false;
+const idleTimers = new Map<Session, ReturnType<typeof setTimeout>>();
 const connection = new Connection(
   (command) => void dispatch(command),
   () => {
     connectionEpoch++;
+    selection?.cancel();
     for (const session of byTab.values()) void revoke(session);
     notifyPopup();
+    if (autoConnect()) void reconnect();
   },
+  reportAccess,
 );
+
+// Display-only metadata. Never enumerate tabs or send URLs to populate the
+// desktop setup pane. Selection always rechecks the live in-memory consent.
+function reportAccess() {
+  if (connection.ready)
+    connection.send({
+      type: "access",
+      current: consent.current.enabled,
+      open_sites: consent.openSites.enabled,
+    });
+}
 let message = "";
 let browserID = "";
 let persist = Promise.resolve();
@@ -31,7 +66,12 @@ let persist = Promise.resolve();
 // debugger usually keep the worker alive. A lost worker cannot prove continuity,
 // so it cleans up prior bindings and requires a fresh assignment.
 const boot = (async () => {
-  const data = await chrome.storage.session.get(["browserID", "bindings"]);
+  const data = await chrome.storage.session.get([
+    "browserID",
+    "bindings",
+    "block_useCurrent",
+    "block_openSites",
+  ]);
   browserID =
     typeof data.browserID === "string" ? data.browserID : crypto.randomUUID();
   if (Array.isArray(data.bindings)) {
@@ -44,7 +84,107 @@ const boot = (async () => {
     }
   }
   await chrome.storage.session.set({ browserID, bindings: [] });
+  const settings = await chrome.storage.local.get(["useCurrent", "openSites"]);
+  for (const grant of Object.values(consent)) {
+    if (data["block_" + grant.key] === true)
+      grant.unconfirmed = (await saveConsent(grant.key, false)) === "unknown";
+    else grant.enabled = settings[grant.key] === true;
+  }
+  if (autoConnect()) void reconnect();
 })();
+
+// A developer update or a short app restart only needs to reconnect the
+// local transport. An earlier target or instruction is never restored.
+async function reconnect() {
+  if (reconnecting) return;
+  reconnecting = true;
+  try {
+    for (const wait of [0, 1000, 2500, 5000, 10000, 20000, 30000]) {
+      if (wait) await new Promise((done) => setTimeout(done, wait));
+      if (!autoConnect() || connection.ready) return;
+      try {
+        await connection.connect(browserID);
+        notifyPopup();
+        return;
+      } catch {
+        /* A stopped Orbit app has no socket. */
+      }
+    }
+  } finally {
+    reconnecting = false;
+  }
+}
+chrome.runtime.onStartup.addListener(() => void boot);
+
+async function saveConsent(
+  key: string,
+  enabled: boolean,
+): Promise<"on" | "off" | "unknown"> {
+  const marker = "block_" + key;
+  // A session marker survives worker restarts while durable storage is faulty.
+  // Never rely on it as proof that a grant is disabled across browser restarts.
+  if (!enabled)
+    await chrome.storage.session.set({ [marker]: true }).catch(() => undefined);
+  try {
+    await chrome.storage.local.set({ [key]: enabled });
+    if ((await chrome.storage.local.get(key))[key] === enabled) {
+      await chrome.storage.session.remove(marker);
+      return enabled ? "on" : "off";
+    }
+  } catch {
+    // Removal can still succeed, e.g. when the write quota is exhausted.
+  }
+  try {
+    await chrome.storage.local.remove(key);
+    if ((await chrome.storage.local.get(key))[key] === undefined) {
+      await chrome.storage.session.remove(marker).catch(() => undefined);
+      return "off";
+    }
+  } catch {
+    // The popup must explicitly show that durable revocation is unconfirmed.
+  }
+  await chrome.storage.session.set({ [marker]: true }).catch(() => undefined);
+  return "unknown";
+}
+
+async function setConsent(mode: SelectionMode, enabled: boolean) {
+  const grant = consent[mode];
+  if (grant.unconfirmed && enabled) return;
+  const epoch = ++grant.epoch;
+  if (!enabled) {
+    grant.enabled = false;
+    reportAccess();
+    if (selection?.mode === mode) selection.cancel();
+    for (const session of byBinding.values())
+      if (session.automatic === mode) void revoke(session);
+  }
+  const writing = writes.then(() => saveConsent(grant.key, enabled));
+  writes = writing.then(
+    () => undefined,
+    () => undefined,
+  );
+  const result = await writing;
+  if (grant.epoch !== epoch) return;
+  grant.unconfirmed = result === "unknown";
+  grant.enabled = result === "on";
+  if (grant.enabled) {
+    if (connection.ready) reportAccess();
+    else await connection.connect(browserID);
+  } else if (enabled)
+    message = "Chrome could not save this permission. It remains off.";
+}
+
+function expireIdle(session: Session) {
+  if (!session.automatic) return;
+  clearTimeout(idleTimers.get(session));
+  idleTimers.set(
+    session,
+    setTimeout(() => {
+      if (session.inUse) expireIdle(session);
+      else void revoke(session);
+    }, 600_000),
+  );
+}
 
 function save(): void {
   persist = persist
@@ -58,9 +198,19 @@ function notifyPopup(): void {
     .catch(() => undefined);
 }
 function status(): Status {
+  const unconfirmed = modes.filter((mode) => consent[mode].unconfirmed);
   return {
     connected: connection.ready,
-    message,
+    current: consent.current.enabled,
+    openSites: consent.openSites.enabled,
+    unconfirmed,
+    message: unconfirmed.length
+      ? "Chrome could not save the change. Orbit blocked access for now. Click the marked setting to turn it off again, or disable this extension before restarting Chrome."
+      : message,
+    kept: [...byBinding.values()].filter((s) => s.keep).map((s) => s.id),
+    paused: [...byBinding.values()]
+      .filter((s) => s.interventionId)
+      .map((s) => s.id),
     ready: [...byBinding.values()].filter((s) => s.mayRecord).map((s) => s.id),
     learning: [...byBinding.values()]
       .filter((s) => s.recording)
@@ -87,6 +237,8 @@ async function badge(tabId: number, active: boolean): Promise<void> {
 async function revoke(session: Session): Promise<void> {
   const { tabId } = session.site;
   if (byTab.get(tabId) !== session) return;
+  clearTimeout(idleTimers.get(session));
+  idleTimers.delete(session);
   byTab.delete(tabId);
   byBinding.delete(session.id);
   const pending = Promise.all([session.close(), badge(tabId, false)]);
@@ -107,7 +259,7 @@ function revokeTab(tabId?: number): void {
   if (session) void revoke(session);
 }
 
-async function assign(site: Site): Promise<void> {
+async function assign(site: Site, keep = false): Promise<void> {
   if (byTab.has(site.tabId) || connecting.has(site.tabId) || byTab.size >= 16)
     throw new Error("Tab unavailable");
   connecting.add(site.tabId);
@@ -116,7 +268,7 @@ async function assign(site: Site): Promise<void> {
     await Promise.all([connection.connect(browserID), closing.get(site.tabId)]);
     if (!connection.ready || epoch !== connectionEpoch || byTab.size >= 16)
       throw new Error("Attachment cancelled");
-    const session = new Session(site, browserID);
+    const session = new Session(site, browserID, keep);
     byTab.set(site.tabId, session);
     byBinding.set(session.id, session);
     try {
@@ -141,10 +293,145 @@ async function assign(site: Site): Promise<void> {
   }
 }
 
-async function dispatch(command: Command): Promise<void> {
+async function selectCurrent(command: Current) {
+  const request = { type: "selected", request_id: command.request_id } as const;
+  const selected = command.selection_id
+    ? { ...request, selection_id: command.selection_id }
+    : request;
+  const mode = command.open_url === undefined ? "current" : "openSites";
+  const grant = consent[mode];
+  if (!grant.enabled || selection) {
+    connection.send({
+      ...request,
+      error: grant.enabled ? "unavailable" : "disabled",
+    });
+    return;
+  }
+  // Always keep new-tab IDs until expiry, even if unrelated high-volume
+  // reads roll over the general deduplication buffer.
+  if (command.open_url !== undefined) {
+    const now = Date.now();
+    for (const [id, expires] of openings)
+      if (expires <= now) openings.delete(id);
+    if (openings.has(command.request_id)) return;
+    if (openings.size >= 512 || byTab.size >= 16) {
+      connection.send({ ...request, error: "unavailable" });
+      return;
+    }
+    openings.set(command.request_id, command.deadline_ms);
+  }
+  const epoch = connectionEpoch;
+  const consentEpoch = grant.epoch;
+  let candidate: Session | undefined;
+  let pending: number | undefined;
+  const attempt = {
+    id: command.request_id,
+    mode,
+    cancel() {
+      if (selection !== attempt) return;
+      selection = undefined;
+      if (candidate && !candidate.published) void revoke(candidate);
+    },
+  } as const;
+  const valid = () =>
+    selection === attempt &&
+    connection.ready &&
+    grant.enabled &&
+    grant.epoch === consentEpoch &&
+    connectionEpoch === epoch &&
+    Date.now() < command.deadline_ms - 150;
+  const guard =
+    command.open_url === undefined
+      ? new Foreground(valid)
+      : new NewTab(command.open_url, command.origin_digests, valid);
+  selection = attempt;
+  const expires = setTimeout(attempt.cancel, command.deadline_ms - Date.now());
+  try {
+    const { tabId, windowId } = await guard.locate();
+    const active = byTab.get(tabId);
+    if (connecting.has(tabId) || closing.has(tabId))
+      throw new SelectionFailure("unavailable");
+    if (active) {
+      if (
+        mode === "openSites" ||
+        !active.published ||
+        active.site.windowId !== windowId ||
+        active.recording ||
+        active.mayRecord
+      )
+        throw new SelectionFailure("unavailable");
+      await checkOrigin(active.site.origin, command.origin_digests);
+      await active.pinSelection(
+        command.selection_id,
+        () => guard.check(),
+        command.deadline_ms,
+      );
+      await guard.validate(tabId, windowId);
+      if (byTab.get(tabId) !== active) throw new SelectionFailure("changed");
+      guard.check();
+      connection.send({ ...selected, binding_id: active.id });
+      expireIdle(active);
+      return;
+    }
+    if (byTab.size >= 16) throw new SelectionFailure("unavailable");
+    connecting.add(tabId);
+    pending = tabId;
+    const site = await attachSelection(
+      guard,
+      tabId,
+      windowId,
+      command.origin_digests,
+    );
+    candidate = new Session(site, browserID, true, mode);
+    byTab.set(tabId, candidate);
+    byBinding.set(candidate.id, candidate);
+    await candidate.attach({
+      guard: () => guard.check(),
+      deadline: command.deadline_ms,
+    });
+    await candidate.pinSelection(
+      command.selection_id,
+      () => guard.check(),
+      command.deadline_ms,
+    );
+    await guard.validate(tabId, windowId);
+    guard.check();
+    if (
+      byTab.get(tabId) !== candidate ||
+      !connection.send({ ...selected, binding: candidate.binding })
+    )
+      throw new SelectionFailure("changed");
+    candidate.published = true;
+    expireIdle(candidate);
+    save();
+    notifyPopup();
+    void badge(tabId, true);
+  } catch (error) {
+    if (candidate) await revoke(candidate);
+    if (epoch === connectionEpoch)
+      connection.send({
+        ...request,
+        error: error instanceof SelectionFailure ? error.code : "unavailable",
+      });
+  } finally {
+    clearTimeout(expires);
+    guard.dispose();
+    if (pending !== undefined) connecting.delete(pending);
+    if (selection === attempt) selection = undefined;
+  }
+}
+
+async function dispatch(command: Incoming): Promise<void> {
+  // A stop deliberately carries the original request ID. It must interrupt a
+  // pending request even when an asynchronous Chrome operation has yet to return.
+  if (command.type === "cancel_current") {
+    if (selection?.id === command.request_id) selection.cancel();
+    return;
+  }
   if (handled.has(command.request_id)) return;
   handled.add(command.request_id);
   if (handled.size > 512) handled.delete(handled.values().next().value!);
+  if (command.type === "current") return selectCurrent(command);
   const session = byBinding.get(command.binding_id);
   if (!session) {
     connection.send({ type: "released", binding_id: command.binding_id });
@@ -156,7 +443,11 @@ async function dispatch(command: Command): Promise<void> {
     else notifyPopup();
     return;
   }
-  if (command.op === "release") return session.release(command.task_id);
+  if (command.op === "release") {
+    session.release(command.task_id);
+    expireIdle(session);
+    return;
+  }
   const answer = await session.run(command);
   if (byBinding.get(command.binding_id) !== session) return;
   if ("code" in answer && answer.code === "lost") return revoke(session);
@@ -166,7 +457,7 @@ async function dispatch(command: Command): Promise<void> {
     request_id: command.request_id,
     answer,
   });
-  if (command.op === "learn") notifyPopup();
+  if (command.op === "learn" || command.intervention_id) notifyPopup();
   save();
 }
 
@@ -175,14 +466,24 @@ async function popup(request: Popup): Promise<Status> {
   message = "";
   try {
     switch (request.type) {
+      case "current":
+      case "openSites":
+        await setConsent(request.type, request.enabled);
+        break;
       case "connect":
         await connection.connect(browserID);
         break;
-      case "disconnect":
+      case "disconnect": {
+        const disable = Promise.all([
+          setConsent("current", false),
+          setConsent("openSites", false),
+        ]);
         connection.disconnect();
+        await disable;
         break;
+      }
       case "assign":
-        await assign(request.site);
+        await assign(request.site, request.keep);
         break;
       case "record":
       case "review": {
@@ -282,8 +583,21 @@ chrome.debugger.onDetach.addListener((source) => revokeTab(source.tabId));
 chrome.debugger.onEvent.addListener((source, method, params) => {
   if (source.tabId === undefined || source.sessionId) return;
   const session = byTab.get(source.tabId);
-  if (session && !session.event(method, params)) void revoke(session);
-  else if (
+  if (!session) return;
+  const event = session.event(method, params);
+  if (!event) void revoke(session);
+  else if (event === "interrupted") {
+    if (
+      !session.interventionId ||
+      !connection.send({
+        type: "interrupted",
+        binding_id: session.id,
+        intervention_id: session.interventionId,
+      })
+    )
+      void revoke(session);
+    notifyPopup();
+  } else if (
     session &&
     (method === "Page.frameNavigated" ||
       method === "Page.navigatedWithinDocument")

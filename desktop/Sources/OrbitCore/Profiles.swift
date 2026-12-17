@@ -143,12 +143,15 @@ public struct Preferences: Codable, Sendable, Equatable {
     public var excludedApps: Set<String> = []
     public var sites: Set<String> = []
     public var headless = true
+    public var openSitesInChrome = false
+    public var keepWebsiteReady = true
+    public var allowWwwRedirect = true
     public var startMode = Mode.dryRun
     public var readOnly = false
     public var maxTasks = 3
     public var ttlMinutes = 10
     public var retentionDays = 7
-    public var showCommandOnLaunch = false
+    public var showCommandOnLaunch = true
     public var commandShortcut = Shortcut.space
     public var voiceShortcut = Shortcut.v
     public var speakResponses = false

@@ -2,9 +2,33 @@ import Foundation
 import OrbitCapture
 import OrbitCore
 
+/// Continuation can reuse a live workspace, never a different execution
+/// authority. Deliberately retain no raw goal, URL path or transcription.
+struct ContinuationAuthority: Equatable {
+    let mode: Mode
+    let settings: Preferences
+    let labels: [String]
+    let externalLabels: [String]
+    let revision: Int
+    let credentialRevision: UUID
+
+    init(_ scope: CommandScope) {
+        mode = scope.mode
+        settings = scope.settings
+        labels = scope.labels
+        externalLabels = scope.externalLabels
+        revision = scope.revision
+        credentialRevision = scope.credentialRevision
+    }
+}
+
 /// Bind remote approvals and transcriptions to the visible command and its exact data permissions.
 /// This value is never encoded, logged or sent to the engine.
 struct CommandScope: Equatable {
+    let route: ResolvedCommand?
+    let session: UUID
+    let foreground: UUID?
+    let readyWorkspace: String?
     let target: String
     let mode: Mode
     let window: UUID?
@@ -25,24 +49,30 @@ struct CommandScope: Equatable {
     let generation: UUID
     let credentialRevision: UUID
 
-    @MainActor init(_ studio: Studio) {
+    @MainActor init(_ studio: Studio, route: ResolvedCommand? = nil) {
+        self.route = route
+        session = studio.commandSession
+        readyWorkspace = studio.readyWorkspace
+        foreground =
+            route == nil && studio.target == "automatic" && studio.followup == nil
+            ? studio.foregroundRevision : nil
         target = studio.target
         mode = studio.mode
         window = studio.nativeWindowId
         application = studio.applicationURL
         display = studio.displaySelection
-        tab = studio.snapshot.bindings.first { $0.target == studio.target }
+        tab = route?.binding ?? studio.snapshot.bindings.first { $0.target == studio.target }
         address = studio.address
         draft = studio.draft
         check = studio.verifyText
         finishOnMatch = studio.finishOnMatch && studio.offersEarlyCompletion
-        followup = studio.followup
+        followup = route?.continuation ?? studio.followup
         settings = studio.preferences
         labels = studio.labels
         externalLabels = studio.externalLabels
         patterns = studio.customPatterns
         revision = studio.policyRevision
-        endpoints = studio.remoteRecipients
+        endpoints = studio.recipients(for: followup)
         generation = studio.cancellationGeneration
         credentialRevision = studio.credentials.revision
     }

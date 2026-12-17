@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from hashlib import sha256
 
-from orbit.contracts import Action, Receipt, Verdict
+from orbit.contracts import Action, BrowserReceipt, Receipt, Verdict
 from orbit.observation.buffer import Frame
 from orbit.privacy.text import REPLACEMENT
 
@@ -109,6 +109,29 @@ class ActionVerifier:
             return receipt.verified
         if write and before.signature == after.signature:
             return "INCONCLUSIVE"
+        if isinstance(receipt, BrowserReceipt):
+            # An observed change can disappear, move behind a privacy mask or be
+            # superseded between the CDP check and the engine's permitted read.
+            if (
+                not write
+                or receipt.generation != after.generation
+                or receipt.fingerprint != after.fingerprint
+                or after.view["source"] != before.view["source"]
+                or after.view["origin"] != before.view["origin"]
+            ):
+                return "INCONCLUSIVE"
+            if receipt.element is None:
+                if receipt.generation <= before.generation:
+                    return "INCONCLUSIVE"
+            elif receipt.generation != before.generation:
+                return "INCONCLUSIVE"
+            else:
+                visible = any(e["id"] == receipt.element for e in after.view["elements"])
+                was_visible = any(e["id"] == receipt.element for e in before.view["elements"])
+                if (receipt.removed and (not was_visible or visible)) or (
+                    not receipt.removed and not visible
+                ):
+                    return "INCONCLUSIVE"
         return "VERIFIED"
 
     def completion(self, current: Frame, last_signature: str, last_action: str) -> Verdict:

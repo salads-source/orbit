@@ -4,7 +4,7 @@ from typing import Self
 
 from pydantic import Field, model_validator
 
-from orbit.browser.wire import web_origin
+from orbit.browser.wire import UUID, validate_opening_scope, web_origin
 from orbit.contracts import Mode, Strict
 from orbit.privacy import Label, Policy
 from orbit.providers import Provider
@@ -33,12 +33,19 @@ class Run(Strict):
     max_cost_usd: float | None = Field(default=None, gt=0, le=100000)
     read_only: bool = False
     live_preview: bool = False
+    open_only: bool = False
+    keep_ready: bool = False
+    allow_www_redirect: bool = False
+    launch_if_needed: bool = False
+    selection_id: UUID | None = Field(default=None, repr=False)
     allow_visual_input: bool = False
     labels: list[Label] = Field(default=["PUBLIC"], max_length=5)
     external_labels: list[Label] = Field(default=["PUBLIC"], max_length=5)
 
     @model_validator(mode="after")
     def scope(self) -> Self:
+        if self.open_only and self.goal.strip().casefold() != "open website":
+            raise ValueError("Open only requires a website without a trailing instruction")
         self.check_scope()
         return self
 
@@ -67,6 +74,34 @@ class Run(Strict):
         ):
             raise ValueError("A task cost limit requires both prices for all model providers")
         family = self.target.partition(":")[0]
+        if self.selection_id is not None and family != "chrome":
+            raise ValueError("Only an automatic Chrome command may pin a document")
+        if self.keep_ready and (
+            family != "web" or self.mode != "autonomous" or self.verify_text or self.live_preview
+        ):
+            raise ValueError(
+                "Follow-up time is only available in an isolated browser without a fixed completion check"
+            )
+        if self.allow_www_redirect:
+            if (
+                family != "web"
+                or self.live_preview
+                or self.policy.hidden_ids
+                or self.policy.masks
+                or len(self.policy.allowed_origins) != 2
+            ):
+                raise ValueError("An initial redirect requires an unmasked two-origin grant")
+            validate_opening_scope(self.url, self.policy.allowed_origins)
+        if self.open_only and (
+            family not in {"web", "chrome"} or self.mode not in {"autonomous", "background"}
+        ):
+            raise ValueError("Open only requires an isolated or assigned website")
+        if self.launch_if_needed and (
+            family != "native"
+            or self.mode not in {"dry_run", "companion", "background"}
+            or self.read_only
+        ):
+            raise ValueError("Launching requires a named, writable application or a dry run")
         if self.allow_visual_input and (
             family != "native" or self.mode not in {"companion", "dry_run"}
         ):

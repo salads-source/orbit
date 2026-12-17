@@ -11,6 +11,9 @@ Implementation evidence and remaining acceptance checks are in [IMPLEMENTATION_S
 
 ## More capable workspaces
 
+- Extend explicit destination parsing beyond English and handle richer follow-ups. Test uncertain spoken destinations with a range of accents before changing the current review rules.
+- Evaluate accessible interactions on local game and drawing fixtures. Add a reviewed path for custom boards only when moves can be checked independently. Keep arbitrary canvas controls and competitive online play outside the supported set.
+
 - Add reviewed application-specific adapters with stable document IDs, deterministic postconditions and rate limits. Start with local document and spreadsheet operations. Prefer supported APIs where they expose finer-grained semantics.
 - Support richer accessibility relationships and frame-aware browser references without widening a site's permissions. Verify complete flows through popups, navigations and downloads before permitting any extra scope.
 - Extend guidance annotations and tune adaptive live sampling under load on older hardware. Keep the display preview restricted while testing layouts, occlusion and OCR uncertainty.

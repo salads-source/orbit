@@ -1,0 +1,65 @@
+{
+  "additionalProperties": false,
+  "if": {
+    "properties": {
+      "open_url": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "open_url"
+    ]
+  },
+  "properties": {
+    "allowed_origins": {
+      "items": {
+        "maxLength": 2048,
+        "type": "string"
+      },
+      "maxItems": 256,
+      "title": "Allowed Origins",
+      "type": "array"
+    },
+    "open_url": {
+      "anyOf": [
+        {
+          "maxLength": 2048,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Open Url"
+    },
+    "selection_id": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Selection Id"
+    }
+  },
+  "required": [
+    "allowed_origins"
+  ],
+  "then": {
+    "properties": {
+      "allowed_origins": {
+        "maxItems": 2,
+        "minItems": 1,
+        "uniqueItems": true
+      }
+    }
+  },
+  "title": "CurrentTab",
+  "type": "object"
+}

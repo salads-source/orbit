@@ -520,6 +520,11 @@
       "title": "Allow Visual Input",
       "type": "boolean"
     },
+    "allow_www_redirect": {
+      "default": false,
+      "title": "Allow Www Redirect",
+      "type": "boolean"
+    },
     "decision": {
       "anyOf": [
         {
@@ -565,6 +570,11 @@
       "title": "Headless",
       "type": "boolean"
     },
+    "keep_ready": {
+      "default": false,
+      "title": "Keep Ready",
+      "type": "boolean"
+    },
     "labels": {
       "default": [
         "PUBLIC"
@@ -582,6 +592,11 @@
       "maxItems": 5,
       "title": "Labels",
       "type": "array"
+    },
+    "launch_if_needed": {
+      "default": false,
+      "title": "Launch If Needed",
+      "type": "boolean"
     },
     "live_preview": {
       "default": false,
@@ -635,6 +650,11 @@
       "title": "Mode",
       "type": "string"
     },
+    "open_only": {
+      "default": false,
+      "title": "Open Only",
+      "type": "boolean"
+    },
     "policy": {
       "$ref": "#/$defs/Policy"
     },
@@ -652,6 +672,19 @@
       "default": false,
       "title": "Read Only",
       "type": "boolean"
+    },
+    "selection_id": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Selection Id"
     },
     "target": {
       "default": "demo",

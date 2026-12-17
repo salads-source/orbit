@@ -14,7 +14,7 @@ from orbit.execution.permission import PermissionEvaluator, Proposal
 from orbit.execution.verification import ActionVerifier, WriteEvidence
 from orbit.observation.buffer import Buffer
 from orbit.planner.budget import Budget
-from orbit.planner.local import asks_about_view, requests_preview
+from orbit.planner.local import asks_about_view, normalise, requests_preview
 from orbit.privacy import FlowPolicy, PlaceholderVault, PrivacyFilter
 from orbit.providers import ModelProvider, Provider, create_provider
 from orbit.providers.apple import LocalChannel
@@ -71,6 +71,12 @@ class Task(Lifecycle):
         self.replay: Replay | None = None
         # A recipe's human-readable name is never a fallback instruction.
         self.needs_instruction = False
+        # These are one-shot desktop intents, not capabilities a planner may
+        # request. A following instruction runs in the same assigned workspace.
+        self.open_only = spec.open_only
+        self.launch_if_needed = spec.launch_if_needed
+        self.launch_only = spec.launch_if_needed and normalise(spec.goal) == "open application"
+        self.awaiting_instruction = False
         self.backend: Backend
         self.proposal: Proposal | None = None
         self.approved = False
@@ -91,6 +97,7 @@ class Task(Lifecycle):
         self.resource_id = sha256(self.resource.encode()).hexdigest()[:24]
         self.expiry: asyncio.TimerHandle | None = None
         self.event_timer: asyncio.TimerHandle | None = None
+        self.idle_timer: asyncio.TimerHandle | None = None
         self.next_check: float = 0
         self.closed = False
         self.final_metrics: dict[str, int | float] | None = None
@@ -137,6 +144,9 @@ class Task(Lifecycle):
             "confirmation": proposal,
             "rechecking": self.rechecking and self.state not in TERMINAL,
             "needs_instruction": self.needs_instruction and self.state not in TERMINAL,
+            "awaiting_instruction": self.awaiting_instruction
+            and self.state == State.WAITING_FOR_USER
+            and not self.requires_restart,
             "requires_restart": self.state in {State.PAUSED, State.WAITING_FOR_USER}
             and self.requires_restart,
             "metrics": metrics,
@@ -145,6 +155,11 @@ class Task(Lifecycle):
 
     def move(self, state: State, summary: str) -> None:
         super().move(state, summary)
+        if self.idle_timer:
+            self.idle_timer.cancel()
+            self.idle_timer = None
+        if state != State.WAITING_FOR_USER:
+            self.awaiting_instruction = False
         if state in TERMINAL:
             self.stats["total_ms"] = round((monotonic() - self.started) * 1000, 2)
             if self.expiry:
@@ -154,6 +169,12 @@ class Task(Lifecycle):
     def clear_proposal(self) -> None:
         self.proposal = None
         self.approved = False
+
+    def clear_startup(self) -> None:
+        self.open_only = False
+        self.launch_if_needed = False
+        self.launch_only = False
+        self.awaiting_instruction = False
 
     def forget_context(self) -> None:
         """Remove reusable content without altering journal evidence or target ownership."""

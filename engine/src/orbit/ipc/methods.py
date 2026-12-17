@@ -1,10 +1,11 @@
 """Control schemas. These methods are never exposed as model tools."""
 
-from typing import Any
+from typing import Annotated, Any, Self
 
-from pydantic import Field
+from pydantic import AnyHttpUrl, ConfigDict, Field, model_validator
 
 from orbit.agent.sharing import BindValue, Share
+from orbit.browser.wire import UUID, opening_scope_schema, validate_opening_scope, web_origin
 from orbit.configuration.run import Run
 from orbit.contracts import Identity, Strict
 from orbit.privacy import Policy
@@ -42,6 +43,33 @@ class Unassign(Strict):
     binding_id: Identity
 
 
+class CurrentTab(Strict):
+    model_config = ConfigDict(json_schema_extra=opening_scope_schema("allowed_origins"))
+    # An omitted scope must never be interpreted as an unrestricted one.
+    allowed_origins: list[Annotated[str, Field(max_length=2048)]] = Field(max_length=256)
+    open_url: str | None = Field(default=None, min_length=1, max_length=2048, repr=False)
+    selection_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def exact_origins(self) -> Self:
+        if self.open_url is not None:
+            validate_opening_scope(self.open_url, self.allowed_origins)
+        else:
+            try:
+                if any(
+                    web_origin(origin) != origin or str(AnyHttpUrl(origin)) != origin + "/"
+                    for origin in self.allowed_origins
+                ):
+                    raise ValueError
+            except ValueError:
+                raise ValueError("Expected canonical HTTP(S) origins") from None
+        return self
+
+
+class CancelCurrent(Strict):
+    selection_id: UUID
+
+
 class Learn(Strict):
     binding_id: Identity
     policy: Policy
@@ -73,7 +101,10 @@ METHODS: dict[str, type[Strict]] = {
         ),
         Strict,
     ),
-    **dict.fromkeys(("pause", "resume", "cancel", "revoke", "intervene", "forget_context"), Ref),
+    **dict.fromkeys(
+        ("pause", "resume", "cancel", "revoke", "intervene", "forget_context", "finish_workspace"),
+        Ref,
+    ),
     "start": Run,
     "share": Share,
     "bind_value": BindValue,
@@ -83,6 +114,8 @@ METHODS: dict[str, type[Strict]] = {
     "priority": Priority,
     "native.result": NativeResult,
     "update_policy": UpdatePolicy,
+    "current_tab": CurrentTab,
+    "cancel_current": CancelCurrent,
     "unassign": Unassign,
     "learn": Learn,
     "save_workflow": SaveRecipe,

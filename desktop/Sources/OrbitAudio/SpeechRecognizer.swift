@@ -118,12 +118,14 @@ public final class VoiceController: SpeechRecognizer {
             recognition = Self.appleTask(recognizer, request) {
                 [weak self] text, final, confident, failed in
                 guard let self, self.token == session else { return }
-                if final, !text.isEmpty {
-                    self.complete(text, confident: confident)
-                } else if failed {
+                if failed {
                     self.fail(
                         UserIssue("Speech recognition ended without a final transcript."),
                         session: session)
+                } else if final {
+                    if text.isEmpty && self.renewSilentTurn() { return }
+                    self.complete(
+                        text, confident: confident && (self.mode != .continuous || self.heardSpeech))
                 } else if !text.isEmpty {
                     self.packet?(.partial(text))
                 }
@@ -153,8 +155,19 @@ public final class VoiceController: SpeechRecognizer {
         timeout = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(55)) } catch { return }
             guard let self, self.token == session else { return }
+            if self.renewSilentTurn() { return }
             self.finish()
         }
+    }
+
+    /// Retire an idle turn after an empty Apple final or at the buffer
+    /// limit. Don't send silence to Whisper or dispatch a partial transcript.
+    private func renewSilentTurn() -> Bool {
+        guard mode == .continuous, phase == .listening, !heardSpeech else { return false }
+        let callback = packet
+        cancel()
+        callback?(.final("", confident: false, latencyMs: 0))
+        return true
     }
 
     private nonisolated static func appleTask(

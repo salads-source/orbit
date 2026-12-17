@@ -1,0 +1,15 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "selection_id": {
+      "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+      "title": "Selection Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "selection_id"
+  ],
+  "title": "CancelCurrent",
+  "type": "object"
+}

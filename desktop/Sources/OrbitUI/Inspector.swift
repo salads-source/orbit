@@ -10,7 +10,7 @@ struct AgentInspector: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                StatusLabel(state: task.state)
+                StatusLabel(state: task.state, ready: task.awaitingInstruction == true)
                 Text(task.mode.title).font(.callout).foregroundStyle(.secondary)
                 Spacer()
                 TaskActions(studio: studio, task: task)
@@ -84,6 +84,12 @@ struct AgentInspector: View {
                         }
                         .disabled(!studio.canDispatch)
                     }
+                } else if let tab = studio.reusableTab(for: task) {
+                    Button("New task on this tab", systemImage: "plus") {
+                        studio.newAgent(for: tab)
+                    }
+                    .buttonStyle(.borderedProminent).disabled(!studio.canDispatch)
+                    .help("Open a blank instruction without repeating any earlier action")
                 } else if task.state.isTerminal && task.target == "demo" && task.mode == .dryRun {
                     Button("Run offline demo", systemImage: "play") {
                         studio.submit(demo: true, executeDemo: true)
@@ -105,7 +111,13 @@ struct NewTaskGuidance: View {
                 .font(.callout.weight(.semibold))
             Text(studio.restartGuidance(for: task))
                 .font(.callout).fixedSize(horizontal: false, vertical: true)
-            if task.target.hasPrefix("chrome:") {
+            if studio.currentTab(for: task) != nil {
+                Button("Cancel task") {
+                    studio.control(.cancel, task.id)
+                    studio.selected = task.id
+                    studio.open(.agents)
+                }
+            } else if task.target.hasPrefix("chrome:") {
                 Button("View Chrome tabs") { studio.open(.browser) }
             } else {
                 Button("New task") { studio.newAgent() }

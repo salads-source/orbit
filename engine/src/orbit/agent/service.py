@@ -19,7 +19,9 @@ from orbit.ipc.control import Controller, Fault, Packet, Session
 from orbit.ipc.methods import (
     METHODS,
     Approval,
+    CancelCurrent,
     Configuration,
+    CurrentTab,
     Followup,
     Learn,
     NativeResult,
@@ -59,6 +61,7 @@ class Service:
     def disconnected(self) -> None:
         self.pool.stop()
         self.files.interrupt()
+        self.hub.cancel_selection()
         self.hub.end_learning()
 
     def _interrupt(self, tid: str, *, will_resume: bool = False) -> None:
@@ -102,6 +105,7 @@ class Service:
         await self.hub.start(self.control.path.with_name("browser.sock"))
 
     async def close(self) -> None:
+        self.hub.cancel_selection()
         self.files.interrupt()
         await self.pool.close()
         await self.hub.close()
@@ -113,6 +117,7 @@ class Service:
             "tasks": tasks,
             "bindings": self.hub.bindings,
             "browser_connected": self.hub.connected,
+            "browser_status": self.hub.status,
             "stopped": self.pool.stopped,
             "max_concurrency": self.pool.limit,
             "recovery_notice": self.recovery_notice,
@@ -141,6 +146,14 @@ class Service:
         return snap
 
     def _scope(self, spec: Run, replay: Replay | None) -> None:
+        if replay and (
+            spec.open_only
+            or spec.launch_if_needed
+            or spec.allow_www_redirect
+            or spec.selection_id
+            or spec.keep_ready
+        ):
+            raise Fault("Automatic startup cannot run a saved workflow.")
         if spec.live_preview and replay:
             raise Fault("Live preview cannot run a workflow.")
         if spec.target.startswith(("native:", "display:")):
@@ -178,10 +191,16 @@ class Service:
         try:
             if spec.target in {"demo", "web"}:
                 task.backend = PlaywrightBackend(
-                    spec.target, spec.url or "demo", spec.headless, spec.policy.share_image
+                    spec.target,
+                    spec.url or "demo",
+                    spec.headless,
+                    spec.policy.share_image,
+                    allow_www_redirect=spec.allow_www_redirect,
                 )
             elif spec.target.startswith("chrome:"):
-                task.backend = self.hub.bind(spec.target, task.id, spec.policy.share_image)
+                task.backend = self.hub.bind(
+                    spec.target, task.id, spec.policy.share_image, selection_id=spec.selection_id
+                )
             else:
                 task.backend = Native(self.session(), spec, task.id)
         except TargetLost:
@@ -194,13 +213,15 @@ class Service:
             def lost() -> None:
                 task.grant.revoked = True
                 reason = (
-                    "Chrome assignment ended. Check the tab and assign it again for a new task."
+                    "Chrome connection to this tab ended. Start a new task on the intended tab."
                     if isinstance(task.backend, ChromeBackend)
                     else "Browser workspace unavailable. Start a new task."
                 )
                 self.pool.halt(task, reason)
 
             task.backend.on_lost = lost
+            if isinstance(task.backend, ChromeBackend):
+                task.backend.on_intervention = partial(self.pool.takeover, task)
         self.pool.submit(task)
         return {"id": task.id}
 
@@ -231,6 +252,7 @@ class Service:
             if self.pool.stopped or t.grant.ended:
                 raise Fault("This task no longer has permission to run.")
             pool.halt(t, interrupt=partial(self._interrupt, will_resume=True))
+            t.clear_startup()
             # A follow-up can narrow, never silently broaden, this task's authority.
             t.preview_only |= requests_preview(p.goal)
             t.answer_requested = asks_about_view(p.goal)
@@ -244,6 +266,8 @@ class Service:
             t.rechecking = False
             t.attempts.clear()
             pool.resume(t)
+            if isinstance(t.backend, ChromeBackend):
+                t.backend.authorize_observation()
         elif isinstance(p, UpdatePolicy):
             if p.policy.share_image and not t.spec.policy.share_image:
                 raise Fault("Start a new task to enable images.")
@@ -271,8 +295,13 @@ class Service:
             pool.halt(t)
         elif method == "resume":
             pool.resume(t)
+            if isinstance(t.backend, ChromeBackend):
+                t.backend.authorize_observation()
         elif method == "cancel":
             pool.halt(t, "Cancelled", True)
+        elif method == "finish_workspace":
+            if not pool.finish_workspace(t):
+                raise Fault("Only an idle workspace with a verified result can finish.")
         elif method == "intervene":
             pool.takeover(t)
         else:
@@ -288,6 +317,7 @@ class Service:
             "shutdown",
             "pause_all",
             "cancel",
+            "cancel_current",
             "intervene",
             "revoke",
             "native.result",
@@ -301,6 +331,7 @@ class Service:
             return await self.files.dispatch(method, p)
         if method in {"reset_data", "clear_history"}:
             self.maintaining = True
+            self.hub.cancel_selection()
             try:
                 await self._clear(reset=method == "reset_data")
             finally:
@@ -322,6 +353,15 @@ class Service:
             self.task_control(method, p)
         elif isinstance(p, NativeResult):
             self.session().result(p.request_id, None if p.error is not None else p.result)
+        elif isinstance(p, CancelCurrent):
+            self.hub.cancel_selection(p.selection_id)
+        elif isinstance(p, CurrentTab):
+            if self.pool.stopped or self.shutdown.is_set():
+                raise Fault("Emergency stop is active.")
+            try:
+                return await self.hub.current_tab(p.allowed_origins, p.open_url, p.selection_id)
+            except TargetLost as exc:
+                raise Fault(str(exc)) from None
         elif isinstance(p, Learn):
             if self.pool.stopped:
                 raise Fault("Emergency stop is active.")
@@ -347,6 +387,7 @@ class Service:
         elif method == "clear_workflows":
             await self.db.clear_workflows()
         elif method == "pause_all":
+            self.hub.cancel_selection()
             self.files.interrupt()
             self.pool.stop(pause=True)
         elif method == "reset_stop":

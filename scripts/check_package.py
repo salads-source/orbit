@@ -23,6 +23,9 @@ async def browser_check(root: Path, runtime: Path, python: Path) -> None:
     from orbit.browser import BrowserHub
     from test_browser_extension import chrome
     from test_chrome_answers import check_first_turn_answer
+    from test_chrome_current import check_current_tab
+    from test_chrome_delayed import check_delayed_messages
+    from test_chrome_new_tab import check_new_tab
     from test_chrome_openai_search import check_openai_search
     from test_process import child
 
@@ -88,6 +91,12 @@ async def browser_check(root: Path, runtime: Path, python: Path) -> None:
         print(f"Packaged {mode} answer passed with one loopback Responses stream and no input")
     await check_openai_search(root, runtime, python)
     print("Packaged search passed using loopback OpenAI replies and two approved inputs")
+    await check_delayed_messages(root, runtime, python)
+    print("Packaged background search and delayed inbox passed with one click per button")
+    await check_current_tab(root, runtime, python)
+    await check_new_tab(root, runtime, python)
+    print("Background Chrome opening through an explicit command passed.")
+    print("Packaged command bar tab selection passed without manual assignment")
 
 
 def verify(bundle: Path, *, from_archive: bool = False) -> None:

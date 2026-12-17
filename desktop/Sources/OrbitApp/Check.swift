@@ -34,31 +34,41 @@ import SwiftUI
             }
             try await render(windows.onboarding, "welcome", output)
             for step in 1...7 {
-                try press("setup.continue", in: windows.onboarding)
-                try await settle()
-                guard studio.setupStep == step else {
-                    throw UserIssue("Setup did not advance to step \(step) (\(studio.setupStep)).")
-                }
+                try await changeSetupStep(to: step)
                 if step == 1 {
-                    try press("setup.back", in: windows.onboarding)
-                    try await settle()
-                    guard studio.setupStep == 0 else { throw UserIssue("Setup did not go back.") }
-                    try press("setup.continue", in: windows.onboarding)
-                    try await settle()
+                    try await changeSetupStep(to: 0)
+                    try await changeSetupStep(to: 1)
                 }
                 if step == 4 { try await render(windows.onboarding, "permissions", output) }
+                if step == 5 { try await render(windows.onboarding, "setup-chrome", output) }
             }
             try press("setup.continue", in: windows.onboarding)
             try await settle()
-            guard studio.preferences.onboarded, windows.workspace.isVisible,
+            guard studio.preferences.onboarded, windows.command.isVisible, studio.target == "automatic",
                 !windows.onboarding.isVisible,
                 studio.snapshot.tasks.isEmpty
-            else { throw UserIssue("Onboarding did not open a fresh workspace.") }
+            else { throw UserIssue("Onboarding did not open an automatic command bar.") }
+            try await render(windows.command, "automatic", output)
+            studio.preferences.appearance = .dark
+            try await render(windows.command, "automatic-dark", output)
+            studio.draft = "Hey, can you open chess.com and play a game?"
+            studio.submit()
+            guard studio.routePreview?.contains("https://chess.com") == true,
+                studio.activeCommand == nil, !studio.launching, !studio.confirmRemote
+            else {
+                throw UserIssue("A Dry run must preview a new site without opening it.")
+            }
+            try await settle()
+            try await render(windows.command, "automatic-dry", output)
+            studio.preferences.appearance = .light
+            studio.open(.agents)
+            try await settle()
             try await render(windows.workspace, "empty", output)
             try useStatusMenu("New Agent")
             guard windows.command.isVisible else {
                 throw UserIssue("New Agent did not open the command bar.")
             }
+            studio.target = "demo"
             studio.preferences.sendDictation = true
             studio.testTranscript("Search for", final: false)
             guard studio.activeCommand == nil, studio.draft.isEmpty, !studio.launching else {
@@ -137,12 +147,20 @@ import SwiftUI
                 throw UserIssue("Onboarding demo failed.")
             }
             try await render(windows.onboarding, "onboarding-demo", output)
-            try press("setup.back", in: windows.onboarding)
-            try await settle()
+            try await changeSetupStep(to: 6)
             try press("setup.skip", in: windows.onboarding)
             try await settle()
-            guard !windows.onboarding.isVisible else { throw UserIssue("Skip setup failed.") }
+            guard !windows.onboarding.isVisible, windows.command.isVisible, studio.target == "automatic",
+                studio.activeCommand == nil, let demo = studio.demoID
+            else { throw UserIssue("Skip setup failed.") }
             print("Setup controls passed including Back, Continue, Open, preview, offline run and Skip.")
+            // The privacy walkthrough deliberately returns to the synthetic
+            // target. The production bar never selects it implicitly.
+            studio.open(.agents)
+            studio.target = "demo"
+            studio.activeCommand = demo
+            studio.selected = demo
+            try await settle()
             if CommandLine.arguments.contains("--check-local-planner") {
                 try await checkLocalPlanner(output)
             }
@@ -253,6 +271,25 @@ import SwiftUI
         }
         studio.status = nil
         print("Vision OCR, black search pixels, hidden elements and preview retirement verified.")
+    }
+
+    /// Send one local click and wait for its actual transition. Re-sending
+    /// on a timer could skip a page when AppKit processes a slow event.
+    private func changeSetupStep(to step: Int) async throws {
+        let from = studio.setupStep
+        guard abs(from - step) == 1 else { throw UserIssue("Unexpected onboarding page \(from).") }
+        let window = windows.onboarding
+        try press(step > from ? "setup.continue" : "setup.back", in: window)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(4))
+        while studio.setupStep == from && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        guard studio.setupStep == step else {
+            throw UserIssue("Setup did not reach step \(step) (\(studio.setupStep)).")
+        }
+        try await settle()
+        window.contentView?.layoutSubtreeIfNeeded()
+        window.contentView?.displayIfNeeded()
     }
 
     private func settle() async throws {

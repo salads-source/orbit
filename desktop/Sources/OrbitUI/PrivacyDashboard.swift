@@ -213,7 +213,7 @@ struct PreviewPanel: View {
                         }
                     }
                 }
-                if let scope = studio.activeScopes[task.id] {
+                if let scope = studio.maskScope(for: task) {
                     HStack {
                         Button("Edit masks…", systemImage: "rectangle.dashed") { showMasks = true }
                         Text("\(studio.preferences.masks[scope]?.count ?? 0) saved for this scope")
@@ -246,7 +246,7 @@ struct PreviewPanel: View {
                                 .font(.caption.weight(.medium)).foregroundStyle(.secondary).lineLimit(2)
                             if !element.text.isEmpty { Text(element.text).textSelection(.enabled) }
                         }.frame(maxWidth: .infinity, alignment: .leading)
-                        if let scope = studio.activeScopes[task.id], element.bounds != nil,
+                        if let scope = studio.maskScope(for: task), element.bounds != nil,
                             !element.id.hasPrefix("volatile_")
                         {
                             let protected =

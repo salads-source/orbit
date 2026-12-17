@@ -70,7 +70,7 @@ public struct SettingsPanel: View {
                 }
             }
             Text(
-                "New agents start on the offline demo or an assigned Chrome tab when you choose “Use tab”. If the target doesn’t support your preferred mode, Orbit starts in Dry run."
+                "New agents use Automatic. In Background, name a website or app, or ask about the window you’re using. Dry run previews changes. You can still choose a specific target."
             )
             .font(.callout).foregroundStyle(.secondary)
             Divider()
@@ -272,6 +272,7 @@ private struct StoragePanel: View {
                         studio.nativeWindowId = nil
                         studio.windows.removeAll()
                         studio.activeScopes.removeAll()
+                        studio.pendingLandings.removeAll()
                         studio.runPolicy.removeAll()
                         studio.setupStep = 0
                         studio.configure()

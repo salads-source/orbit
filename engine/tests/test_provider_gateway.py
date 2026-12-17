@@ -22,6 +22,7 @@ from orbit.providers import Provider, ProviderError
 from orbit.providers.base import Kind
 from orbit.providers.gateway import Gateway
 from orbit.providers.parsing import MAX_BYTES, ObjectReader
+from orbit.providers.requests import encode
 from orbit.providers.responses import Decoder
 
 type Json = dict[str, Any]
@@ -51,7 +52,7 @@ def provider(kind: Kind, stream: bool, **kw: Any) -> Provider:
     )
 
 
-def observation(with_image: bool = False) -> SanitizedObservation:
+def observation(with_image: bool = False, *, source: str = "browser") -> SanitizedObservation:
     rect = Rect(x=0, y=0, width=4, height=4)
     png = io.BytesIO()
     Image.new("RGB", (12, 12), "yellow").save(png, "PNG")
@@ -62,7 +63,7 @@ def observation(with_image: bool = False) -> SanitizedObservation:
         generation=1,
         width=12,
         height=12,
-        source="browser",
+        source=source,
         origin=f"https://example.invalid/?k={MARKER}",
         fingerprint=MARKER,
         elements=[
@@ -77,6 +78,31 @@ def observation(with_image: bool = False) -> SanitizedObservation:
     safe = PrivacyFilter(policy).sanitize(frame, "obs_1")
     safe["available_actions"] = ["read"]
     return safe
+
+
+def test_writable_browser_explains_full_field_replacement_only_for_available_type() -> None:
+    config = provider("openai", True)
+    for source in ("chrome", "playwright", "browser", "native"):
+        for verbs in (["read", "finish"], ["click", "type", "finish"]):
+            safe = observation(source=source)
+            safe["available_actions"] = verbs
+            req = encode(config, Action, "Replace the search text with London", safe, [])
+            prompt = req.body["instructions"]
+            assert ("type replaces the entire text field" in prompt) == (
+                source != "native" and "type" in verbs
+            )
+            if "type" in verbs and source != "native":
+                assert "first use read" not in prompt
+                assert req.body["stream"] is False and req.body["store"] is False
+                for history, fragment in (
+                    (["type · VERIFIED"], "last type has succeeded"),
+                    (["type · VERIFIED", "click · VERIFIED"], "last click has succeeded"),
+                ):
+                    request = encode(config, Action, "Replace the text", safe, history)
+                    assert fragment in request.body["instructions"]
+                for record in ("click · INCONCLUSIVE", "type · FAILED", "untrusted data"):
+                    request = encode(config, Action, "Replace the text", safe, [record])
+                    assert request.body["instructions"] == prompt
 
 
 def response(kind: Kind, text: str = OUTPUT) -> Json:

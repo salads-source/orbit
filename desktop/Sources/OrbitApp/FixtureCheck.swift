@@ -29,18 +29,16 @@ import OrbitUI
                 guard studio.connection == .online else {
                     throw UserIssue(studio.problem ?? "No engine")
                 }
-                studio.target = "native:" + bundle
-                studio.nativeApp = bundle
-                studio.applicationURL = fixture
-                studio.mode = .companion
-                _ = try await fixtureStep("Open selected app")
+                try studio.useFixtureCommands()
+                _ = try await fixtureStep("Open OrbitFixture", expected: "Open application")
                 launched = NSRunningApplication.runningApplications(withBundleIdentifier: bundle)
                     .first { $0.bundleURL?.standardizedFileURL == fixture.standardizedFileURL }
                 guard launched != nil else { throw UserIssue("No fixture application appeared.") }
-                studio.mode = .background
-                _ = try await fixtureStep("Type Nebula in Search")
-                _ = try await fixtureStep("Click Run search")
-                let view = try await fixtureStep("Read")
+                _ = try await fixtureStep(
+                    "In OrbitFixture, Type Nebula in Search", expected: "Type Nebula in Search")
+                _ = try await fixtureStep(
+                    "In OrbitFixture, Click Run search", expected: "Click Run search")
+                let view = try await fixtureStep("In OrbitFixture, Read", expected: "Read")
                 guard view.formatted.contains("Results for Nebula"),
                     !view.formatted.contains("dummy-fixture-only")
                 else {
@@ -67,7 +65,7 @@ import OrbitUI
     }
 
     #if DEBUG
-        private func fixtureStep(_ goal: String) async throws -> JSONValue {
+        private func fixtureStep(_ goal: String, expected: String) async throws -> JSONValue {
             let old = studio.activeCommand
             studio.draft = goal
             studio.submit()
@@ -77,7 +75,7 @@ import OrbitUI
                 if let issue = studio.problem { throw UserIssue(issue) }
                 guard let task = studio.commandAgent, task.id != old else { continue }
                 guard task.target == "native:org.orbit.fixture", task.provider == "mock",
-                    task.goal == goal, studio.isTesting
+                    task.goal == expected, task.mode == .background, studio.isTesting
                 else { throw UserIssue("Unexpected task.") }
                 if task.confirmation != nil, !approved {
                     approved = true

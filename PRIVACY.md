@@ -2,12 +2,22 @@
 
 Orbit starts in dry-run with the offline **Mock** provider, local-only model access, images off and no live target. No analytics, background microphone permission, account, saved browser profile or upload is required. **Local only** restricts configured model endpoints and disables network speech recognition. Loading a website still contacts that site. A server running on localhost can itself forward data elsewhere. Only configure endpoints you trust.
 
+## Automatic scope
+
+Only a submitted instruction or a final, eligible speech transcript can request a new destination. The desktop recognises a named site before looking up the foreground application. For example, while using Mail, `Open example.org and read the page` requests the site without reading the message underneath. An ordinary command without a destination uses the visibly ready workspace or the focused window of the app in front. If a ready session expired, give a new destination or choose New task. Automatic routing is a limited English parser. Use a manual target and review the local preview whenever the destination could be ambiguous.
+
+Chrome access has two independent opt-ins. **Use current tab** lets a command inspect the current regular tab in focused Chrome. **Open sites in new tabs** and Orbit’s matching preference let a named site open in an inactive tab under the connected profile’s existing accounts. Chrome stores these preferences locally. Closing or reloading the extension ends attachments. Turning off automatic access or ending the assignment does not undo website activity.
+
+An Automatic named site normally uses a private browser with empty storage. It can stay **Ready** for two minutes between verified turns under its existing grant and budget. During this pause Orbit releases the scheduler slot and does not poll the page or invoke a model. The page, session data, provider client and most recent filtered view can still be live. Use **Done** to release a Ready workspace or stop an active task to discard its remaining work. Turning off **Keep new websites ready for follow-ups** affects future private tasks. An open-only request waits for the next instruction or its original grant expiry.
+
+The waveform starts an explicitly enabled voice session. It can hear other people. Partial text stays out of the task and model until a final command or manual submission. The automatic send preference is separate from the listening permission. Voice cannot approve a remote destination or a reviewed action. Close the bar, press the stop button or say `stop listening` during capture to end listening.
+
 ## Where data goes
 
 | Channel | Trusted local processing | Potential disclosure or retention |
 | --- | --- | --- |
 | Instruction | Typed or locally transcribed, then filtered per task | Sanitised goal, bounded history and observation may reach selected planner and optional decision provider. Text remains in current task memory. |
-| Assigned Chrome tab | A fixed script in the assigned tab reads visible top-level controls. An optional screenshot uses that tab's debugger session. | Data crosses the extension, local native host and private browser socket in memory. Your existing Chrome session and its website can observe page actions. |
+| Automatic or manually selected Chrome tab | A fixed script in the assigned tab reads visible top-level controls. An optional screenshot uses that tab's debugger session. | Data crosses the extension, local native host and private browser socket in memory. Your existing Chrome session and its website can observe page actions. |
 | Isolated browser | A new browser process and context per task. A synthetic demo is intercepted locally. | Authorised web URLs make real requests. Isolation does not make those requests anonymous. Browser cache binaries are installed separately. |
 | Selected native app | Window-scoped accessibility tree, optional window capture and local Apple Vision OCR | Only a permitted, filtered view is eligible for inference. macOS may log permission use. |
 | Selected display windows | Local snapshots of explicitly included windows, even for text-only Vision OCR. Covered portions may appear. | Limited to local Guide and Dry run. No remote provider or agent-to-agent transfer. No new window automatically inherits a grant. |
@@ -31,6 +41,8 @@ Orbit has no general clipboard reader, arbitrary file extraction tool, global ke
 6. Seal the current observation. Providers validate the revision and digest before using it. **What Orbit sees** displays the model-facing view, including permitted text, dimensions, categories and any filtered image. Transport encoding varies by provider. The preview is not an HTTP transcript. It excludes authentication headers, provider instructions and task history. During local-only work it shows eligible input even when no request is made. Large event snapshots can omit a preview to respect the transport cap.
 
 Protected fields can appear in more than one representation. Tests use synthetic markers in DOM text, images, OCR and task context. Automatic detection can still miss an unusual string, a face, an image with unreadable writing, a translated label, or data encoded in page structure. A new website can change element identities. Use a narrower target or disable images for sensitive work. Display selection is limited to pinned application windows on one or all displays. Orbit excludes recognised browsers and sensitive system surfaces. A display layout or target change can invalidate the grant. See [scope and permissions](docs/DESKTOP.md).
+
+An eligible bare HTTPS name, such as `example.org`, can allow the first landing on its exact `www` counterpart. The Chrome pane lets you disable this. Restrict the website list or enter an explicit URL to limit the request to an exact origin. Orbit scopes masks to the actual landing origin and disables the alternate for masked sites. Chrome itself can connect to additional hosts and follow redirects before the extension checks the landing. Isolated Chromium blocks off-origin web requests in the managed page and checks HTTP redirects before following them. No application-level rule can guarantee browser-wide network isolation. Sites using external assets, embedded controls or WebSockets may be incomplete.
 
 ## Controls
 

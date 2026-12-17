@@ -59,18 +59,21 @@ public enum Connection: String {
 @MainActor @Observable
 public final class Studio {
     let voice = VoiceController()
+    let listening = ListeningSession()
     var fileVoice: FileCommandDraft?
     let speaker = Speaker()
     public var appleSpeechNetwork = false
     public var voiceTranscript = ""
     public var lastVoiceMS: Double?
-    @ObservationIgnored var continuousTask: Task<Void, Never>?
     public var labels: [String] = ["PUBLIC"]
     public var externalLabels: [String] = ["PUBLIC"]
     static let preferencesKey = "orbit.preferences.v1"
     var damagedPreferences = false
     public var preferences: Preferences {
         didSet {
+            if oldValue != preferences && (selectingTab != nil || provisionalTab != nil) {
+                declineRemote()
+            }
             if oldValue.provider != preferences.provider
                 || oldValue.decision != preferences.decision || oldValue.profiles != preferences.profiles
                 || oldValue.localOnly != preferences.localOnly
@@ -113,7 +116,14 @@ public final class Studio {
     public var page = Destination.agents
     @ObservationIgnored private var reissues: [String: UUID] = [:]
     public var setting = Setting.general
-    public var draft = ""
+    public var draft = "" {
+        didSet {
+            if oldValue != draft {
+                routePreview = nil
+                if selectingTab != nil { cancelTabSelection() }
+            }
+        }
+    }
     public var finishOnMatch = false
     public var verifyText = "" {
         didSet {
@@ -128,10 +138,26 @@ public final class Studio {
     public var showVerification = false
     public var confirmRemote = false
     var pendingRemote: CommandScope?
+    var commandSession = UUID()
+    var foregroundRevision = UUID()
+    @ObservationIgnored var selectingTab: String?
+    @ObservationIgnored var provisionalTab: TabBinding?
+    @ObservationIgnored var environment: CommandEnvironment
+    public internal(set) var routePreview: String?
+    var previewingWebsite = false
+    @ObservationIgnored var automaticTasks: [String: ContinuationAuthority] = [:]
+    public var listeningReview = false
     public var policyRevision = 0
     var cancellationGeneration = UUID()
     public var target = "demo"
-    public var mode: Mode
+    public var mode: Mode {
+        didSet {
+            if oldValue != mode {
+                routePreview = nil
+                if selectingTab != nil { cancelTabSelection() }
+            }
+        }
+    }
     public var address = ""
     public var customPatterns = "" {
         didSet { if oldValue != customPatterns { updateLivePolicies() } }
@@ -144,7 +170,16 @@ public final class Studio {
     public var problem: String?
     public var shortcutIssue: String?
     public var installedHotkeys = false
-    public var activeCommand: String?
+    // Keep a routing fence after idle expiry. An ongoing dictation for a
+    // private page must never fall through to a different foreground app.
+    var readyWorkspace: String?
+    public var activeCommand: String? {
+        didSet {
+            if oldValue != activeCommand {
+                readyWorkspace = commandAgent?.awaitingInstruction == true ? activeCommand : nil
+            }
+        }
+    }
     public var snapshot = Snapshot()
     public var connection = Connection.offline
     public var emergency = false
@@ -191,10 +226,12 @@ public final class Studio {
     @ObservationIgnored var remoteEndpoints: [String: [String]] = [:]
     @ObservationIgnored var recipients: [String: [String]] = [:]
     @ObservationIgnored var activeScopes: [String: String] = [:]
+    @ObservationIgnored var pendingLandings: [String: [String]] = [:]
     @ObservationIgnored var runPolicy: [String: Policy] = [:]
     // Start replies and coalesced state events travel independently. A snapshot
     // from just before a new grant must not discard that grant's policy.
     @ObservationIgnored var awaitingSnapshot = Set<String>()
+    @ObservationIgnored var taskTabs: [String: TabBinding] = [:]
     @ObservationIgnored var statusTask: Task<Void, Never>?
 
     public init(testDirectory: URL? = nil, credentials: CredentialSession = CredentialSession()) {
@@ -214,8 +251,11 @@ public final class Studio {
         }
         self.preferences = prefs
         self.mode = prefs.startMode
+        self.environment = testDirectory == nil ? .live : .unavailable
+        self.target = prefs.onboarded ? "automatic" : "demo"
         self.config = .local(testDirectory: testDirectory)
         self.damagedPreferences = damaged
+        adjustMode()
     }
 
     public func open(_ destination: Destination) {
@@ -227,13 +267,17 @@ public final class Studio {
         present(.settings)
     }
     public func newAgent(for tab: TabBinding? = nil) {
-        if let tab, !snapshot.bindings.contains(tab) {
-            problem = "This Chrome assignment changed. Check the assigned tabs and choose again."
-            return
+        if let tab {
+            guard !launching else {
+                problem = "Wait for the current task to start."
+                return
+            }
+            if let reason = tabUsage(tab).issue {
+                problem = reason
+                return
+            }
         }
-        cancelVoice()
-        pendingRemote = nil
-        confirmRemote = false
+        endCommandEntry()
         draft = ""
         showVerification = false
         verifyText = ""
@@ -241,9 +285,35 @@ public final class Studio {
         followup = nil
         commandExpanded = false
         mode = preferences.startMode
-        target = tab?.target ?? "demo"
+        target = tab?.target ?? (preferences.onboarded ? "automatic" : "demo")
         adjustMode()
         present(.command)
+    }
+    public func endCommandEntry() {
+        cancelVoice()
+        cancelTabSelection()
+        listeningReview = false
+        commandSession = UUID()
+        routePreview = nil
+        pendingRemote = nil
+        confirmRemote = false
+    }
+    public func toggleVoiceSession() {
+        if listeningContinuously {
+            cancelVoice()
+        } else if canDispatch && !microphoneActive {
+            if preferences.continuousVoice {
+                toggleContinuousListening()
+            } else {
+                present(.command)
+                listeningReview = true
+            }
+        }
+    }
+    public func foregroundChanged() {
+        // Deliberately ignore notification.userInfo. No identities, window
+        // titles or app switching history needed to invalidate a phrase.
+        foregroundRevision = UUID()
     }
     public func notify(_ message: String) {
         statusTask?.cancel()
@@ -308,9 +378,14 @@ public final class Studio {
     func apply(_ next: Snapshot) {
         speakCompleted(next)
         snapshot = next
-        if followupUnavailable, pendingRemote?.followup != nil {
-            pendingRemote = nil
-            confirmRemote = false
+        if commandAgent?.awaitingInstruction == true { readyWorkspace = activeCommand }
+        if let approval = pendingRemote {
+            let withdrawn =
+                approval.followup.map { !canContinueTask($0) }
+                ?? approval.tab.map { tabUsage($0).issue != nil } ?? false
+            if withdrawn {
+                declineRemote()
+            }
         }
         for task in next.tasks {
             if !task.canContinue {
@@ -328,7 +403,16 @@ public final class Studio {
         let running = Set(next.tasks.filter { !$0.state.isTerminal }.map(\.id)).union(awaitingSnapshot)
         runPolicy = runPolicy.filter { running.contains($0.key) }
         let known = published.union(awaitingSnapshot)
+        automaticTasks = automaticTasks.filter { known.contains($0.key) }
+        taskTabs = taskTabs.filter { known.contains($0.key) }
+        for task in next.tasks where task.target.hasPrefix("chrome:") && taskTabs[task.id] == nil {
+            taskTabs[task.id] = assignedTab(task.target)
+        }
         activeScopes = activeScopes.filter { known.contains($0.key) }
+        pendingLandings = pendingLandings.filter { known.contains($0.key) }
+        for task in next.tasks where pendingLandings[task.id] != nil {
+            pinLanding(task)
+        }
         displayLayouts = displayLayouts.filter { known.contains($0.key) }
         displayTitles = displayTitles.filter { known.contains($0.key) }
         runProviders = runProviders.filter { running.contains($0.key) }
@@ -384,6 +468,7 @@ public final class Studio {
     }
 
     private func interrupt() {
+        cancelTabSelection()
         cancelVoice()
         reissues.removeAll()
         native.haltAll(revoke: emergency)
@@ -401,6 +486,8 @@ public final class Studio {
     }
 
     public func lockCredentials() {
+        cancelTabSelection()
+        cancelVoice()
         credentials.lock()
         pendingRemote = nil
         confirmRemote = false
@@ -473,6 +560,10 @@ public final class Studio {
     }
 
     public func control(_ action: TaskControl, _ id: String) {
+        if action == .finishWorkspace {
+            guard snapshot.tasks.contains(where: { $0.id == id && $0.awaitingInstruction == true })
+            else { return }
+        }
         reissues[id] = nil
         if action == .resume {
             guard !emergency else { return }
@@ -485,7 +576,13 @@ public final class Studio {
             native.halt(id, revoke: action == .cancel || action == .revoke)
         }
         run { [self] in
-            do { try await client.control(action, id: id) } catch { native.halt(id); throw error }
+            do {
+                try await client.control(action, id: id)
+                if action == .finishWorkspace, readyWorkspace == id {
+                    readyWorkspace = nil
+                    if followup == id { followup = nil }
+                }
+            } catch { native.halt(id); throw error }
         }
     }
 

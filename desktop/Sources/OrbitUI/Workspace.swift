@@ -244,7 +244,7 @@ private struct AgentRow: View {
             }
             Text(task.summary).font(.callout).lineLimit(2)
             HStack(spacing: 6) {
-                StatusLabel(state: task.state)
+                StatusLabel(state: task.state, ready: task.awaitingInstruction == true)
                 Elapsed(agent: task)
                 Spacer(minLength: 2)
                 TaskActions(studio: studio, task: task)
@@ -260,7 +260,11 @@ struct TaskActions: View {
     let task: Agent
     var body: some View {
         if task.canContinue {
-            if task.needsInstruction == true {
+            if task.awaitingInstruction == true {
+                Button("Done") { studio.control(.finishWorkspace, task.id) }
+                    .help("Finish this verified task and release its workspace")
+                    .disabled(!studio.canDispatch)
+            } else if task.needsInstruction == true {
                 IconButton("Give a new instruction", "arrow.turn.up.left") {
                     studio.beginFollowup(task)
                 }
@@ -278,7 +282,7 @@ struct TaskActions: View {
                 IconButton("Pause agent", "pause.fill") { studio.control(.pause, task.id) }
             }
         }
-        if !task.state.isTerminal {
+        if !task.state.isTerminal && task.awaitingInstruction != true {
             IconButton("Cancel agent", "stop.fill") { studio.control(.cancel, task.id) }
         }
     }

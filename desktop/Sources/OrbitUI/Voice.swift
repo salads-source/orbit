@@ -13,15 +13,37 @@ extension Studio {
             mode: .phrase, initial: CommandScope(self))
     }
 
-    public var microphoneActive: Bool { voice.active }
+    public var microphoneActive: Bool { voice.active || listening.capturing }
+    public var listeningContinuously: Bool { listening.active }
     public var isSpeaking: Bool { speaker.active }
-    public var voicePhase: String { voice.phase.rawValue }
+    public var voicePhase: String {
+        if listening.active && !listening.capturing { return listening.status }
+        return voice.phase.rawValue
+    }
+
+    var speechConfiguration: VoiceConfiguration {
+        VoiceConfiguration(
+            locale: preferences.speechLocale,
+            whisperModel: preferences.useWhisper ? preferences.whisperModel : nil,
+            appleNetwork: !preferences.localOnly && appleSpeechNetwork)
+    }
+
+    public func toggleContinuousListening() {
+        if listening.active {
+            cancelVoice()
+            return
+        }
+        guard !isTesting, preferences.continuousVoice else { return }
+        listening.start(self, using: voice) { [weak self] in self?.speaker.active == true }
+    }
 
     public func talk() {
-        if voice.active {
+        if listening.active {
+            cancelVoice()
+        } else if voice.active {
             voice.finish()
         } else {
-            listen(preferences.continuousVoice ? .continuous : .phrase)
+            listen(.phrase)
         }
     }
 
@@ -39,14 +61,30 @@ extension Studio {
         cancelVoice()
         present(.command)
         problem = nil
-        let configuration = VoiceConfiguration(
-            locale: preferences.speechLocale,
-            whisperModel: preferences.useWhisper ? preferences.whisperModel : nil,
-            appleNetwork: !preferences.localOnly && appleSpeechNetwork)
         let scope = CommandScope(self)
-        voice.start(mode, configuration: configuration) { [weak self] event in
+        voice.start(mode, configuration: speechConfiguration) { [weak self] event in
             self?.receiveSpeech(event, mode: mode, initial: scope)
         }
+    }
+
+    /// A spoken acknowledgment isn't an instruction or a permission grant.
+    /// Keep it in the bar for editing even if no approval sheet is open.
+    private static func needsTranscriptReview(_ command: String) -> Bool {
+        let words = command.split { $0.isWhitespace || $0.isPunctuation }
+            .filter { $0 != "please" }
+        guard let first = words.first, command.contains(where: { $0.isLetter || $0.isNumber })
+        else { return true }
+        if words.count <= 4,
+            [
+                "yes", "yeah", "yep", "no", "nope", "ok", "okay", "sure", "allow", "approve",
+                "confirm", "accept", "deny", "decline", "proceed",
+            ].contains(first)
+        {
+            return true
+        }
+        return [
+            "always allow", "i agree", "go ahead", "do it", "do that", "send it", "run it",
+        ].contains(words.joined(separator: " "))
     }
 
     func receiveSpeech(_ event: VoiceEvent, mode: VoiceMode, initial: CommandScope) {
@@ -59,57 +97,98 @@ extension Studio {
             problem = message
         case .final(let text, let confident, let duration):
             voiceTranscript = ""
+            let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return }
             if duration > 0 { lastVoiceMS = duration }
             let command = text.lowercased().trimmingCharacters(
                 in: .punctuationCharacters.union(.whitespacesAndNewlines))
-            if command == "stop listening" || command == "cancel dictation" {
-                cancelVoice()
+            if let local = CommandIntent.control(text),
+                ["stop", "stop all", "emergency stop", "stop listening", "cancel dictation"].contains(
+                    local)
+            {
+                _ = controlPhrase(local)
                 return
             }
-            if ["stop", "stop all", "emergency stop"].contains(command) {
-                _ = controlPhrase(command)
+            guard !confirmRemote, pendingRemote == nil,
+                !snapshot.tasks.contains(where: { $0.canContinue && $0.confirmation != nil })
+            else {
+                notify("Review the request on screen. Voice can’t grant permission.")
                 return
+            }
+            var review = Self.needsTranscriptReview(command)
+            if mode == .continuous {
+                let direct = CommandIntent.isVoiceCommand(text)
+                let website: Bool
+                if case .website = try? CommandIntent.parse(text) {
+                    website = true
+                } else {
+                    website = false
+                }
+                // The same gate applies on pinned targets. Never append a
+                // side conversation to a future model request.
+                guard command.contains(where: { $0.isLetter || $0.isNumber }),
+                    direct || review || website
+                else { return }
+                // Whisper's voice detector is evidence of sound, not of a
+                // correctly transcribed address. Keep the destination editable.
+                review = review || !direct || (website && preferences.useWhisper)
             }
             let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             let unchanged = initial == CommandScope(self)
             draft = empty ? text : draft + " " + text
-            guard unchanged, empty, confident, preferences.sendDictation,
+            guard unchanged, empty, confident, !review,
+                preferences.sendDictation,
+                mode != .continuous || (preferences.continuousVoice && listening.active),
                 canDispatch
             else {
                 notify("Review the final transcript and press Return when ready.")
                 return
             }
             submit()
-            guard mode == .continuous, preferences.continuousVoice, !confirmRemote, !emergency else {
-                return
-            }
-            continuousTask = Task { [weak self] in
-                do { try await Task.sleep(for: .milliseconds(750)) } catch { return }
-                guard let self, self.draft.isEmpty, !self.emergency, self.review == nil,
-                    self.problem == nil, self.preferences.continuousVoice,
-                    !self.speaker.active, !self.confirmRemote
-                else { return }
-                self.listen(.continuous)
-            }
         }
     }
 
     public func cancelVoice() {
         fileVoice?.partial = ""
         fileVoice = nil
-        continuousTask?.cancel()
-        continuousTask = nil
+        listening.stop()
         voice.cancel()
         speaker.stop()
         voiceTranscript = ""
     }
 
-    func speakCompleted(_ next: Snapshot) {
-        guard preferences.speakResponses, !voice.active, !isTesting, !emergency, !next.stopped,
+    /// A Ready turn is already verified. Deliver its answer while the user
+    /// can continue rather than replaying it when the idle browser closes.
+    func speechSummary(in next: Snapshot) -> String? {
+        guard preferences.speakResponses, !emergency, !next.stopped,
             let id = activeCommand, let agent = next.tasks.first(where: { $0.id == id }),
-            agent.state == .completed, snapshot.tasks.first(where: { $0.id == id })?.state != .completed
-        else { return }
-        speaker.say(agent.summary, locale: preferences.speechLocale, rate: preferences.speechRate)
+            !agent.summary.isEmpty, agent.confirmation == nil,
+            agent.state == .completed || agent.awaitingInstruction == true
+        else { return nil }
+        if let prior = commandAgent {
+            if prior.state == .completed { return nil }
+            if prior.awaitingInstruction == true,
+                agent.state == .completed || prior.updatedAt == agent.updatedAt
+            {
+                return nil
+            }
+        }
+        return agent.summary
+    }
+
+    func speakCompleted(_ next: Snapshot) {
+        guard !isTesting, let summary = speechSummary(in: next) else { return }
+        if listening.active {
+            // Give a person already speaking priority over a generated reply.
+            guard
+                !voice.active
+                    || (!voice.heardSpeech && voiceTranscript.isEmpty && voice.phase != .transcribing)
+            else { return }
+            listening.pause("Speaking")
+        } else if voice.active {
+            return
+        }
+        speaker.say(summary, locale: preferences.speechLocale, rate: preferences.speechRate)
     }
 }
 
@@ -117,8 +196,13 @@ struct VoiceStatus: View {
     @Bindable var studio: Studio
     var body: some View {
         HStack(spacing: 8) {
-            Label(studio.voicePhase, systemImage: "mic.fill")
-                .font(.callout.weight(.medium)).foregroundStyle(.red)
+            let paused = studio.listeningContinuously && !studio.microphoneActive
+            Label(studio.voicePhase, systemImage: paused ? "mic.slash" : "mic.fill")
+                .font(.callout.weight(.medium))
+                .foregroundStyle(paused ? Color.secondary : .red)
+            if studio.listeningContinuously {
+                Text("Continuous").font(.caption).foregroundStyle(.secondary).fixedSize()
+            }
             if studio.voice.network {
                 Text("Apple network").font(.caption).foregroundStyle(.orange)
             }
@@ -133,7 +217,9 @@ struct VoiceStatus: View {
             Text(studio.voiceTranscript).lineLimit(1).truncationMode(.head)
                 .font(.callout).foregroundStyle(.secondary)
             Spacer(minLength: 4)
-            Button("Cancel") { studio.cancelVoice() }.buttonStyle(.borderless)
+            Button(studio.listeningContinuously ? "Stop listening" : "Cancel") {
+                studio.cancelVoice()
+            }.buttonStyle(.borderless).fixedSize()
         }
         .padding(.horizontal, 10).padding(.vertical, 7)
         .frame(height: 36)
@@ -188,7 +274,7 @@ struct VoiceSettings: View {
                 "Send confident final transcripts automatically", isOn: $studio.preferences.sendDictation
             )
             Toggle(
-                "Listen for another phrase after sending",
+                "Allow continuous listening",
                 isOn: Binding(
                     get: { studio.preferences.continuousVoice },
                     set: {
@@ -199,9 +285,15 @@ struct VoiceSettings: View {
                         }
                     }))
             Text(
-                "Start with the microphone button or hold \(studio.preferences.voiceShortcut.title). Close the command bar or say “Stop listening” to end a session. Partial transcripts never run actions."
+                "Click the microphone or hold \(studio.preferences.voiceShortcut.title) for one phrase. Use the waveform button for continuous listening. Say “Stop listening” or close the bar to end a session. Partial transcripts never run actions."
             )
             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if studio.preferences.useWhisper && studio.preferences.continuousVoice {
+                Text(
+                    "During continuous listening, review website addresses transcribed by Whisper and press Return to send."
+                )
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             Button("Change shortcuts…") { studio.settings(.shortcuts) }
             Divider()
             Toggle("Speak completed task summaries", isOn: $studio.preferences.speakResponses)
@@ -226,7 +318,7 @@ struct VoiceSettings: View {
             Button("Allow") { studio.preferences.continuousVoice = true }
         } message: {
             Text(
-                "After you turn on the microphone, Orbit can begin another phrase while the command bar is open. People nearby may be heard."
+                "Start a session with the waveform button. Orbit can hear nearby people, and clear commands can start tasks if automatic sending is on. Listening pauses for approvals and spoken replies. Click Stop listening or close the bar to end the session."
             )
         }
         .alert("Allow Apple to receive microphone audio?", isPresented: $appleConsent) {

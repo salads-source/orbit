@@ -29,6 +29,7 @@ RESOURCES = (
     "popup.html",
     "popup.css",
     "background/service.js",
+    "debugger/current.js",
     "debugger/functions.js",
     "debugger/session.js",
     "messaging/native.js",
@@ -69,6 +70,10 @@ def previous(parent: int, name: str) -> dict[str, bytes]:
                     for item in (*RESOURCES, RECEIPT)
                     if item.rpartition("/")[0] == folder
                 }
+                # The previous reviewed export predates automatic tab selection.
+                # Accept only that exact file set and its matching original receipt.
+                if folder == "debugger" and "current.js" not in os.listdir(fd):
+                    del names["current.js"]
                 if set(os.listdir(fd)) != set(names).union([] if folder else SUBFOLDERS):
                     raise issue
                 for local, relative in names.items():
@@ -77,6 +82,10 @@ def previous(parent: int, name: str) -> dict[str, bytes]:
     if recorded != receipt(data):
         raise issue
     verify_key(data["manifest.json"])
+    if "debugger/current.js" not in data and json.loads(data["manifest.json"]).get(
+        "version"
+    ) not in {"0.1.0", "0.1.1"}:
+        raise issue
     return data
 
 
@@ -118,7 +127,7 @@ def export_extension(destination: Path) -> None:
             if previous(parent, stage) != old:
                 raise PermissionError("Previous extension changed. The copy was retained.")
             with files.descend(parent, [stage]) as folder:
-                for name in (*RESOURCES, RECEIPT):
+                for name in (*old, RECEIPT):
                     with files.descend(folder, name.split("/")[:-1]) as fd:
                         os.unlink(name.rsplit("/", 1)[-1], dir_fd=fd)
                 for subfolder in SUBFOLDERS:

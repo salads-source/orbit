@@ -90,6 +90,8 @@ import SwiftUI
             _ = studio.commandExpanded
             _ = studio.showVerification
             _ = studio.microphoneActive
+            _ = studio.listeningContinuously
+            _ = studio.routePreview
             _ = studio.followup
             _ = studio.target
             _ = studio.connection
@@ -143,13 +145,13 @@ import SwiftUI
     func show(_ action: Presentation) {
         switch action {
         case .workspace:
-            studio.cancelVoice()
+            studio.endCommandEntry()
             if studio.preferences.onboarded { onboarding.orderOut(nil) }
             command.orderOut(nil)
             NSApp.activate()
             workspace.makeKeyAndOrderFront(nil)
         case .settings:
-            studio.cancelVoice()
+            studio.endCommandEntry()
             NSApp.activate()
             settings.makeKeyAndOrderFront(nil)
         case .onboarding:
@@ -157,12 +159,13 @@ import SwiftUI
             NSApp.activate()
             onboarding.makeKeyAndOrderFront(nil)
         case .command:
+            if studio.preferences.onboarded { onboarding.orderOut(nil) }
             commandShown = true
-            command.dismissal = { [weak self] in self?.studio.cancelVoice() }
+            command.dismissal = { [weak self] in self?.studio.endCommandEntry() }
             fit(command, position: !command.isVisible)
             command.makeKeyAndOrderFront(nil)
             Task { @MainActor in self.resize() }
-        case .dismissCommand: studio.cancelVoice(); command.orderOut(nil)
+        case .dismissCommand: studio.endCommandEntry(); command.orderOut(nil)
         case .resizeCommand: Task { @MainActor in self.resize() }
         case .confirmation:
             confirmationShown = true

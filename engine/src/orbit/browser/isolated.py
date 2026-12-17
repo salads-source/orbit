@@ -25,10 +25,11 @@ from playwright.async_api import (
     WebSocketRoute,
     async_playwright,
 )
+from pydantic import AnyHttpUrl
 
-from orbit.contracts import Action, RawView, Receipt, Stale, TargetLost
+from orbit.contracts import Action, BrowserReceipt, RawView, Receipt, Stale, TargetLost
 
-from .wire import CAPABILITIES, DEMO, web_origin
+from .wire import CAPABILITIES, DEMO, web_origin, www_alias
 
 _PAGE_FUNCTION = Path(__file__).with_name("page.js").read_text("utf-8")
 _FIXTURES = Path(__file__).resolve().parents[4] / "fixtures" / "browser"
@@ -39,6 +40,7 @@ _FILES = {
     "sample.txt": "text/plain",
 }
 _JSON = dict[str, Any]
+_REDIRECTS = frozenset({301, 302, 303, 307, 308})
 
 
 class PlaywrightBackend:
@@ -46,11 +48,24 @@ class PlaywrightBackend:
 
     capabilities = CAPABILITIES
 
-    def __init__(self, target: str, url: str, headless: bool, capture_image: bool = False) -> None:
+    def __init__(
+        self,
+        target: str,
+        url: str,
+        headless: bool,
+        capture_image: bool = False,
+        *,
+        allow_www_redirect: bool = False,
+    ) -> None:
         self.target = target
         self._demo = url == "demo"
         self._url = DEMO + "/" if self._demo else url
         self._origin = web_origin(self._url)
+        self._initial_alias = (
+            www_alias(self._url) if allow_www_redirect and not self._demo else None
+        )
+        self._opening_frame: str | None = None
+        self._responses: set[asyncio.Task[None]] = set()
         self._headless = headless
         self.capture_image = capture_image
         self._playwright: Playwright | None = None
@@ -61,6 +76,8 @@ class PlaywrightBackend:
         self._execution_context = 0
         self._generation = 0
         self._document: tuple[str, str] | None = None
+        self._navigations = 0
+        self._sampled_navigations = 0
         self._world = "orbit-" + uuid4().hex
         self._signal = "orbit_" + uuid4().hex
         self._lock = asyncio.Lock()
@@ -88,7 +105,12 @@ class PlaywrightBackend:
 
     async def _intercept(self, route: Route) -> None:
         request = route.request
-        if self._lost or self._closed or not self._allowed(request.url):
+        # A popup's first navigation precedes its "popup" event. It has no
+        # response guard, so reject it here even when its first URL is local.
+        assigned = False
+        with suppress(Error):
+            assigned = self._page is not None and request.frame.page == self._page
+        if self._lost or self._closed or not assigned or not self._allowed(request.url):
             if request.is_navigation_request():
                 self._invalidate("Navigation left the authorised website.")
             await route.abort()
@@ -122,8 +144,102 @@ class PlaywrightBackend:
             await download.cancel()
 
     def _navigated(self, frame: Frame) -> None:
-        if self._page and frame == self._page.main_frame and not self._allowed(frame.url):
+        if self._page and frame == self._page.main_frame:
+            # History changes can return to the same URL between two CDP
+            # probes. Invalidate the older plan even if its loader survives.
+            self._navigations += 1
+            self._initial_alias = None
+            if not self._allowed(frame.url):
+                self._invalidate("Navigation left the authorised website.")
+
+    def _allow_response(self, packet: _JSON) -> bool:
+        """Chromium follows 3xx responses without a second Playwright route callback."""
+        request = packet.get("request")
+        status = packet.get("responseStatusCode")
+        if not isinstance(request, dict) or type(status) is not int or not 100 <= status <= 599:
+            return False
+        source = request.get("url")
+        if not isinstance(source, str) or not self._allowed(source):
+            return False
+        alias = None
+        if (
+            self._initial_alias
+            and self._opening_frame
+            and packet.get("resourceType") == "Document"
+            and packet.get("frameId") == self._opening_frame
+        ):
+            # Consume the opportunity on the first main-frame response, even
+            # for a 200 or a same-origin hop. Subresources cannot claim it.
+            alias, self._initial_alias = self._initial_alias, None
+        if not 300 <= status < 400:
+            return True
+        headers = packet.get("responseHeaders")
+        if not isinstance(headers, list):
+            return False
+        location: str | None = None
+        for item in headers:
+            if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+                return False
+            if item["name"].lower() == "location":
+                if location is not None or not isinstance(item.get("value"), str):
+                    return False
+                location = item["value"]
+        if location is None:
+            return status not in _REDIRECTS
+        if not location or any(not 33 <= ord(c) <= 126 or c == "\\" for c in location):
+            return False
+        # Avoid treating a triple slash (interpreted as a host by Chrome) as
+        # an ordinary site-relative path.
+        if location.startswith("//"):
+            location = urlsplit(source).scheme + ":" + location
+        elif not urlsplit(location).scheme:
+            return True
+        if self._allowed(location):
+            return True
+        if (
+            alias
+            and location in (alias, alias + "/")
+            and status in _REDIRECTS
+            and source == self._origin + "/"
+            and request.get("method") == "GET"
+            and not packet.get("redirectedRequestId")
+        ):
+            self._origin = alias
+            return True
+        return False
+
+    def _paused_response(self, packet: _JSON) -> None:
+        if self._closed:
+            return
+        request_id = packet.get("requestId")
+        if not isinstance(request_id, str) or not request_id or len(self._responses) >= 128:
+            self._invalidate("Cannot validate a browser response.")
+            return
+        try:
+            allow = not self._lost and self._allow_response(packet)
+        except ValueError:
+            allow = False
+        if not allow and packet.get("resourceType") == "Document":
             self._invalidate("Navigation left the authorised website.")
+        # No headers or raw request data escape this synchronous callback.
+        task = asyncio.create_task(self._resolve_response(request_id, allow))
+        self._responses.add(task)
+        task.add_done_callback(self._responses.discard)
+
+    async def _resolve_response(self, request_id: str, allow: bool) -> None:
+        if self._closed or not self._cdp:
+            return
+        try:
+            async with asyncio.timeout(2):
+                if allow and not self._lost:
+                    await self._cdp.send("Fetch.continueRequest", {"requestId": request_id})
+                else:
+                    await self._cdp.send(
+                        "Fetch.failRequest",
+                        {"requestId": request_id, "errorReason": "BlockedByClient"},
+                    )
+        except (Error, TimeoutError):
+            self._invalidate("Cannot validate a browser response.")
 
     def _called(self, params: _JSON) -> None:
         if params.get("name") == self._signal:
@@ -166,10 +282,25 @@ class PlaywrightBackend:
                 "Runtime.addBinding", {"name": self._signal, "executionContextName": self._world}
             )
             await cdp.send("Page.enable")
+            if not self._demo:
+                if self._initial_alias:
+                    frame = (await cdp.send("Page.getFrameTree"))["frameTree"]["frame"]
+                    self._opening_frame = frame["id"]
+                cdp.on("Fetch.requestPaused", self._paused_response)
+                await cdp.send(
+                    "Fetch.enable",
+                    {
+                        "patterns": [
+                            {"urlPattern": scheme + "://*", "requestStage": "Response"}
+                            for scheme in ("http", "https")
+                        ]
+                    },
+                )
             self._check()
             response = await page.goto(self._url, wait_until="domcontentloaded")
+            self._initial_alias = None
             self._check()
-            if response is None or not response.ok:
+            if response is None or not response.ok or not self._allowed(response.url):
                 raise TargetLost("The website did not load successfully.")
         except BaseException as exc:
             await self.close()
@@ -194,10 +325,12 @@ class PlaywrightBackend:
         if not self._allowed(frame["url"]) or frame.get("unreachableUrl"):
             self._invalidate("The browser left the original website.")
             self._check()
-        key = frame["loaderId"], frame["url"]
-        if key != self._document:
-            self._generation += 1
+        key = frame["loaderId"], frame["url"] + frame.get("urlFragment", "")
+        changes = self._navigations - self._sampled_navigations
+        if changes or key != self._document:
+            self._generation += max(changes, 1)
             self._document = key
+            self._sampled_navigations = self._navigations
         return str(frame["id"])
 
     async def _page_command(
@@ -208,6 +341,7 @@ class PlaywrightBackend:
         *,
         inspect_ax: bool = False,
         ax_roles: dict[str, str] | None = None,
+        probe: str | None = None,
     ) -> _JSON:
         frame_id = await self._frame()
         if generation is not None and self._generation != generation:
@@ -215,6 +349,8 @@ class PlaywrightBackend:
         context = await self._call(
             "Page.createIsolatedWorld", {"frameId": frame_id, "worldName": self._world}
         )
+        if self._sampled_navigations != self._navigations:
+            raise Stale("Document navigation invalidated this plan.")
         self._execution_context = context["executionContextId"]
         value = {
             "origin": self._origin,
@@ -225,6 +361,7 @@ class PlaywrightBackend:
             "deadline": int(time.time() * 1000) + 1000,
             "inspectAX": inspect_ax,
             "axRoles": ax_roles,
+            "probe": probe,
         }
         try:
             reply = await self._call(
@@ -382,42 +519,105 @@ class PlaywrightBackend:
                     await asyncio.sleep(0.65)
                 finally:
                     await self._call("Overlay.hideHighlight")
-                return Receipt(verified="VERIFIED", detail="Highlighted the assigned element.")
-            if raw.get("verified"):
+                if self._sampled_navigations == self._navigations:
+                    return Receipt(verified="VERIFIED", detail="Highlighted the assigned element.")
+            if raw.get("verified") and self._sampled_navigations == self._navigations:
                 return Receipt(
                     verified="VERIFIED", detail="Browser state matched the requested operation."
                 )
             if raw.get("accepted"):
-                for _ in range(10):
-                    await asyncio.sleep(0.08)
-                    try:
-                        after = await self._observe(False, inspect_ax=False)
-                    except Stale:
-                        continue
-                    if action.action == "navigate":
-                        if (
-                            self._document
-                            and self._document[1] == action.value
-                            and self._generation > generation
-                        ):
-                            return Receipt(verified="VERIFIED", detail="The requested page loaded.")
-                    elif after.generation != generation or after.fingerprint != fingerprint:
-                        return Receipt(
-                            verified="VERIFIED",
-                            detail="The assigned page changed after the action.",
-                        )
+                result = await self._verify_effect(action, generation, raw)
+                if result:
+                    return result
             return Receipt(
                 verified="INCONCLUSIVE",
                 detail="Browser effect is uncertain. Inspect before retrying.",
             )
 
+    def _destination(self, action: Action, effect: _JSON) -> str | None:
+        """A pre-dispatch destination is local evidence, never part of a receipt."""
+        try:
+            if action.action == "navigate" and action.value:
+                return str(AnyHttpUrl(action.value))
+            link = effect.get("navigation")
+            if (
+                action.action == "click"
+                and isinstance(link, str)
+                and "?" not in link
+                and "#" not in link
+                and self._allowed(link)
+                and str(AnyHttpUrl(link)) == link
+            ):
+                return link
+        except ValueError:
+            pass
+        return None
+
+    async def _verify_effect(
+        self, action: Action, generation: int, effect: _JSON
+    ) -> BrowserReceipt | None:
+        # Use the controller clock, independent of renderer timers. A stale
+        # sample after dispatch is never a reason to retry a write.
+        ticket = effect.get("ticket")
+        if action.action != "navigate" and not ticket:
+            return None
+        destination = self._destination(action, effect)
+        try:
+            async with asyncio.timeout(3.2):
+                for attempt in range(18):
+                    await asyncio.sleep(min(0.07 + 0.04 * attempt, 0.23))
+                    try:
+                        # Check the frame before inspecting a replacement page.
+                        # A generation bump by itself never proves a click.
+                        await self._frame()
+                        navigated = self._generation != generation
+                        if navigated and (
+                            self._generation != generation + 1
+                            or not destination
+                            or not self._document
+                            or self._document[1] != destination
+                        ):
+                            return None
+                        sample = await self._page_command(
+                            generation=self._generation, probe=ticket or "navigation"
+                        )
+                    except Stale:
+                        continue
+                    if self._sampled_navigations != self._navigations:
+                        continue
+                    control = sample.get("element") or sample.get("removed")
+                    if navigated:
+                        control = None
+                    elif not control or not ticket:
+                        continue
+                    return BrowserReceipt(
+                        verified="VERIFIED",
+                        detail="Checked the assigned page.",
+                        generation=self._generation,
+                        fingerprint=sample["fingerprint"],
+                        element=control,
+                        removed=bool(control and sample.get("removed")),
+                    )
+        except TimeoutError:
+            pass
+        return None
+
     async def close(self) -> None:
         self._closed = True
+        if self._cdp and not self._demo:
+            self._cdp.remove_listener("Fetch.requestPaused", self._paused_response)
         context, self._context = self._context, None
         browser, self._browser = self._browser, None
         driver, self._playwright = self._playwright, None
         self._page = None
         self._cdp = None
+        # Never disable Fetch on a live page: a queued redirect must stay
+        # paused until the context itself is destroyed.
+        if self._responses:
+            for response in self._responses:
+                response.cancel()
+            await asyncio.gather(*self._responses, return_exceptions=True)
+            self._responses.clear()
         if context:
             with suppress(Error):
                 await context.close()

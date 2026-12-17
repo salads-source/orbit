@@ -30,6 +30,29 @@ flowchart LR
 - [Engine contracts](engine/src/orbit/contracts.py) separate observation, execution and model-generated actions. [Service](engine/src/orbit/agent/service.py) constructs one backend per task. [Runner](engine/src/orbit/agent/loop.py) executes the verified loop. [Pool](engine/src/orbit/scheduler/pool.py) schedules one step at a time. No planner receives executable Python, arbitrary native events, script evaluation or a shell.
 - [Browser adapters](engine/src/orbit/browser) share a fixed isolated-world DOM function. [Extension](extension/src) manages Chrome assignments. [Native host](bridge/native_messaging) handles Chrome framing. [Workflows](engine/src/orbit/workflows) and [recovery](engine/src/orbit/recovery) provide separate reviewable mechanisms for browser reuse and local file rollback.
 
+## Automatic command routing
+
+```mermaid
+flowchart LR
+    U[Typed command or final speech] --> R[Local intent parser]
+    R -->|Named site| I[Fresh browser]
+    R -->|Signed-in opt-in| C[New inactive Chrome tab]
+    R -->|Existing Chrome page| T[Pin current document once]
+    R -->|Named or focused app| A[Exact application and window]
+    R -->|Follow-up| W[Revalidate existing workspace]
+    I & C & T & A & W --> P[Access and provider review]
+    P --> L[Observe, plan, check, act, verify]
+    L -->|Verified private turn| H[Ready, no polling]
+    H -->|Next command| W
+    H -->|Done or idle timeout| D[Release browser]
+```
+
+[CommandIntent](desktop/Sources/OrbitCore/CommandIntent.swift) handles English destinations, control phrases, spoken dots, follow-ups and unsafe URL rejection. [AutomaticRouting](desktop/Sources/OrbitUI/AutomaticRouting.swift) resolves a private, per-submission target. A dry run can show the proposed site locally. The selected app remains unseen when a website is explicitly requested. A new signed-in tab is created only after consent and provider validation. A grant to open a stopped application is consumed once before dispatch. Subsequent operating system input is still governed by the native gate and its current window.
+
+[ListeningSession](desktop/Sources/OrbitUI/ListeningSession.swift) re-arms recognition on state changes. A partially transcribed command is scoped to the current input session and foreground revision. Mutations, approvals, network speech and model permissions have independent gates. A committed result can be spoken without waiting for a ready workspace to expire.
+
+[Current tab resolution](extension/src/debugger/current.ts) returns a binding or a reason for stopping. The active tab is never consulted during an already bound action. A per-command selection UUID ties automatic resolution to one first read, including when the user was reviewing model access. The page script keeps local references and a bounded effect check. Browser adapters perform later read-only checks, verify the observed effect against a filtered frame and discard stale evidence on intervention or navigation.
+
 ## Lifecycle and execution
 
 ```mermaid

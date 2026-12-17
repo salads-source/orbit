@@ -207,6 +207,7 @@ test("disconnect interrupts handshakes and ignores late events from the prior po
   let lost = 0;
   globalThis.chrome = {
     runtime: {
+      getManifest: () => ({ version: "0.1.2" }),
       connectNative: () => {
         const port = {
           onMessage: {

@@ -25,6 +25,7 @@ public actor NativeSession {
         self.mark = mark
         window = target.window?.window
         pid = target.window?.owner
+        absenceObserved = target.requireStopped
     }
 
     private var wireTarget: String { "native:" + target.bundle }
@@ -95,7 +96,8 @@ public actor NativeSession {
         guard expected == generation else { throw UserIssue("The native window changed.") }
         let tree = try read(epoch)
         if action.action == .openApplication {
-            guard gate.mode == .companion, tree == nil, fingerprint == "not-running",
+            guard gate.mode == .companion || gate.mode == .background, tree == nil,
+                fingerprint == "not-running",
                 (action.target?.id ?? action.value) == target.bundle
             else {
                 throw UserIssue("Only the chosen, stopped application can be opened.")
@@ -233,7 +235,7 @@ public actor NativeSession {
     private func launch(_ epoch: Int) async throws -> Receipt {
         try gate.check(epoch)
         let configuration = NSWorkspace.OpenConfiguration()
-        configuration.activates = true
+        configuration.activates = gate.mode == .companion
         let running = try await NSWorkspace.shared.openApplication(
             at: target.application, configuration: configuration)
         try gate.check(epoch)

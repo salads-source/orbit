@@ -68,19 +68,66 @@ struct BrowserSetup: View {
                     Text(registered ? "Host registered" : "Host unregistered")
                         .font(.callout).foregroundStyle(.secondary)
                 }
+                if let status = studio.snapshot.browserStatus {
+                    if status.profiles > 1 {
+                        Label(
+                            "Connect only one Chrome profile to use Automatic.", systemImage: "person.2"
+                        )
+                        .font(.callout).foregroundStyle(.secondary)
+                    } else if let version = status.extensionVersion, let current = status.current,
+                        let open = status.openSites
+                    {
+                        let wantsChrome =
+                            studio.preferences.openSitesInChrome && !studio.preferences.readOnly
+                        HStack(spacing: 15) {
+                            Text("Version \(version)").monospacedDigit()
+                            Label(
+                                current ? "Current tab on" : "Current tab off",
+                                systemImage: current ? "checkmark.circle" : "minus.circle")
+                            Label(
+                                wantsChrome
+                                    ? (open ? "New sites in Chrome" : "New sites paused")
+                                    : "New sites in private browser", systemImage: "globe")
+                        }.font(.callout).foregroundStyle(.secondary)
+                        if !open && wantsChrome {
+                            Label(
+                                "Turn on “Open sites in new tabs” in the extension to use Chrome. Retry the command after setup.",
+                                systemImage: "exclamationmark.triangle"
+                            )
+                            .font(.callout).foregroundStyle(.orange)
+                        }
+                    } else {
+                        Label(
+                            "Update registration and reload Orbit in chrome://extensions to enable Automatic.",
+                            systemImage: "arrow.clockwise"
+                        )
+                        .font(.callout).foregroundStyle(.secondary)
+                    }
+                }
                 if !studio.snapshot.bindings.isEmpty {
                     Caption("Assigned tabs")
                     ForEach(studio.snapshot.bindings) { binding in
+                        let usage = studio.tabUsage(binding)
                         HStack(spacing: 10) {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(binding.origin).lineLimit(1).truncationMode(.middle)
-                                Text("Window \(binding.windowId)  ·  Tab \(binding.tabId)")
-                                    .font(.caption).foregroundStyle(.secondary)
+                                HStack(spacing: 5) {
+                                    Text(usage.label).fontWeight(.semibold).fixedSize()
+                                    Text("·  Window \(binding.windowId)  ·  Tab \(binding.tabId)")
+                                        .foregroundStyle(.secondary).lineLimit(1)
+                                }.font(.caption)
                             }
                             Spacer()
-                            Button("Use tab") {
-                                studio.newAgent(for: binding)
-                            }.buttonStyle(.borderedProminent)
+                            if case .occupied = usage {
+                                Button("Inspect") { studio.inspectOwner(binding) }
+                                    .help("View the task using this tab")
+                                    .accessibilityLabel("Inspect task on tab \(binding.tabId)")
+                            } else {
+                                Button("Use tab") { studio.newAgent(for: binding) }
+                                    .buttonStyle(.borderedProminent)
+                                    .disabled(usage.issue != nil || !studio.canDispatch)
+                                    .help(usage.issue ?? "Open an empty task on this tab")
+                            }
                             Button("Release") {
                                 studio.run {
                                     _ = try await studio.client.call(
@@ -124,14 +171,37 @@ struct BrowserSetup: View {
                         .secondary)
                 }
                 InstructionRow(
-                    "3.circle", "Choose a tab",
-                    "Open the Orbit extension on a permitted website and assign the tab. The assignment stays with that tab and origin when you switch windows."
+                    "3.circle", "Start from the command bar",
+                    "Enable “Use current tab” in the extension once. With Chrome in front, open the bar and give an Automatic command. You can switch apps after Orbit pins the tab. To choose a different tab explicitly, assign it in the extension and use it here."
+                )
+                Toggle(
+                    "Open named websites in new Chrome tabs", isOn: $studio.preferences.openSitesInChrome
                 )
                 Text(
-                    "Chrome shows its own debugger notice. Closing the tab or detaching the debugger stops access. Assign a new target explicitly to continue."
+                    "Enable “Open sites in new tabs” in the extension too. Background commands will open an inactive tab using this profile’s sign-ins. Leave this off for a fresh, isolated browser."
+                ).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(
+                    "To pause instead of releasing the tab when you interact with it, turn on “Keep assigned when I use this page” in the extension. Inspect the task before resuming."
+                )
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(
+                    "Closing the tab, dismissing Chrome’s debugger notice or interrupting a change or recording can end the assignment."
                 )
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Toggle("Keep isolated Playwright windows headless", isOn: $studio.preferences.headless)
+                Toggle(
+                    "Keep new websites ready for follow-ups", isOn: $studio.preferences.keepWebsiteReady)
+                Text(
+                    "After a verified Automatic command, the private browser stays open for up to two minutes. Give the next instruction in the bar or choose Done. A fixed text check ends the task immediately."
+                )
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Toggle(
+                    "Accept a first redirect to www for a bare website name",
+                    isOn: $studio.preferences.allowWwwRedirect
+                )
+                .help(
+                    "For example, example.org can initially open at www.example.org. Explicit URLs, protected sites and later navigation stay on one exact origin."
+                )
             }.padding(Ink.margin).frame(maxWidth: .infinity, alignment: .leading)
         }
         .onAppear { registered = !studio.isTesting && ChromeHost.registered }

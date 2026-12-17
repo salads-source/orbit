@@ -1,10 +1,10 @@
 # Orbit
 
-A local-first macOS assistant for working in an assigned Chrome tab, an isolated browser or a selected Mac application. SwiftUI and AppKit own the command bar, voice controls, task list and emergency stop. A Python child process plans one checked action at a time. The tab connector is an unpacked Chrome extension.
+A keyboard and voice assistant for macOS. Press Control–Option–Space, name a website or app, or ask about the window in front of you. Orbit chooses a target locally and keeps each task on that target as you switch apps. SwiftUI and AppKit own the command bar, voice controls and emergency stop. A Python child process plans and verifies one action at a time.
 
 **Local developer preview.** Start with the offline fixture. Live changes require review. Browser interaction, masking, the Swift client and file recovery have automated fixture coverage. Using your own accounts, authorising native controls and contacting a model provider are separate decisions. See [test evidence and limitations](IMPLEMENTATION_STATUS.md) before enabling those features.
 
-<img src="docs/images/command.png" alt="Orbit's floating command bar showing a dry run of Search for Orbit in the offline demo" width="582">
+<img src="docs/images/automatic.png" alt="Orbit’s floating bar with Automatic targeting, voice controls and Dry run" width="646">
 
 ## Quick start
 
@@ -20,10 +20,10 @@ make dev
 
 Bootstrap installs project-local Python 3.12, syncs locked engine dependencies, downloads the matching Playwright Chromium builds to the local browser cache, and installs the extension build tools from the npm lockfile. The first setup needs internet access. The demo uses an in-process synthetic site, a fresh headless Chromium session and a deterministic provider labelled **Mock**. It checks the actual rendered search result and exits. There is no inference bill.
 
-**Already built on this Mac?** Open the local app with `open build/Orbit.app`. If macOS asks about permissions, skip optional setup for the demo. Complete onboarding or choose **Skip setup**. Use **New agent** or Control-Option-Space to open the floating panel.
+**Already built on this Mac?** Open the local app with `open build/Orbit.app`. To show the floating bar on a cold start without changing your saved startup preference, run `open build/Orbit.app --args --command`. If macOS asks about permissions, skip optional setup for the demo. Complete onboarding or choose **Skip setup**. Use **New agent** or Control-Option-Space to open the floating panel.
 
-1. Select **Dry run**, **Offline demo** and the offline mock. Type `Search for Orbit` and submit. Review the proposed field entry.
-2. Switch to **Autonomous** with the same target and submit again. The agent should type, click, read and report `Results for Orbit`.
+1. With **Automatic** selected, try `Start the offline demo` in **Dry run**. Review the proposed field entry. You can also select **Offline demo** and the offline mock explicitly and type `Search for Orbit`.
+2. For **Automatic**, switch to **Background** and submit `Start the offline demo`. For a manually selected demo choose **Autonomous** and submit `Search for Orbit`. Both use a synthetic page. Look for `Results for Orbit` after typing, clicking and reading.
 3. Open **Agents** to inspect the history and **What Orbit sees**. New agents have separate workspaces. Start two more searches with different terms.
 4. Try **Library → Workflows** to save a completed demo, enter a fresh search term and replay its verified controls. Use **Privacy** to hide a field and repeat a dry run.
 5. Stop a task from its row. The red stop control and double Escape inside Orbit stop all tasks. Global double Escape requires Input Monitoring. Resetting the stop latch does not restart cancelled work.
@@ -36,27 +36,37 @@ The magnifying glass in the command bar adds an optional required result. For th
 
 The app spawns and supervises its own engine. Do not start a second engine on the same socket.
 
+## Start from the command bar
+
+1. Press **Control–Option–Space**. Leave the destination on **Automatic**. Type a request and press Return, tap the mic for one phrase, or click the waveform and choose **Allow and start** for a visible listening session. Listening never starts at login.
+2. Try `Open example.org and summarise the page`. **Dry run** previews a named site locally. **Run in Background** starts the real task. The normal default is a new private browser without your logins. An instruction naming a site does not need to read the app in front of you. Use a configured planner for natural-language work. **Mock · Offline** handles only specific fixture commands.
+3. **Ready** means the page is still available. Give another instruction, name a different destination, or choose **Done**. A private page stays ready for up to two idle minutes, subject to the original permissions, time and step limits. **Chrome** in Orbit controls this option and browser visibility. An explicit final text check ends the run on verified completion.
+4. Try `In Calculator, read the display` with a supported installed app and Accessibility enabled. Orbit uses the app’s focused window. If the app needs launching, review the proposed launch. **Background** never substitutes system-wide clicks or typing.
+5. For hands-free input, enable **Send confident final transcripts automatically** in Voice. Ordinary speech can still be misheard. Check the selected destination and every prompt. Say `stop listening` to end capture. Double Escape stops work even during processing, with Input Monitoring required outside Orbit.
+
+Set **Settings → General → New agent mode** to **Background** for new commands that should act immediately after applicable reviews. **Start with floating command bar** controls startup. You can always keep the default **Dry run**. [The desktop guide](docs/DESKTOP.md) explains the supported English destination phrases and exceptions.
+
 ## Use your own target
 
 | Mode | Choose | What to expect |
 | --- | --- | --- |
-| Dry run | Any permitted target | Observe and preview one step. Opening a new isolated website can still load that site. |
+| Dry run | Any permitted target | Preview one step. Automatic named sites stay offline. Explicit isolated URLs can load the site to preview its content. |
 | Guide | A selected app, browser or display view | Read, answer or highlight when supported. Display views are local and read-only. Mutating commands are refused. |
-| Background | Assigned Chrome tab or selected native application | Keep the original assignment. DOM operations leave the system mouse alone. Native controls require suitable accessibility actions. |
+| Background | Automatic, Chrome or native app | New sites use a fresh browser by default. A pinned Chrome tab uses DOM input. Native controls require suitable accessibility actions. |
 | Autonomous | Offline demo or a website URL | Fresh visible or headless Chromium, blank storage, one exact origin, no profile import. |
 | Companion | Selected native application | Use supported accessibility controls. Foreground visual input needs a separate opt-in. |
 
 ### Existing Chrome tab
 
 1. Open **Chrome** in Orbit and register the local host. This is a per-user setup. Use the extension folder shown in Orbit. The development build uses `extension/dist`. The packaged build exports a copy under Application Support during registration.
-2. In Chrome, open `chrome://extensions`, enable Developer mode and choose **Load unpacked**. Select that folder, pin Orbit, open a regular web page, then choose **Assign this tab**.
-3. In **Orbit → Chrome**, choose **Use tab**. The command bar follows **Settings → General → New agent mode** and falls back to **Dry run** for incompatible modes. Choose **Guide** for read-only questions or **Dry run** to preview a single step.
-4. For an actual change, run `make fixture-browser`, assign its disposable loopback page and choose **Background** with **Mock · Offline**. Try `Click Mark as read`, switch to another tab and approve the specific action in Orbit. Check **Message read** in the first tab.
-5. Use **Take over this tab** or **Release** in the popup to end the assignment. If a grant ends or a write cannot be verified, inspect the result and cancel that task. Reassign the tab if necessary, then start a fresh task for any work still needed.
+2. In Chrome, open `chrome://extensions`, enable Developer mode and choose **Load unpacked**. Select that folder and pin Orbit. On a regular web page, enable **Use current tab** in the Orbit popup once.
+3. With Chrome in front, use Control–Option–Space and leave **Automatic** selected. The tab is chosen when you send a command. Switch away once Orbit shows its target. For a manually selected tab you can still use **Assign this tab** and **Orbit → Chrome → Use tab**.
+4. For a local test, run `make fixture-browser` and open the temporary loopback page. Use **Automatic**, **Background** and **Mock · Offline**. Try `Click Mark as read`, switch to another tab and approve the exact action in Orbit. Check **Message read** in the first tab.
+5. Choose **Take over this tab** or **Release** in the popup to end access. Check results before starting new work after an uncertain write. To open a site in a new inactive tab with your existing Chrome sign-ins, opt into **Open sites in new tabs** in the extension and **Open named websites in new Chrome tabs** in Orbit’s Chrome pane. Both start off.
 
 For a read-only trial with a configured model, try `Read this page and summarise it in one sentence. Do not click anything.` In **Agents → Activity**, look for **Model response** and **Read the result**. The read checks that the permitted source stayed the same. Review the answer against **What Orbit sees**. A remote model may charge for the request.
 
-Orbit 0.1.4 uses the unchanged 0.1.1 extension. After restarting Orbit, assign the intended tab again. If you moved the app or an update changed the extension files, choose **Chrome → Update registration** and reload the existing **Orbit · Assigned tabs** entry in `chrome://extensions`. [Browser permissions and troubleshooting](docs/BROWSER.md).
+**Upgrading to Orbit 0.1.5** uses extension **0.1.2**. Choose **Chrome → Update registration** to refresh the packaged export. Reload the existing **Orbit · Assigned tabs** entry at `chrome://extensions` once. Automatic connections can then be reused between commands. No extension is required for fresh private websites.
 
 [Browser setup, troubleshooting and demonstration recording](docs/BROWSER.md) cover host registration, temporary profiles, popup restrictions and real browser tests.
 
@@ -103,6 +113,7 @@ Choose **Settings → Voice** to configure on-device speech. The default voice s
 | `make archive` | Build the release, extract and strictly verify `build/Orbit-macOS-arm64.zip` before and after the package tests, then write and verify its SHA-256 checksum |
 | `make test` | Python unit tests, extension tests, Swift tests |
 | `make test-integration` | Real temporary browser and IPC fixtures, interrupted workers, Swift-to-engine integration |
+| `make rehearse-openai` | Repeat the London sequence in two clean Chrome windows with a local model simulator. [Provider check and optional paid test](docs/GATEWAY.md#repeat-the-london-check) |
 | `make test-apple` | Opt-in, real Apple on-device planning and advisory tests on synthetic pages and assigned Chrome. Requires macOS 26.4+ and the available model. |
 | `make test-voice-files` | Opt-in, downloads temporary tiny.en weights. Exercises synthetic dictation, an approved scratch-file move and undo without a planner. |
 | `make test-voice` | Opt-in, downloads a temporary verified 78 MB Whisper model. Synthesised speech, local transcription, Apple planner and assigned Chrome. No microphone. |

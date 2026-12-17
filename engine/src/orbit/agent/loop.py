@@ -14,8 +14,18 @@ from uuid import uuid4
 
 from orbit.agent.state import State
 from orbit.agent.task import Task
+from orbit.browser.wire import web_origin
 from orbit.concurrency.resources import Coordinator
-from orbit.contracts import READ, Action, RawView, Receipt, ReviewedBackend, Stale, TargetLost
+from orbit.contracts import (
+    READ,
+    Action,
+    RawView,
+    Receipt,
+    ReviewedBackend,
+    Stale,
+    Target,
+    TargetLost,
+)
 from orbit.execution.permission import (
     Denied,
     Proposal,
@@ -81,8 +91,16 @@ class Runner:
             if privacy is not t.filter or goal != t.goal:
                 raise Stale("This observation is no longer current.")
             available = capabilities(t.spec, t.backend.capabilities)
-            if t.answer_requested and not t.replay:
+            if t.open_only:
+                available &= {"read"}
+            elif t.launch_if_needed and raw.fingerprint == "not-running":
+                available &= {"open_application"}
+            elif t.answer_requested and not t.replay:
                 available &= READ
+            if t.spec.launch_if_needed and (
+                not t.launch_if_needed or raw.fingerprint != "not-running"
+            ):
+                available -= {"open_application"}
             safe["available_actions"] = [] if t.spec.live_preview else sorted(available)
             t.goal = filtered_goal
             previous = t.buffer.recent[-1] if t.buffer.recent else None
@@ -116,6 +134,20 @@ class Runner:
         if t.spec.live_preview:
             t.move(State.WAITING_FOR_EVENT, "Live preview on this Mac · no model calls or actions")
             return
+        if t.open_only:
+            await self.read_startup(t, frame)
+            return
+        if t.spec.launch_if_needed:
+            if frame.fingerprint == "not-running":
+                if not t.launch_if_needed:
+                    raise TargetLost("The assigned application stopped.")
+            elif t.launch_if_needed:
+                if t.steps:
+                    raise TargetLost("The application started outside this task.")
+                if t.launch_only:
+                    await self.read_startup(t, frame)
+                    return
+                t.clear_startup()
         if (
             t.spec.finish_on_match
             and not t.replay
@@ -148,6 +180,7 @@ class Runner:
         if (
             t.answer_requested
             and not t.replay
+            and not t.launch_if_needed
             and needs_written_answer(t.goal)
             and not frame.view.get("image")
             and not readable(frame)
@@ -168,12 +201,34 @@ class Runner:
             if t.steps >= t.spec.max_steps:
                 raise Denied("Step limit reached. Review progress and give a new instruction.")
             t.steps += 1
-            action = await self.plan(t, frame)
+            if t.launch_if_needed:
+                # Only the desktop can request this exact, initial launch.
+                # No planner sees or chooses an application to start.
+                action = Action(
+                    action="open_application",
+                    observation_id=frame.view["observation_id"],
+                    target=Target(type="application", id=t.spec.target.removeprefix("native:")),
+                    expected_result="The selected application opens a window.",
+                )
+            else:
+                action = await self.plan(t, frame)
         t.grant.check()
         with timing(t, "permission_ms"):
             t.grant.validate(action, frame.view, t.backend.capabilities)
             preview = t.spec.mode == "dry_run" or (t.preview_only and action.action not in READ)
-            if not preview and t.answer_requested and not t.replay and action.action not in READ:
+            if (
+                t.spec.launch_if_needed
+                and not t.launch_if_needed
+                and action.action == "open_application"
+            ):
+                raise Denied("An application launch requires a fresh task.")
+            if (
+                not preview
+                and t.answer_requested
+                and not t.replay
+                and action.action not in READ
+                and not t.launch_if_needed
+            ):
                 raise Denied("A question about the current view cannot change the target.")
             description = describe(action, frame.view, t.spec.target, preview=preview)
             restriction = restriction_reason(action, frame.write_restrictions)
@@ -187,6 +242,7 @@ class Runner:
         if has_token and action.action != "type":
             raise PrivacyBlocked("Placeholder can only be used on an approved field")
         if action.action == "ask_user":
+            t.stats["clarifications"] = t.stats.get("clarifications", 0) + 1
             t.move(State.WAITING_FOR_USER, t.filter.redact(action.value or action.expected_result))
             return
         if action.action == "finish":
@@ -272,6 +328,41 @@ class Runner:
         t.attempts.append(key)
         await self.dispatch(t, frame, action, review=pending)
 
+    async def read_startup(self, t: Task, frame: Frame) -> None:
+        """Prove a live workspace with a revalidated, filtered local read."""
+        if t.open_only:
+            expected = web_origin(t.spec.url) if t.spec.target == "web" else frame.view["origin"]
+            if t.spec.allow_www_redirect and frame.view["origin"] in t.spec.policy.allowed_origins:
+                # The backend has sealed this workspace to just the landing origin.
+                expected = frame.view["origin"]
+            # A document can finish loading before its first controls appear.
+            # Wait briefly without holding a resource lock or calling a model.
+            for delay in (0, 0.25, 0.5, 1):
+                if delay:
+                    await asyncio.sleep(delay)
+                    async with self.resources.reserve([t.resource], write=False):
+                        frame = await self.observe(t)
+                if not expected or frame.view["origin"] != expected:
+                    raise Denied("The requested website is not visible in this protected view.")
+                if readable(frame):
+                    break
+        if not readable(frame):
+            t.move(State.WAITING_FOR_USER, NO_TEXT)
+            return
+        if t.spec.mode == "dry_run":
+            t.move(State.COMPLETED, "Preview only · The application is already running.")
+            return
+        await self.dispatch(
+            t,
+            frame,
+            Action(
+                action="read",
+                observation_id=frame.view["observation_id"],
+                expected_result="The assigned view contains permitted content.",
+            ),
+            review=None,
+        )
+
     async def verify_answer_read(self, t: Task, frame: Frame, note: str) -> None:
         """A first-turn answer still needs a real read. Never infer a completed write."""
         if t.spec.mode == "dry_run":
@@ -297,7 +388,15 @@ class Runner:
     @staticmethod
     def finish(t: Task, current: Frame, summary: str) -> None:
         outcome = t.verifier.completion(current, t.last_verified, t.last_action)
-        if outcome == "VERIFIED":
+        if outcome == "VERIFIED" and (t.open_only or t.spec.keep_ready):
+            t.grant.check()
+            t.rechecking = False
+            t.needs_instruction = t.awaiting_instruction = True
+            t.move(
+                State.WAITING_FOR_USER,
+                "Ready for your next instruction" if t.open_only else summary,
+            )
+        elif outcome == "VERIFIED":
             t.move(State.COMPLETED, summary)
         else:
             t.stats["unverified_completions"] = t.stats.get("unverified_completions", 0) + 1
@@ -373,9 +472,11 @@ class Runner:
         read_answer: str | None = None,
     ) -> None:
         write = a.action not in READ
+        opening = t.launch_if_needed and a.action == "open_application"
+        launch_only = t.launch_only
         if t.spec.mode == "dry_run" or (t.preview_only and write):
             raise Denied("Preview only. Start a new task to execute an action.")
-        if write and t.answer_requested and not t.replay:
+        if write and t.answer_requested and not t.replay and not opening:
             raise Denied("A question about the current view cannot change the target.")
         if read_answer is not None and (a.action != "read" or not t.answer_requested or t.replay):
             raise Denied("Answer verification requires a local read.")
@@ -396,7 +497,18 @@ class Runner:
             # Check visibility as well as the version, even after explicit confirmation.
             current = await self.observe(t, a.observation_id)
             if frame.signature != current.signature or frame.view != current.view:
-                raise Stale("The visible controls changed")
+                # A local, untargeted startup read consumes the fresh view
+                # itself. A ticker in that same document may have changed.
+                if not (
+                    t.open_only
+                    and a.action == "read"
+                    and a.target is None
+                    and frame.generation == current.generation
+                    and frame.view["origin"]
+                    and frame.view["origin"] == current.view["origin"]
+                    and readable(current)
+                ):
+                    raise Stale("The visible controls changed")
             t.grant.validate(a, current.view, t.backend.capabilities)
             if restriction := restriction_reason(a, current.write_restrictions):
                 raise Denied(restriction)
@@ -435,6 +547,10 @@ class Runner:
                     )
                 else:
                     execute = a
+                    if opening:
+                        # Consume the one-shot launch before crossing the native
+                        # boundary, including when the backend reports a failure.
+                        t.clear_startup()
                     if t.vault.contains(a.value or ""):
                         execute = a.model_copy(
                             update={
@@ -461,6 +577,7 @@ class Runner:
                         del execute
             except Stale:
                 t.in_flight = False
+                uncertain_launch = opening and not t.launch_if_needed
                 await self.db.append(
                     t.id,
                     action_id,
@@ -468,15 +585,22 @@ class Runner:
                     a.action,
                     before,
                     before,
-                    "FAILED",
+                    "INCONCLUSIVE" if uncertain_launch else "FAILED",
                     recovery="STALE",
                 )
+                if uncertain_launch:
+                    t.uncertain = True
+                    raise Denied(
+                        "Launch unconfirmed. Check the application before starting again."
+                    ) from None
                 raise
             t.move(State.VERIFYING, "Checking the result")
             after = self.resources.bump(t.resource) if write else before
             with timing(t, "verification_ms"):
                 post = await self.observe(t) if write or a.action == "wait" else current
                 verdict = t.verifier.effect(result, current, post, write=write)
+                if opening and post.fingerprint == "not-running" and verdict == "VERIFIED":
+                    verdict = "INCONCLUSIVE"
                 if t.replay and verdict == "VERIFIED":
                     try:
                         t.replay.verified(a, post)
@@ -523,7 +647,21 @@ class Runner:
                 )
                 t.history[-1] += f" · {text[:384]}"
             t.retries = 0
-            if read_answer is not None:
+            if t.open_only:
+                self.finish(t, post, "Website verified.")
+            elif launch_only:
+                t.clear_startup()
+                self.finish(
+                    t, post, "Application opened." if opening else "Application is already running."
+                )
+            elif opening:
+                # Preserve the journal dependency, but the launch alone can
+                # never count as evidence for the user's trailing instruction.
+                t.context.pop()
+                t.last_verified = ""
+                t.last_write = None
+                t.move(State.QUEUED, "Application opened. Checking its window.")
+            elif read_answer is not None:
                 t.grant.check()
                 t.stats["local_answer_reads"] = t.stats.get("local_answer_reads", 0) + 1
                 self.finish(t, post, f"Model response · {t.filter.redact(read_answer)}")

@@ -5,6 +5,18 @@ import SwiftUI
 public struct CommandBar: View {
     @Bindable var studio: Studio
     @FocusState private var focused: Bool
+    private var listening: Bool { studio.listeningContinuously }
+    private var prompt: String {
+        if studio.followup != nil {
+            return studio.followupUnavailable ? "Follow-up unavailable" : "Give a follow-up instruction"
+        }
+        if studio.target == "automatic" {
+            return studio.commandAgent?.awaitingInstruction == true
+                ? "Give the next instruction or name another destination…"
+                : "Ask about this window or open a website…"
+        }
+        return "What would you like to do?"
+    }
     public init(_ studio: Studio) { self.studio = studio }
     public var body: some View {
         VStack(alignment: .leading, spacing: 11) {
@@ -22,33 +34,20 @@ public struct CommandBar: View {
             }
             ConnectionBar(studio: studio)
             MessageBar(studio: studio)
-            if studio.microphoneActive { VoiceStatus(studio: studio) }
+            if studio.microphoneActive || listening { VoiceStatus(studio: studio) }
             HStack(spacing: 12) {
-                TextField(
-                    studio.followup == nil
-                        ? "What would you like to do?"
-                        : studio.followupUnavailable
-                            ? "Follow-up unavailable" : "Give a follow-up instruction",
-                    text: $studio.draft
-                )
-                .textFieldStyle(.plain)
-                .font(.system(size: 18, weight: .regular))
-                .accessibilityLabel("Instruction")
-                .disabled(studio.followupUnavailable)
-                .focused($focused)
-                .onAppear { focused = true }
-                .onSubmit { if !studio.microphoneActive { studio.submit() } }
+                TextField(prompt, text: $studio.draft)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 18, weight: .regular))
+                    .accessibilityLabel("Instruction")
+                    .disabled(studio.followupUnavailable)
+                    .focused($focused)
+                    .onAppear { focused = true }
+                    .onSubmit { if !studio.microphoneActive || listening { studio.submit() } }
                 if studio.speaker.active {
                     IconButton("Interrupt speech", "speaker.slash.fill") { studio.speaker.stop() }
                 }
-                IconButton(
-                    studio.microphoneActive ? "Finish dictation" : "Start voice interaction",
-                    studio.microphoneActive ? "stop.circle.fill" : "mic.fill",
-                    color: studio.microphoneActive ? .red : Ink.accent
-                ) { studio.talk() }
-                .disabled(
-                    studio.emergency || studio.launching
-                        || (studio.followupUnavailable && !studio.microphoneActive))
+                voiceControls
 
                 if studio.launching {
                     ProgressView().controlSize(.small)
@@ -60,7 +59,8 @@ public struct CommandBar: View {
                             .font(.system(size: 27)).foregroundStyle(Ink.accent)
                     }
                     .disabled(
-                        !studio.canDispatch || studio.microphoneActive || studio.followupUnavailable
+                        !studio.canDispatch || (studio.microphoneActive && !listening)
+                            || studio.followupUnavailable
                             || studio.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     )
                     .buttonStyle(.plain).accessibilityLabel("Send instruction").help(
@@ -126,10 +126,29 @@ public struct CommandBar: View {
                     }
                 }
             }
-            if let task = studio.commandAgent {
+            if let preview = studio.routePreview {
+                HStack(alignment: .top) {
+                    Image(systemName: "eye").foregroundStyle(Ink.accent)
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text(preview).font(.callout).lineLimit(5).fixedSize(
+                            horizontal: false, vertical: true)
+                        if studio.previewingWebsite && studio.mode == .dryRun {
+                            Button("Run in Background", systemImage: "play.fill") {
+                                studio.mode = .background
+                                studio.submit()
+                            }.disabled(!studio.canDispatch || studio.microphoneActive)
+                                .help(
+                                    "Use this command in Background mode and review any requested access"
+                                )
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    IconButton("Dismiss preview", "xmark") { studio.routePreview = nil }
+                }.padding(10).background(Ink.fill, in: RoundedRectangle(cornerRadius: 10))
+            } else if let task = studio.commandAgent {
                 VStack(alignment: .leading, spacing: 7) {
                     HStack(spacing: 8) {
-                        StatusLabel(state: task.state)
+                        StatusLabel(state: task.state, ready: task.awaitingInstruction == true)
                         Text(task.summary).lineLimit(1).foregroundStyle(.secondary).font(.callout)
                         Spacer(minLength: 0)
                         TaskActions(studio: studio, task: task)
@@ -138,6 +157,22 @@ public struct CommandBar: View {
                             studio.commandExpanded ? "chevron.up" : "chevron.down"
                         ) {
                             studio.commandExpanded.toggle()
+                        }
+                    }
+                    if studio.target == "automatic" {
+                        HStack(spacing: 6) {
+                            let ready = task.awaitingInstruction == true
+                            let name = studio.targetName(task.target, task: task)
+                            Label(
+                                ready ? "Next instruction stays on \(name)" : name,
+                                systemImage: task.mode.symbol
+                            )
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(
+                                .middle)
+                            Spacer(minLength: 0)
+                            if studio.readyWorkspace == task.id && task.state.isTerminal {
+                                Button("New task") { studio.newAgent() }.buttonStyle(.borderless)
+                            }
                         }
                     }
                     if task.requiresRestart == true {
@@ -176,12 +211,49 @@ public struct CommandBar: View {
         .sheet(isPresented: $studio.pickingDisplays) { DisplayPicker(studio: studio) }
         .onChange(of: studio.commandExpanded) { _, _ in studio.present(.resizeCommand) }
         .alert("Send this task to a remote model?", isPresented: $studio.confirmRemote) {
-            Button("Cancel", role: .cancel) { studio.pendingRemote = nil }
+            Button("Cancel", role: .cancel) { studio.declineRemote() }
             Button("Allow this task") { studio.submit(allowRemote: true) }
         } message: {
             Text(
                 "The instruction, filtered observations and task history for \(studio.remoteTarget) will go to \(studio.remoteRecipients.joined(separator: " and ")). \(studio.remoteImages ? "Sanitised images are enabled." : "Images are off.") Provider charges may apply."
             )
+        }
+    }
+
+    private var voiceControls: some View {
+        HStack(spacing: 5) {
+            if !listening {
+                IconButton(
+                    studio.microphoneActive ? "Finish dictation" : "Start voice interaction",
+                    studio.microphoneActive ? "stop.circle.fill" : "mic.fill",
+                    color: studio.microphoneActive ? .red : Ink.accent
+                ) { studio.talk() }
+                .disabled(
+                    studio.emergency || studio.launching
+                        || (studio.followupUnavailable && !studio.microphoneActive))
+            }
+            IconButton(
+                listening ? "End continuous voice session" : "Listen continuously",
+                listening ? "stop.circle.fill" : "waveform.circle",
+                color: listening ? .red : Ink.accent
+            ) {
+                studio.toggleVoiceSession()
+            }
+            .disabled(
+                !listening
+                    && (!studio.canDispatch || studio.microphoneActive || studio.followupUnavailable)
+            )
+            .alert("Keep listening between commands?", isPresented: $studio.listeningReview) {
+                Button("Cancel", role: .cancel) {}
+                Button("Allow and start") {
+                    studio.preferences.continuousVoice = true
+                    studio.toggleContinuousListening()
+                }
+            } message: {
+                Text(
+                    "The microphone can pick up other people. Clear final phrases can start tasks when automatic sending is enabled. Say “stop listening” or close the bar to stop. Review prompts still need a click. Change this preference in Voice settings."
+                )
+            }
         }
     }
 
@@ -195,6 +267,8 @@ public struct CommandBar: View {
                 Label(studio.mode.title, systemImage: studio.mode.symbol)
             }.fixedSize().accessibilityLabel("Execution mode")
             Menu {
+                Button("Automatic", systemImage: "wand.and.stars") { studio.selectTarget("automatic") }
+                Divider()
                 Button("Offline demo", systemImage: "play.rectangle") { studio.selectTarget("demo") }
                 Button("Isolated browser", systemImage: "globe") { studio.selectTarget("web") }
                 Button("Choose application…", systemImage: "macwindow") { studio.chooseApplication() }
@@ -213,8 +287,11 @@ public struct CommandBar: View {
                     studio.open(.browser)
                 }
             } label: {
-                Label(studio.targetName(studio.target), systemImage: "scope")
-                    .lineLimit(1).truncationMode(.middle)
+                Label(
+                    studio.targetName(studio.target),
+                    systemImage: studio.target == "automatic" ? "wand.and.stars" : "scope"
+                )
+                .lineLimit(1).truncationMode(.middle)
             }.accessibilityLabel("Target")
             Spacer(minLength: 0)
             Menu {

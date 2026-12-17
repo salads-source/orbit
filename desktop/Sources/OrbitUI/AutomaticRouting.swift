@@ -1,0 +1,325 @@
+import AppKit
+import OrbitAccessibility
+import OrbitCapture
+import OrbitCore
+import OrbitIPC
+
+/// Private, short-lived result of one user command. It travels with the
+/// destination review instead of overwriting the user's chosen input mode.
+struct ResolvedCommand: Equatable, Sendable {
+    private let id = UUID()
+    let target: String
+    let title: String
+    let mode: Mode
+    let goal: String
+    var url: String?
+    var wwwAlias: String?
+    var openInChrome = false
+    var binding: TabBinding?
+    var selectionID: String?
+    var continuation: String?
+    var native: NativeTarget?
+    var openOnly = false
+    var launchIfNeeded = false
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
+}
+
+extension Studio {
+    /// Delay only the selection work. The normal submit path still owns
+    /// credentials, permissions, starting the engine task and revalidation.
+    func prepareAutomatic(
+        goal: String, localPreview: Bool, livePreview: Bool,
+        send: @escaping @MainActor (ResolvedCommand?) -> Void
+    ) {
+        let original = CommandScope(self)
+        let preview = localPreview || livePreview
+        var intent: CommandIntent
+        do {
+            intent =
+                preview && draft.isEmpty ? .current : try CommandIntent.parse(preview ? draft : goal)
+        } catch { report(error); return }
+        let chosenMode: Mode = localPreview ? .dryRun : livePreview ? .guide : mode
+        if !preview, case .current = intent, let held = readyWorkspace {
+            guard let task = commandAgent, task.id == held, task.awaitingInstruction == true else {
+                problem =
+                    "That workspace is no longer ready. Name the destination or start a new task before using the front window."
+                return
+            }
+            intent = .followup(goal)
+        }
+        if case .followup(let instruction) = intent, !preview,
+            let last = commandAgent, let authority = automaticTasks[last.id],
+            last.canFollowUp, last.confirmation == nil
+        {
+            guard authority == ContinuationAuthority(original), verifyText.isEmpty,
+                last.requiresRestart != true, last.livePreview != true
+            else {
+                problem =
+                    "The mode or permissions changed. Start a new task or use the original settings to continue."
+                return
+            }
+            send(
+                ResolvedCommand(
+                    target: last.target, title: targetName(last.target, task: last),
+                    mode: last.mode, goal: instruction, continuation: last.id))
+            return
+        }
+        // A fresh site is a network operation even in an empty browser.
+        // Preview the proposed launch locally without sending any traffic.
+        if case .website(let url, _) = intent, chosenMode == .dryRun {
+            do {
+                let site = try permittedSite(url)
+                let destination = permittedAlias(url).map { "\(site) or \($0)" } ?? site
+                let signedIn = preferences.openSitesInChrome && !preferences.readOnly
+                if signedIn && preferences.excludesChrome {
+                    throw UserIssue("Chrome is excluded in Privacy.")
+                }
+                let profile =
+                    signedIn
+                    ? "an inactive tab using your Chrome sign-ins"
+                    : "a fresh browser without your sign-ins"
+                previewingWebsite = true
+                routePreview =
+                    "Open \(destination) in \(profile). Orbit will contact the website only when you start."
+            } catch { report(error) }
+            return
+        }
+        launching = true
+        run { [self] in
+            defer {
+                if !launching && pendingRemote == nil { cancelTabSelection() }
+            }
+            let route: ResolvedCommand?
+            do {
+                route = try await resolve(intent, goal: goal, mode: chosenMode, preview: preview)
+            } catch {
+                launching = false
+                guard original == CommandScope(self), !emergency else { return }
+                throw error
+            }
+            launching = false
+            guard let route, original == CommandScope(self), canDispatch else { return }
+            _ = try scope(route.target, route: route)
+            send(route)
+        }
+    }
+
+    func permittedSite(_ url: String) throws -> String {
+        guard let origin = Self.webOrigin(url),
+            preferences.sites.isEmpty || preferences.sites.contains(origin)
+        else { throw UserIssue("This website is outside your allowlist.") }
+        return origin
+    }
+
+    /// Spoken bare sites commonly redirect from the root to www. Explicit
+    /// URLs, ports, paths, masked sites and later navigations stay exact.
+    func permittedAlias(_ url: String) -> String? {
+        guard preferences.allowWwwRedirect, !draft.contains(":"),
+            let parts = URLComponents(string: url), let host = parts.host,
+            !host.hasPrefix("www."), host.split(separator: ".").count == 2,
+            url == "https://" + host
+        else { return nil }
+        let alternate = "https://www." + host
+        for site in [url, alternate] {
+            if (preferences.masks[site]?.count ?? 0) > 0
+                || (!preferences.sites.isEmpty && !preferences.sites.contains(site))
+            {
+                return nil
+            }
+        }
+        return alternate
+    }
+
+    /// A mask must be stored for the actual, sealed origin, even if the
+    /// first coalesced snapshot arrived before the start reply.
+    func pinLanding(_ task: Agent) {
+        guard task.target == "web", let choices = pendingLandings[task.id],
+            let landing = task.preview?["origin"]?.string, choices.contains(landing)
+        else { return }
+        activeScopes[task.id] = landing
+        pendingLandings[task.id] = nil
+    }
+
+    func maskScope(for task: Agent) -> String? {
+        guard pendingLandings[task.id] == nil, let scope = activeScopes[task.id] else { return nil }
+        if task.target == "web", task.preview?["origin"]?.string != scope { return nil }
+        return scope
+    }
+
+    func resolve(_ intent: CommandIntent, goal: String, mode: Mode, preview: Bool) async throws
+        -> ResolvedCommand?
+    {
+        switch intent {
+        case .demo:
+            guard mode == .dryRun || mode == .background || mode == .autonomous else {
+                throw UserIssue("Use Background or Dry run for the offline demo.")
+            }
+            return ResolvedCommand(
+                target: "demo", title: "Offline demo", mode: mode == .dryRun ? mode : .autonomous,
+                goal: "Search for Orbit")
+        case .website(let url, let instruction):
+            let origin = try permittedSite(url)
+            let configured =
+                mode == .background && preferences.openSitesInChrome && !preferences.readOnly && !preview
+            if configured {
+                guard !preferences.excludesChrome else {
+                    throw UserIssue("Chrome is excluded in Privacy.")
+                }
+                guard snapshot.browserConnected else {
+                    throw UserIssue(
+                        "Enable “Open sites in new tabs” in the Orbit extension, or use the isolated browser in Settings."
+                    )
+                }
+            }
+            guard mode != .companion else {
+                throw UserIssue("Use Background for a website. Companion controls a native window.")
+            }
+            let actual: Mode = mode == .background && !configured ? .autonomous : mode
+            let hold = instruction == nil && (actual == .autonomous || actual == .background)
+            let alias = preview ? nil : permittedAlias(url)
+            let destination = alias.map { "\(origin) or \($0)" } ?? origin
+            let title =
+                configured
+                ? "a new Chrome tab at \(destination)" : "an isolated browser at \(destination)"
+            return ResolvedCommand(
+                target: "web", title: title, mode: actual,
+                goal: instruction ?? (hold ? "Open website" : "Read this page"),
+                url: url, wwwAlias: alias, openInChrome: configured, openOnly: hold)
+        case .followup(let next):
+            guard let previous = commandAgent, automaticTasks[previous.id] != nil,
+                let tab = reusableTab(for: previous), mode != .autonomous, mode != .companion
+            else {
+                throw UserIssue(
+                    "That workspace can’t accept a follow-up. Name a destination for a new task.")
+            }
+            return ResolvedCommand(
+                target: tab.target, title: targetName(tab.target), mode: mode, goal: next, binding: tab)
+        case .application(let name, let instruction):
+            let app = try await environment.installed(name)
+            return try await applicationRoute(
+                app, named: true, goal: instruction, mode: mode, preview: preview)
+        case .current:
+            guard mode != .autonomous else {
+                throw UserIssue("Name a website to use an isolated browser.")
+            }
+            let app = try environment.foreground()
+            let result = try await applicationRoute(
+                app, named: false, goal: goal, mode: mode, preview: preview)
+            guard try environment.foreground() == app else {
+                throw UserIssue(
+                    "The front app changed before Orbit could pin it. Send the command again.")
+            }
+            return result
+        }
+    }
+
+    private func applicationRoute(
+        _ app: CommandApp, named: Bool, goal: String?, mode: Mode, preview: Bool
+    ) async throws -> ResolvedCommand? {
+        guard !preferences.excludedApps.contains(app.bundle), app.bundle != Brand.bundleIdentifier,
+            !["com.apple.keychainaccess", "com.apple.passwords", "com.apple.securityagent"].contains(
+                app.bundle.lowercased())
+        else { throw UserIssue("This app is excluded from automatic commands.") }
+        guard mode != .autonomous else {
+            throw UserIssue("Use Background or Companion for an application.")
+        }
+        if !named && app.bundle == "com.google.Chrome" {
+            guard mode != .companion, !preferences.excludesChrome else {
+                throw UserIssue("Check Chrome access in Privacy and use Background, Guide or Dry run.")
+            }
+            guard snapshot.browserConnected else {
+                throw UserIssue("Connect the Orbit extension and enable “Use current tab” in Chrome.")
+            }
+            let (tab, pin) = try await bindChrome(allowed: preferences.sites.sorted())
+            if case .occupied(let owner) = tabUsage(tab) {
+                selected = owner.id
+                throw UserIssue("This tab is in use. Inspect its agent to follow up or stop it.")
+            }
+            if let issue = tabUsage(tab).issue { throw UserIssue(issue) }
+            return ResolvedCommand(
+                target: tab.target, title: targetName(tab.target), mode: mode, goal: goal ?? "Read",
+                binding: tab, selectionID: pin)
+        }
+        guard
+            mode == .companion && named
+                || !DisplaySafety.isBrowser(
+                    app.bundle, registered: isTesting ? [] : DisplaySafety.webHandlers)
+        else {
+            throw UserIssue(
+                "Name the website, or use the command shortcut directly over its Chrome tab.")
+        }
+        let target = "native:" + app.bundle
+        let initial = NativeTarget(
+            bundle: app.bundle, application: app.url, requireStopped: app.pid == nil)
+        var route = ResolvedCommand(
+            target: target, title: app.name, mode: mode, goal: goal ?? "Open application",
+            native: initial)
+        // Enforce the application and projection rules before any AX lookup.
+        _ = try scope(target, route: route)
+        if let pid = app.pid {
+            if named && goal == nil && !preview {
+                previewingWebsite = false
+                routePreview = "\(app.name) is already running. You can give it an instruction by name."
+                return nil
+            }
+            route.native?.window = try await environment.focusedWindow(initial, pid)
+        } else {
+            guard named, mode != .guide, !preferences.readOnly, !preview else {
+                throw UserIssue("The requested app isn’t running. Use Background to request a launch.")
+            }
+            route.launchIfNeeded = true
+        }
+        return route
+    }
+
+    func bindChrome(allowed: [String], opening url: String? = nil) async throws -> (TabBinding, String) {
+        let generation = cancellationGeneration
+        let session = commandSession
+        let token = UUID().uuidString.lowercased()
+        selectingTab = token
+        defer { if selectingTab == token { selectingTab = nil } }
+        let (tab, created) = try await client.currentTab(
+            allowedOrigins: allowed, openURL: url,
+            selectionID: token)
+        if created { provisionalTab = tab }
+        guard selectingTab == token, generation == cancellationGeneration, session == commandSession,
+            !emergency,
+            !preferences.excludesChrome, allowed.isEmpty || allowed.contains(tab.origin)
+        else { throw CancellationError() }
+        // The RPC reply and the coalesced state event can arrive in either order.
+        if assignedTab(tab.target) != tab {
+            let fresh = try await client.snapshot()
+            guard selectingTab == token, generation == cancellationGeneration, session == commandSession,
+                !emergency
+            else { throw CancellationError() }
+            apply(fresh)
+        }
+        guard assignedTab(tab.target) == tab else {
+            throw UserIssue("The Chrome tab changed before the task could start.")
+        }
+        return (tab, token)
+    }
+
+    func cancelTabSelection() {
+        if let token = selectingTab {
+            selectingTab = nil
+            Task(priority: .high) { [client] in try? await client.cancelTabSelection(token) }
+        }
+        guard let tab = provisionalTab else { return }
+        provisionalTab = nil
+        // An automatic invocation may have reused a manually assigned tab.
+        // Only an attachment created by this invocation is provisional.
+        if snapshot.tasks.contains(where: { $0.target == tab.target && !$0.state.isTerminal }) { return }
+        struct Release: Encodable, Sendable { let bindingId: String }
+        Task { [client] in
+            _ = try? await client.call("unassign", Release(bindingId: tab.id), as: Empty.self)
+        }
+    }
+
+    func declineRemote() {
+        pendingRemote = nil
+        confirmRemote = false
+        cancelTabSelection()
+    }
+}

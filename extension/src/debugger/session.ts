@@ -10,6 +10,7 @@ import {
   type Answer,
   type Binding,
   type Command,
+  type SelectionMode,
   type Fault,
   type RawView,
   type Rect,
@@ -20,10 +21,15 @@ import {
 type Frame = {
   id: string;
   url: string;
+  urlFragment?: string;
   loaderId: string;
   parentId?: string;
   unreachableUrl?: string;
 };
+// CDP frame trees split the fragment off, while navigatedWithinDocument sends
+// the full address. Compare one representation or a user-authorized resume
+// after a hash change would constantly invalidate itself.
+const frameAddress = (frame: Frame) => frame.url + (frame.urlFragment ?? "");
 type FrameTree = { frame: Frame; childFrames?: FrameTree[] };
 type CDPMethod =
   | "Page.getFrameTree"
@@ -47,11 +53,25 @@ type Invocation = {
   generation?: number;
   fingerprint?: string;
   monitor?: boolean;
+  rearm?: boolean;
   inspectAX?: boolean;
   axRoles?: Record<string, string>;
+  probe?: string;
 };
-type Effect = { verified?: true; accepted?: true; highlight?: Rect };
-type Epoch = { deadline: number; epoch: number };
+type Effect = {
+  verified?: true;
+  accepted?: true;
+  highlight?: Rect;
+  ticket?: string;
+  navigation?: string;
+};
+type Probe = { fingerprint: string; element?: string; removed?: string };
+type Epoch = {
+  deadline: number;
+  epoch: number;
+  guard?: () => void;
+  verification?: { generation: number; destination?: string };
+};
 const delay = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
 const verified = {
@@ -99,6 +119,15 @@ export class Session {
   private frame?: Frame;
   private targetID = "";
   private running = false;
+  private executing = false;
+  private issued = false;
+  private selected?: {
+    id: string;
+    epoch: number;
+    generation: number;
+    expires: number;
+  };
+  interventionId?: string;
   private permission?: Learning;
   private events?: Step[];
   private monitorContext?: number;
@@ -106,7 +135,16 @@ export class Session {
   private recordingExpiry = 0;
   get idle(): boolean {
     return (
-      !this.running && !this.owner && !this.events && !this.recordingContext
+      !this.running &&
+      !this.owner &&
+      !this.events &&
+      !this.recordingContext &&
+      !this.interventionId
+    );
+  }
+  get inUse(): boolean {
+    return (
+      this.running || !!this.owner || !!this.recordingContext || this.mayRecord
     );
   }
   async requestDownload(url: string): Promise<void> {
@@ -160,6 +198,8 @@ export class Session {
   constructor(
     readonly site: Site,
     private readonly browserID: string,
+    readonly keep = false,
+    readonly automatic?: SelectionMode,
   ) {
     this.debuggee = Object.freeze({ tabId: site.tabId });
   }
@@ -176,6 +216,7 @@ export class Session {
     };
   }
   private check(token: Epoch): void {
+    token.guard?.();
     if (!this.alive || !this.attached || token.deadline <= Date.now())
       throw new ScopeError("lost");
     if (this.epoch !== token.epoch) throw new ScopeError("stale");
@@ -204,6 +245,8 @@ export class Session {
       (tab.url && origin(tab.url) !== this.site.origin)
     )
       throw new ScopeError("lost");
+    if (tab.status === "loading" || tab.pendingUrl)
+      throw new ScopeError("stale");
   }
   private update(frame: Frame): void {
     if (
@@ -213,15 +256,16 @@ export class Session {
       (this.frame && this.frame.id !== frame.id)
     )
       throw new ScopeError("lost");
+    const address = frameAddress(frame);
     if (
       !this.frame ||
       this.frame.loaderId !== frame.loaderId ||
-      this.frame.url !== frame.url
+      this.frame.url !== address
     ) {
       this.generation++;
       this.seen = undefined;
     }
-    this.frame = frame;
+    this.frame = { ...frame, url: address, urlFragment: undefined };
   }
   private async current(token: Epoch): Promise<FrameTree> {
     await this.validateTab();
@@ -229,14 +273,38 @@ export class Session {
       token,
       "Page.getFrameTree",
     );
+    // A navigation can commit before its event is delivered. Do not refresh
+    // an owned retained session's view from the new page in that interval.
+    if (
+      this.watchNavigation &&
+      this.frame &&
+      (this.frame.loaderId !== frameTree.frame.loaderId ||
+        this.frame.url !== frameAddress(frameTree.frame))
+    )
+      throw new ScopeError("stale");
     this.update(frameTree.frame);
+    const verify = token.verification;
+    if (
+      verify &&
+      this.generation !== verify.generation &&
+      (this.generation !== verify.generation + 1 ||
+        !verify.destination ||
+        this.frame?.url !== verify.destination)
+    )
+      throw new ScopeError("uncertain");
     return frameTree;
   }
 
-  async attach(): Promise<void> {
+  async attach(selection?: {
+    guard: () => void;
+    deadline: number;
+  }): Promise<void> {
+    this.attached = !!selection;
+    selection?.guard();
     const tab = await chrome.tabs.get(this.site.tabId);
+    selection?.guard();
     if (
-      !tab.active ||
+      tab.active !== (this.automatic !== "openSites") ||
       !this.alive ||
       tab.status === "loading" ||
       tab.incognito ||
@@ -244,9 +312,13 @@ export class Session {
       (tab.url && origin(tab.url) !== this.site.origin)
     )
       throw new ScopeError("lost");
-    await chrome.debugger.attach(this.debuggee, "1.3");
+    if (!selection) await chrome.debugger.attach(this.debuggee, "1.3");
     this.attached = true;
-    const token = { deadline: Date.now() + 5500, epoch: this.epoch };
+    const token = {
+      deadline: Math.min(Date.now() + 5500, selection?.deadline ?? Infinity),
+      epoch: this.epoch,
+      guard: selection?.guard,
+    };
     try {
       await this.current(token);
       const { targetInfo } = await this.cdp<{
@@ -271,9 +343,67 @@ export class Session {
     }
   }
 
-  event(method: string, params?: Record<string, unknown>): boolean {
+  async pinSelection(
+    id: string | undefined,
+    guard: () => void,
+    deadline: number,
+  ) {
+    this.selected = undefined;
+    if (!id) return;
+    if (this.inUse) throw new ScopeError("lost");
+    // A previously interrupted or navigated tab can have a dormant monitor.
+    // Re-arm the listener without observing the page, then tie this one
+    // gesture to the exact state that may be read when the task starts.
+    if (this.published) {
+      this.running = true;
+      try {
+        const armed = await this.invoke<Effect>(
+          { epoch: this.epoch, guard, deadline },
+          { monitor: true, rearm: true },
+        );
+        if (!armed.verified) throw new ScopeError("lost");
+      } finally {
+        this.running = false;
+      }
+    }
+    guard();
+    this.selected = {
+      id,
+      generation: this.generation,
+      epoch: this.epoch,
+      expires: Date.now() + 120_000,
+    };
+  }
+
+  private get watchNavigation(): boolean {
+    return this.keep && this.published && !!this.owner && !this.issued;
+  }
+
+  private interrupt(): "interrupted" {
+    this.epoch++;
+    this.seen = undefined;
+    this.interventionId = crypto.randomUUID();
+    return "interrupted";
+  }
+
+  event(
+    method: string,
+    params?: Record<string, unknown>,
+  ): boolean | "interrupted" {
     if (!this.alive) return false;
     if (method === "Runtime.bindingCalled" && params?.name === this.signal) {
+      if (
+        params.payload === "intervention" &&
+        this.keep &&
+        this.published &&
+        !this.executing &&
+        !this.permission &&
+        !this.recording &&
+        !this.recordingContext &&
+        this.monitorContext &&
+        params.executionContextId === this.monitorContext
+      )
+        return this.interrupt();
       if (
         !this.events ||
         Date.now() >= this.recordingExpiry ||
@@ -308,6 +438,14 @@ export class Session {
       ].includes(method)
     )
       return false;
+    const prior = this.generation;
+    if (
+      method === "Page.frameStartedLoading" &&
+      this.frame &&
+      params?.frameId === this.frame.id &&
+      this.watchNavigation
+    )
+      return this.interrupt();
     try {
       if (
         method === "Page.frameNavigated" &&
@@ -325,6 +463,11 @@ export class Session {
     } catch {
       return false;
     }
+    // Address-bar and history changes bypass the document input monitor.
+    // A retained tab may navigate freely while idle. An active task needs
+    // a fresh user instruction or Resume before seeing the new document.
+    if (this.watchNavigation && prior !== this.generation)
+      return this.interrupt();
     return true;
   }
 
@@ -343,10 +486,16 @@ export class Session {
       worldName: this.world,
     });
     this.monitorContext = executionContextId;
+    if (action) {
+      this.check(token);
+      if (generation !== this.generation) throw new ScopeError("stale");
+      this.issued = true;
+    }
     const value = {
       origin: this.site.origin,
       ...options,
       fixture: false,
+      keep: this.keep,
       signal: this.signal,
       deadline: Math.min(token.deadline, Date.now() + 1000),
     };
@@ -539,29 +688,78 @@ export class Session {
       });
       await delay(650);
       await this.cdp(token, "Overlay.hideHighlight");
-      return verified;
+      return generation === this.generation ? verified : { code: "uncertain" };
     }
-    if (effect.verified) return verified;
+    if (effect.verified)
+      return generation === this.generation ? verified : { code: "uncertain" };
     if (effect.accepted) {
-      for (let attempt = 0; attempt < 10; attempt++) {
-        await delay(80);
-        try {
-          const after = await this.observe(token, false, false);
-          if (action.action === "navigate") {
-            if (
-              after.generation > generation &&
-              this.frame?.url === new URL(action.value!).href
-            )
-              return verified;
-          } else if (
-            after.generation !== generation ||
-            after.fingerprint !== fingerprint
+      let destination: string | undefined;
+      if (action.action === "navigate" && action.value)
+        destination = new URL(action.value).href;
+      else if (
+        action.action === "click" &&
+        effect.navigation &&
+        !/[?#]/.test(effect.navigation) &&
+        origin(effect.navigation) === this.site.origin &&
+        new URL(effect.navigation).href === effect.navigation
+      )
+        destination = effect.navigation;
+      // Local and ephemeral. Never attach the URL to the returned evidence.
+      token.verification = { generation, destination };
+      return this.verifyEffect(token, action, generation, effect.ticket);
+    }
+    return { code: "uncertain" };
+  }
+
+  private async verifyEffect(
+    token: Epoch,
+    action: Action,
+    generation: number,
+    ticket?: string,
+  ): Promise<Answer> {
+    if (action.action !== "navigate" && !ticket) return { code: "uncertain" };
+    // The page's timers can be throttled even while the worker is responsive.
+    // Leave time for the native reply. These probes never carry an action.
+    const until = Math.min(
+      performance.now() + 3200,
+      performance.now() + token.deadline - Date.now() - 500,
+    );
+    for (let attempt = 0; attempt < 18; attempt++) {
+      const pause = Math.min(70 + 40 * attempt, 230);
+      if (performance.now() + pause >= until) break;
+      await delay(pause);
+      if (performance.now() >= until) break;
+      try {
+        const sample = await this.invoke<Probe>(token, {
+          probe: ticket ?? "navigation",
+        });
+        if (performance.now() >= until) break;
+        const evidence = {
+          ...verified,
+          generation: this.generation,
+          fingerprint: sample.fingerprint,
+        };
+        if (this.generation > generation) {
+          if (
+            this.generation === generation + 1 &&
+            token.verification?.destination &&
+            this.frame?.url === token.verification.destination
           )
-            return verified;
-        } catch (error) {
-          if (!(error instanceof ScopeError && error.code === "stale"))
-            throw error;
+            return evidence;
+          return { code: "uncertain" };
+        } else if (ticket && (sample.element || sample.removed)) {
+          return {
+            ...evidence,
+            element: sample.element ?? sample.removed,
+            removed: !!sample.removed,
+          };
         }
+      } catch (error) {
+        // A stale post-dispatch read must never turn into a pre-dispatch
+        // "stale" result. The engine may replan a pre-dispatch failure.
+        if (!(error instanceof ScopeError && error.code === "stale"))
+          throw error;
+        if (this.epoch !== token.epoch) break;
       }
     }
     return { code: "uncertain" };
@@ -662,7 +860,24 @@ export class Session {
     )
       return { code: "lost" };
     if (this.recording || this.recordingContext) return { code: "lost" };
+    if (command.op === "observe") {
+      const grant = this.selected;
+      this.selected = undefined;
+      if (
+        command.selection_id &&
+        (!grant ||
+          this.owner ||
+          this.running ||
+          grant.id !== command.selection_id ||
+          grant.epoch !== this.epoch ||
+          grant.generation !== this.generation ||
+          Date.now() >= grant.expires)
+      )
+        return { code: "lost" };
+    }
     if (this.running) return { code: "stale" };
+    if (command.intervention_id !== this.interventionId)
+      return { code: "stale" };
     if (command.op === "learn") {
       if (this.owner || !command.learning) return { code: "denied" };
       this.permission = command.learning;
@@ -670,13 +885,24 @@ export class Session {
     }
     this.permission = undefined;
     this.running = true;
+    this.executing = command.op === "execute";
     this.owner = command.task_id;
     const token = { deadline: command.deadline_ms, epoch: this.epoch };
     try {
       if (command.op === "observe") {
+        if (command.intervention_id) {
+          // Only a user-authorized read can reopen the interrupted world.
+          const armed = await this.invoke<Effect>(token, {
+            monitor: true,
+            rearm: true,
+          });
+          if (!armed.verified) return { code: "lost" };
+        }
         for (let attempt = 0; attempt < 3; attempt++) {
           try {
             const view = await this.observe(token, command.capture_image);
+            this.check(token);
+            this.interventionId = undefined;
             this.seen = {
               generation: view.generation,
               fingerprint: view.fingerprint,
@@ -707,6 +933,8 @@ export class Session {
       return { code: error instanceof ScopeError ? error.code : "lost" };
     } finally {
       this.running = false;
+      this.executing = false;
+      this.issued = false;
     }
   }
   release(task: string): void {

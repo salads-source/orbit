@@ -6,12 +6,12 @@ import XCTest
 @testable import OrbitUI
 
 @MainActor final class RestartTests: XCTestCase {
-    private func binding() throws -> TabBinding {
+    private func binding(_ id: String = "private-binding", tab: Int = 1) throws -> TabBinding {
         try Wire.decode(
             TabBinding.self,
             Data(
                 """
-                {"id":"private-binding","origin":"https://fixture.test","tab_id":1,"window_id":2}
+                {"id":"\(id)","origin":"https://fixture.test","tab_id":\(tab),"window_id":2}
                 """.utf8))
     }
 
@@ -19,11 +19,12 @@ import XCTest
         _ state: Agent.State, restart: Bool? = nil, target: String = "chrome:private-binding",
         id: String = "sample"
     ) throws -> Agent {
+        let now = Date().timeIntervalSince1970
         var values: [String: Any] = [
             "id": id, "target": target, "mode": "background", "goal": "Click search",
             "provider": "mock", "state": state.rawValue, "summary": "Check the target",
-            "created_at": 100, "updated_at": 112, "priority": 5, "history": [], "metrics": [:],
-            "rechecking": true, "needs_instruction": true,
+            "created_at": now - 12, "updated_at": now, "priority": 5, "history": [], "metrics": [:],
+            "rechecking": restart == true, "needs_instruction": restart == true,
         ]
         values["requires_restart"] = restart
         if restart == true && state == .paused {
@@ -66,7 +67,7 @@ import XCTest
         XCTAssertEqual(studio.targetName("chrome", task: history), "Chrome tab")
         XCTAssertEqual(studio.targetName(blocked.target, task: blocked), "Chrome · Assignment ended")
         let detached = studio.restartGuidance(for: blocked)
-        XCTAssertTrue(detached.contains("Assign it again"))
+        XCTAssertTrue(detached.contains("Use Automatic"))
         XCTAssertFalse(detached.contains("private-binding"))
         let binding = try binding()
         studio.apply(Snapshot(tasks: [blocked], bindings: [binding], browserConnected: true))
@@ -74,7 +75,116 @@ import XCTest
         let attached = studio.restartGuidance(for: blocked)
         XCTAssertFalse(attached.contains("Assign it again"))
         XCTAssertTrue(attached.contains("new task"))
+        XCTAssertTrue(attached.contains("don’t need to assign"))
         XCTAssertFalse(studio.launching)
+    }
+
+    func testBusyTabsRouteToTheirOwnerAndNeverStartAnotherTask() throws {
+        let studio = Studio(testDirectory: URL(fileURLWithPath: "/tmp"))
+        studio.connection = .online
+        let tab = try binding()
+        let history = try task(.completed, id: "history")
+        for (state, restart, label) in [
+            (Agent.State.queued, false, "In use"), (.executing, false, "In use"),
+            (.paused, false, "Paused"), (.waitingForUser, false, "Needs approval"),
+            (.waitingForUser, true, "Paused"),
+        ] {
+            let owner = try task(state, restart: restart)
+            studio.apply(Snapshot(tasks: [history, owner], bindings: [tab], browserConnected: true))
+            XCTAssertEqual(studio.tabUsage(tab).label, label)
+            XCTAssertNil(studio.reusableTab(for: history))
+            XCTAssertThrowsError(try studio.scope(tab.target))
+            studio.page = .browser
+            studio.selected = history.id
+            studio.draft = "Keep this draft"
+            studio.newAgent(for: tab)
+            XCTAssertEqual(studio.draft, "Keep this draft")
+            XCTAssertEqual(studio.target, "demo")
+            studio.inspectOwner(tab)
+            XCTAssertEqual(studio.page, .agents)
+            XCTAssertEqual(studio.selected, owner.id)
+            studio.target = tab.target
+            studio.problem = nil
+            studio.submit()
+            XCTAssertEqual(studio.problem, studio.tabUsage(tab).issue)
+            XCTAssertFalse(studio.launching)
+            XCTAssertFalse(studio.confirmRemote)
+            studio.target = "demo"
+        }
+    }
+
+    func testUnpublishedStartReservesItsBindingUntilTheOwnerFinishes() throws {
+        let studio = Studio(testDirectory: URL(fileURLWithPath: "/tmp"))
+        let tab = try binding()
+        let other = try binding("other", tab: 2)
+        let history = try task(.completed, id: "history")
+        let initial = Snapshot(tasks: [history], bindings: [tab, other], browserConnected: true)
+        studio.apply(initial)
+        XCTAssertEqual(studio.reusableTab(for: history), tab)
+        studio.registerWorkspace(
+            "next", scope: tab.origin, request: Start(goal: "New", target: tab.target))
+        studio.apply(initial)
+        XCTAssertEqual(studio.tabUsage(tab).label, "Starting")
+        XCTAssertEqual(studio.tabUsage(other).label, "Ready")
+        XCTAssertNil(studio.reusableTab(for: history))
+        studio.apply(
+            Snapshot(
+                tasks: [try task(.paused, id: "next"), history], bindings: [tab], browserConnected: true)
+        )
+        XCTAssertEqual(studio.tabUsage(tab).label, "Paused")
+        let cancelled = try task(.cancelled, id: "next")
+        studio.apply(Snapshot(tasks: [cancelled, history], bindings: [tab], browserConnected: true))
+        XCTAssertEqual(studio.tabUsage(tab).label, "Ready")
+        let available = try XCTUnwrap(studio.reusableTab(for: cancelled))
+        studio.draft = "Never replay this instruction"
+        studio.newAgent(for: available)
+        XCTAssertTrue(studio.draft.isEmpty)
+        XCTAssertEqual(studio.target, tab.target)
+        XCTAssertNil(studio.activeCommand)
+        XCTAssertFalse(studio.launching)
+    }
+
+    func testTakingTabWithdrawsPendingNewTaskConsent() throws {
+        let studio = Studio(testDirectory: URL(fileURLWithPath: "/tmp"))
+        let tab = try binding()
+        studio.connection = .online
+        studio.apply(Snapshot(bindings: [tab], browserConnected: true))
+        studio.preferences.localOnly = false
+        studio.preferences.provider = .openai
+        studio.newAgent(for: tab)
+        studio.draft = "Read a synthetic page"
+        studio.submit()
+        XCTAssertTrue(studio.confirmRemote)
+        studio.apply(
+            Snapshot(tasks: [try task(.planning)], bindings: [tab], browserConnected: true))
+        XCTAssertFalse(studio.confirmRemote)
+        XCTAssertNil(studio.pendingRemote)
+        XCTAssertEqual(studio.draft, "Read a synthetic page")
+        XCTAssertFalse(studio.launching)
+    }
+
+    func testTerminalTabReuseRequiresTheOriginalIdleAssignment() throws {
+        let studio = Studio(testDirectory: URL(fileURLWithPath: "/tmp"))
+        let original = try binding()
+        let history = try task(.failed)
+        let initial = Snapshot(tasks: [history], bindings: [original], browserConnected: true)
+        studio.apply(initial)
+        let offered = try XCTUnwrap(studio.reusableTab(for: history))
+        studio.draft = "Keep this draft"
+        for changed in [try binding("replacement"), try binding(tab: 9)] {
+            studio.apply(Snapshot(tasks: [history], bindings: [changed], browserConnected: true))
+            XCTAssertNil(studio.reusableTab(for: history))
+            studio.newAgent(for: offered)
+            XCTAssertEqual(studio.draft, "Keep this draft")
+        }
+        studio.apply(Snapshot(tasks: [history], bindings: [original], browserConnected: false))
+        XCTAssertNil(studio.reusableTab(for: history))
+        studio.apply(initial)
+        studio.preferences.excludedApps = ["com.google.Chrome"]
+        XCTAssertEqual(studio.tabUsage(original).label, "Restricted")
+        XCTAssertNil(studio.reusableTab(for: history))
+        studio.newAgent(for: original)
+        XCTAssertEqual(studio.draft, "Keep this draft")
     }
 
     func testUseTabStartsCleanInCompatiblePreferredMode() throws {
@@ -174,6 +284,27 @@ import XCTest
             studio.selected = paused.id
             studio.target = paused.target
             studio.mode = .background
+            let tabs = Studio(testDirectory: URL(fileURLWithPath: "/tmp"))
+            tabs.connection = .online
+            let assignments = try [
+                binding(), binding("second", tab: 2), binding("third", tab: 3),
+                binding("fourth", tab: 4),
+            ]
+            let finished = try task(.completed, id: "done")
+            let leased = try [
+                task(.executing, target: assignments[1].target, id: "busy"),
+                task(.waitingForUser, target: assignments[2].target, id: "approval"),
+                task(.paused, target: assignments[3].target, id: "paused"),
+            ]
+            tabs.apply(
+                Snapshot(tasks: [finished] + leased, bindings: assignments, browserConnected: true))
+            tabs.selected = finished.id
+            let uncertain = Studio(testDirectory: URL(fileURLWithPath: "/tmp"))
+            uncertain.connection = .online
+            uncertain.apply(
+                Snapshot(
+                    tasks: [try task(.waitingForUser, restart: true)], bindings: [assignments[0]],
+                    browserConnected: true))
             let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
                 .deletingLastPathComponent().deletingLastPathComponent().appending(
                     path: "build/ui-check")
@@ -182,6 +313,12 @@ import XCTest
                 for (name, pane, width) in [
                     ("restart", AnyView(Workspace(studio)), 946.0),
                     ("restart-command", AnyView(CommandBar(studio)), 646.0),
+                    ("tab-reuse", AnyView(Workspace(tabs)), 946.0),
+                    ("tab-uncertain", AnyView(Workspace(uncertain)), 946.0),
+                    (
+                        "tab-assignments", AnyView(BrowserSetup(studio: tabs).background(Ink.surface)),
+                        526.0
+                    ),
                 ] {
                     let view = NSHostingView(
                         rootView: pane.environment(\.colorScheme, dark ? .dark : .light))

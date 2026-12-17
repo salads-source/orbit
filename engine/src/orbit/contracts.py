@@ -168,6 +168,21 @@ class Receipt(Strict):
     detail: str = Field(max_length=2048)
 
 
+class BrowserReceipt(Receipt):
+    """Transient evidence. Match it to a fresh filtered frame before journalling success."""
+
+    generation: int = Field(ge=1)
+    fingerprint: Annotated[str, Field(pattern="^[0-9a-f]{32}$")]
+    element: Annotated[str, Field(pattern="^[a-zA-Z][a-zA-Z0-9_-]{0,60}$")] | None = None
+    removed: bool = False
+
+    @model_validator(mode="after")
+    def validate_evidence(self) -> Self:
+        if self.verified != "VERIFIED" or (self.removed and not self.element):
+            raise ValueError("Invalid browser effect")
+        return self
+
+
 class ObservationBackend(Protocol):
     async def observe(self) -> RawView: ...
 

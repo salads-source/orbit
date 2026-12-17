@@ -62,7 +62,6 @@ def capabilities(spec: Run, available: frozenset[str]) -> frozenset[str]:
         if spec.mode == "background":
             verbs -= {
                 "highlight",
-                "open_application",
                 "focus_window",
                 "press",
                 "drag",

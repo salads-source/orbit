@@ -46,7 +46,7 @@ EDGES = {
     State.EXECUTING: {State.VERIFYING, State.WAITING_FOR_EVENT, State.QUEUED},
     State.VERIFYING: {State.COMPLETED, State.QUEUED, State.WAITING_FOR_USER},
     State.WAITING_FOR_EVENT: {State.QUEUED, State.VERIFYING},
-    State.WAITING_FOR_USER: {State.QUEUED},
+    State.WAITING_FOR_USER: {State.QUEUED, State.COMPLETED},
     State.PAUSED: {State.QUEUED},
 }
 

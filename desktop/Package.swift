@@ -37,6 +37,10 @@ let package = Package(
                 "OrbitIPC",
             ]),
         .executableTarget(name: "OrbitApp", dependencies: ["OrbitCore", "OrbitUI", "OrbitIPC"]),
+        // Developer check only. Never installed inside Orbit.app, run by XCTest or invoked by CI.
+        .executableTarget(
+            name: "OrbitOpenAICheck", dependencies: ["OrbitCore", "OrbitKeychain", "OrbitIPC"],
+            path: "Tests/OrbitOpenAICheck"),
         .testTarget(
             name: "OrbitUITests",
             dependencies: ["OrbitCore", "OrbitUI", "OrbitAudio", "OrbitWhisper", "SpeechFixtureSupport"]),

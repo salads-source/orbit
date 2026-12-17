@@ -14,11 +14,16 @@ public struct WindowChoice: Identifiable, @unchecked Sendable {
 public struct NativeTarget: Sendable {
     public let bundle: String
     public let application: URL
+    public let requireStopped: Bool
     public var window: WindowChoice?
-    public init(bundle: String, application: URL, window: WindowChoice? = nil) {
+    public init(
+        bundle: String, application: URL, window: WindowChoice? = nil,
+        requireStopped: Bool = false
+    ) {
         self.bundle = bundle
         self.application = application.standardizedFileURL.resolvingSymlinksInPath()
         self.window = window
+        self.requireStopped = requireStopped
     }
 
     func process() throws -> NSRunningApplication? {
@@ -34,6 +39,27 @@ public struct NativeTarget: Sendable {
             }
         guard matches.count <= 1 else { throw UserIssue("Several copies of this app are running.") }
         return matches.first
+    }
+
+    /// Resolve one opaque AX handle. Automatic commands don't enumerate
+    /// window titles, read controls or activate the target to make a selection.
+    public func focusedWindow(pid expected: pid_t) async throws -> WindowChoice {
+        try await Task.detached {
+            guard AXIsProcessTrusted(), let running = try process(),
+                running.processIdentifier == expected
+            else { throw UserIssue("Allow Accessibility and keep the requested app open.") }
+            let root = AXUIElementCreateApplication(expected)
+            AXUIElementSetMessagingTimeout(root, 0.35)
+            guard let window = root.element(kAXFocusedWindowAttribute),
+                window.pid == expected, window.role == kAXWindowRole, window.frame != nil,
+                !window.bool(kAXMinimizedAttribute),
+                let confirmed = root.element(kAXFocusedWindowAttribute), CFEqual(window, confirmed)
+            else {
+                throw UserIssue(
+                    "Orbit couldn’t identify one stable window. Bring it forward and try again.")
+            }
+            return WindowChoice(id: UUID(), title: "Current window", owner: expected, window: window)
+        }.value
     }
 
     public func choices() async throws -> [WindowChoice] {

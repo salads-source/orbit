@@ -65,6 +65,17 @@ function orbitPage(command) {
   }
 
   const scope = globalThis;
+  if (
+    command.rearm &&
+    command.monitor &&
+    command.keep &&
+    scope.orbitState?.interrupted
+  ) {
+    if (scope.orbitState.signal !== command.signal || expired())
+      return { code: "lost" };
+    scope.orbitState.listener.abort();
+    delete scope.orbitState;
+  }
   if (command.dispose) {
     const state = scope.orbitState;
     if (!state || state.signal !== command.signal) return { code: "lost" };
@@ -77,6 +88,7 @@ function orbitPage(command) {
     const state = {
       signal: command.signal,
       listener: new AbortController(),
+      keep: command.keep === true,
       nodes: new WeakMap(),
       sequence: 0,
       interrupted: false,
@@ -85,9 +97,17 @@ function orbitPage(command) {
     scope.orbitState = state;
     const interrupt = (event) => {
       if (!event.isTrusted || state.interrupted || state.stopRecording) return;
+      // A shortcut used to switch apps can deliver just the modifier to the
+      // old tab. Never forward a key code, character or entered text.
+      if (
+        state.keep &&
+        event.type === "keydown" &&
+        /^(?:Meta|Control|Alt|Shift)(?:Left|Right)$/.test(event.code)
+      )
+        return;
       state.interrupted = true;
+      delete state.pending;
       state.listener.abort();
-      // Never read or record individual keys or entered text.
       const notify = scope[state.signal];
       if (typeof notify === "function") notify("intervention");
     };
@@ -106,6 +126,9 @@ function orbitPage(command) {
       });
   }
   const state = scope.orbitState;
+  // Only a follow-up probe of this particular dispatch may use the baseline.
+  // A normal observation, another action or a disposed world ends the check.
+  if (!command.probe) delete state.pending;
   if (command.stopRecording) {
     if (!state.stopRecording) return { code: "lost" };
     state.stopRecording();
@@ -171,6 +194,16 @@ function orbitPage(command) {
       lanes[3] = Math.imul(lanes[3] + n, 668265263);
     }
     return lanes.map((n) => (n >>> 0).toString(16).padStart(8, "0")).join("");
+  }
+  // Keep previously usable references stable. Long decimal runs in a hash
+  // can look like a payment card and suppress a perfectly ordinary control.
+  // Rekey only those references locally. Never exempt any identifier from
+  // the engine's privacy checks, including custom rules and protected text.
+  function referenceDigest(value) {
+    let hex = digest(value);
+    for (let i = 0; i < 8 && /\d{13}/.test(hex); i++)
+      hex = digest("ref:" + i + ":" + value);
+    return hex;
   }
   function roleOf(el) {
     const explicit = el.getAttribute("role");
@@ -280,7 +313,7 @@ function orbitPage(command) {
         : label;
     return (
       "e_" +
-      digest(
+      referenceDigest(
         JSON.stringify([
           location.origin,
           el.tagName,
@@ -308,7 +341,8 @@ function orbitPage(command) {
     }
   };
   // Account for clicks on descendants of links, submit buttons and labels.
-  // Addresses are local fingerprint inputs only. Never attach them to a row.
+  // Addresses stay local to the fingerprint and controller. Never attach
+  // them to a row, model observation or receipt.
   function destinations(el) {
     const link = el.closest("a[href],area[href]");
     const control =
@@ -428,7 +462,7 @@ function orbitPage(command) {
   for (const { el, serial, item } of rows) {
     if (counts.get(item.id) !== 1) {
       // Never persist an ambiguous identity across page loads or node reuse.
-      item.id = "tmp_" + digest(state.nonce + serial);
+      item.id = "tmp_" + referenceDigest(state.nonce + serial);
     }
     const destination = destinations(el).scope;
     const restriction = writeRestriction(destination);
@@ -593,6 +627,38 @@ function orbitPage(command) {
   );
   if (command.fingerprint && command.fingerprint !== fingerprint)
     return { code: "stale" };
+  if (command.probe) {
+    const pending = state.pending;
+    // Navigation is verified separately by the controller against the actual
+    // frame generation. Never use an old baseline in a new document.
+    if (!pending || pending.ticket !== command.probe) return { fingerprint };
+    const sample = resultRows(pending);
+    const result = { fingerprint };
+    if (sample && fingerprint !== pending.before) {
+      const change = sample.find(({ serial, value, box }) => {
+        const old = pending.rows.get(serial);
+        return (
+          (old && (old.value !== value || (old.moved && old.box !== box))) ||
+          (!old && !pending.values.has(value))
+        );
+      });
+      if (change) {
+        result.element = change.id;
+        result.sample = digest(change.id + change.value + change.box);
+      } else if (pending.removed && !controls.has(pending.removed)) {
+        result.removed = pending.removed;
+        result.sample = digest("removed:" + pending.removed);
+      }
+    }
+    // Require two consecutive reads of the same local effect. Background page
+    // timers can be throttled, so the caller schedules checks outside the page.
+    if (result.sample && result.sample === pending.previous) {
+      delete state.pending;
+      return result;
+    }
+    pending.previous = result.sample;
+    return { fingerprint };
+  }
   if (!command.action) {
     const framed = !!document.querySelector(
       "iframe,frame,embed,object,portal,fencedframe",
@@ -633,6 +699,141 @@ function orbitPage(command) {
 
   // Validate and act synchronously in this single JS turn. No untrusted
   // selector or document script is ever evaluated from a model response.
+  function resultRows(scope) {
+    const target = scope.target.deref();
+    const region = scope.region?.deref();
+    if (
+      target?.closest('[aria-busy="true"]') ||
+      region?.closest('[aria-busy="true"]')
+    )
+      return null;
+    const linked = scope.linked.map((ref) => ref.deref());
+    const output = [];
+    for (const { el: node, serial, item } of rows) {
+      if (
+        item.sensitive ||
+        node.closest(
+          'time,progress,meter,[role="timer"],[role="progressbar"],[aria-busy="true"]',
+        )
+      )
+        continue;
+      const direct = target === node || target?.contains(node);
+      // A handler can write to a page-level status region synchronously.
+      // A later change to that same region is insufficient on its own.
+      const notice =
+        !scope.explicit && node.matches("output,[role=status],[role=alert]");
+      if (
+        !direct &&
+        !(notice && (!scope.notices || scope.notices.has(serial))) &&
+        !(scope.explicit
+          ? linked.some((el) => el?.contains(node))
+          : region?.contains(node) &&
+            node.closest(scope.selector) === (scope.owner?.deref() ?? null))
+      )
+        continue;
+      // Focus, viewport, style and unrelated node replacement do not establish
+      // an asynchronous outcome. Keep only digests and local references.
+      const value = digest(
+        JSON.stringify([
+          item.role,
+          item.text,
+          node.hasAttribute("open"),
+          node.getAttribute("aria-checked"),
+          node.getAttribute("aria-pressed"),
+          node.getAttribute("aria-expanded"),
+          node.getAttribute("aria-selected"),
+        ]),
+      );
+      output.push({
+        id: item.id,
+        serial,
+        value,
+        notice,
+        box: JSON.stringify(item.bounds),
+      });
+    }
+    return output;
+  }
+
+  function dispatchOnce(send) {
+    const selector =
+      "section,article,aside,dialog,details,fieldset,li,tr,[role=region],[role=group],[role=dialog],[role=listitem],[role=row]";
+    const owner = el.closest(selector);
+    const root = owner || form?.parentElement || el.parentElement;
+    const names = (el.getAttribute("aria-controls") || "")
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    const linked = names
+      .slice(0, 8)
+      .map((id) => document.getElementById(id))
+      .filter(Boolean)
+      .map((node) => new WeakRef(node));
+    const pending = {
+      ticket: digest(
+        state.nonce + ":" + (state.dispatch = (state.dispatch || 0) + 1),
+      ),
+      target: new WeakRef(el),
+      selector,
+      region: root && new WeakRef(root),
+      owner: owner && new WeakRef(owner),
+      explicit: names.length > 0,
+      linked,
+      before: fingerprint,
+    };
+    const initial = resultRows(pending);
+    if (!initial) return { code: "denied" };
+    pending.rows = new Map(initial.map((x) => [x.serial, x]));
+    pending.values = new Set(initial.map((x) => x.value));
+    pending.notices = new Set();
+    // A geometry-only effect is meaningful only for an element whose style
+    // or class the handler itself touched synchronously. Do not observe later
+    // animation, or leave an observer active between CDP calls.
+    const mutations = new MutationObserver(() => {});
+    const effect = { accepted: true, ticket: pending.ticket };
+    try {
+      for (const row of initial)
+        mutations.observe(controls.get(row.id), {
+          attributeFilter: ["class", "style"],
+          childList: row.notice,
+          characterData: row.notice,
+          subtree: row.notice,
+        });
+      // writeRestriction has already checked origin, credentials, download
+      // and effective target. Capture only a plain anchor's destination before
+      // its handlers run. A button's scripted navigation is never evidence.
+      if (
+        action === "click" &&
+        el instanceof HTMLAnchorElement &&
+        typeof destination.href === "string"
+      ) {
+        const link = new URL(destination.href, document.baseURI);
+        if (!/[?#]/.test(link.href)) effect.navigation = link.href;
+      }
+      if (expired()) return { code: "lost" };
+      send();
+      for (const change of mutations.takeRecords()) {
+        if (change.type === "attributes") {
+          const row = pending.rows.get(state.nodes.get(change.target));
+          if (row) row.moved = true;
+        } else {
+          const notice =
+            change.target.nodeType === Node.ELEMENT_NODE
+              ? change.target
+              : change.target.parentElement;
+          if (notice) pending.notices.add(state.nodes.get(notice));
+        }
+      }
+      pending.removed = initial.find(
+        (row) => !controls.get(row.id).isConnected,
+      )?.id;
+    } finally {
+      mutations.disconnect();
+    }
+    state.pending = pending;
+    return effect;
+  }
+
   if (expired()) return { code: "lost" };
   const { action, target, value } = command.action;
   const denied = { code: "denied" };
@@ -689,17 +890,17 @@ function orbitPage(command) {
   if (expired()) return { code: "lost" };
   switch (action) {
     case "click":
-      el.click();
-      return changed;
+      return dispatchOnce(() => el.click());
     case "double_click":
-      el.dispatchEvent(
-        new MouseEvent("dblclick", {
-          bubbles: true,
-          cancelable: true,
-          detail: 2,
-        }),
+      return dispatchOnce(() =>
+        el.dispatchEvent(
+          new MouseEvent("dblclick", {
+            bubbles: true,
+            cancelable: true,
+            detail: 2,
+          }),
+        ),
       );
-      return changed;
     case "type": {
       if (typeof value !== "string") return denied;
       if (
@@ -736,10 +937,10 @@ function orbitPage(command) {
       return options[0].selected && el.isConnected ? ok : { code: "uncertain" };
     }
     case "press":
-      if (value === "Enter" && form && el instanceof HTMLInputElement) {
-        form.requestSubmit();
-      } else if (
-        [
+      if (value === "Enter" && form && el instanceof HTMLInputElement)
+        return dispatchOnce(() => form.requestSubmit());
+      if (
+        ![
           "Enter",
           "Escape",
           "ArrowDown",
@@ -747,7 +948,9 @@ function orbitPage(command) {
           "ArrowLeft",
           "ArrowRight",
         ].includes(value)
-      ) {
+      )
+        return denied;
+      return dispatchOnce(() => {
         for (const type of ["keydown", "keyup"]) {
           el.dispatchEvent(
             new KeyboardEvent(type, {
@@ -757,8 +960,7 @@ function orbitPage(command) {
             }),
           );
         }
-      } else return denied;
-      return changed;
+      });
     default:
       return denied;
   }

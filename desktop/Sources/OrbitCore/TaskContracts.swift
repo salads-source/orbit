@@ -92,6 +92,11 @@ public struct Policy: Codable, Sendable, Equatable {
 }
 
 public struct Start: Encodable, Sendable {
+    public var selectionId: String? = nil
+    public var openOnly = false
+    public var keepReady = false
+    public var allowWwwRedirect = false
+    public var launchIfNeeded = false
     public var livePreview = false
     public var allowVisualInput = false
     public var maxCostUsd: Double? = nil
@@ -131,7 +136,15 @@ public struct Start: Encodable, Sendable {
     }
 }
 
+public struct BrowserStatus: Codable, Sendable {
+    public let profiles: Int
+    public let extensionVersion: String?
+    public let current: Bool?
+    public let openSites: Bool?
+}
+
 public struct Snapshot: Codable, Sendable {
+    public var browserStatus: BrowserStatus? = nil
     public var recoveryNotice: String? = nil
     public let tasks: [Agent]
     public let bindings: [TabBinding]
@@ -174,6 +187,7 @@ public struct Confirmation: Codable, Sendable {
 }
 
 public struct Agent: Codable, Sendable, Identifiable {
+    public var awaitingInstruction: Bool? = nil
     public var reusable: Bool? = nil
     public var needsInstruction: Bool? = nil
     /// Older engines omit this field. An explicit restart requirement overrides

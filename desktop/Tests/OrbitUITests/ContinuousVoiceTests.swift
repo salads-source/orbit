@@ -1,0 +1,461 @@
+import Foundation
+import Observation
+import OrbitAudio
+import OrbitCore
+import XCTest
+
+@testable import OrbitUI
+
+/// Retain old callbacks deliberately. Late Apple/Whisper results must not be
+/// attributed to another phrase even after the microphone has been rearmed.
+@MainActor private final class SyntheticRecognizer: SpeechRecognizer {
+    typealias Callback = @MainActor @Sendable (VoiceEvent) -> Void
+    var callbacks: [Callback] = []
+    var cancellations = 0
+
+    func start(_ mode: VoiceMode, configuration: VoiceConfiguration, receive: @escaping Callback) {
+        XCTAssertEqual(mode, .continuous)
+        XCTAssertFalse(configuration.appleNetwork)
+        callbacks.append(receive)
+    }
+    func finish() { XCTFail("Stopping continuous listening must discard pending input") }
+    func cancel() { cancellations += 1 }
+    func emit(_ event: VoiceEvent) { callbacks.last?(event) }
+}
+
+@MainActor @Observable private final class SyntheticPlayback {
+    var active = false
+}
+
+@MainActor final class ContinuousVoiceTests: XCTestCase {
+    private func studio() -> Studio {
+        let app = Studio(testDirectory: FileManager.default.temporaryDirectory)
+        app.connection = .online
+        app.target = "demo"
+        app.preferences.continuousVoice = true
+        app.preferences.sendDictation = true
+        return app
+    }
+
+    private func waitFor(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line)
+        async throws
+    {
+        let end = ContinuousClock.now.advanced(by: .seconds(3))
+        while !condition() && ContinuousClock.now < end {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(condition(), "Voice session did not settle", file: file, line: line)
+    }
+
+    private func task(_ state: Agent.State, ready: Bool = false, updated: Double = 120) throws -> Agent {
+        var item: [String: Any] = [
+            "id": "task", "target": "demo", "mode": "guide", "goal": "Synthetic search",
+            "provider": "mock", "state": state.rawValue, "summary": "Result",
+            "created_at": 100, "updated_at": updated, "priority": 5, "history": [], "metrics": [:],
+        ]
+        if ready {
+            item["awaiting_instruction"] = true
+        } else if state == .waitingForUser {
+            item["confirmation"] = [
+                "nonce": "review", "description": "Check action", "verb": "click",
+                "expires_at": 4_000_000_000,
+            ]
+        }
+        return try Wire.decode(Agent.self, JSONSerialization.data(withJSONObject: item))
+    }
+
+    func testSpeakVerifiedTurnsOnlyOnceBeforeTheWorkspaceCloses() throws {
+        let app = studio()
+        app.activeCommand = "task"
+        let next = Snapshot(tasks: [try task(.waitingForUser, ready: true)])
+        app.preferences.speakResponses = false
+        XCTAssertNil(app.speechSummary(in: next))
+        app.preferences.speakResponses = true
+        XCTAssertNil(app.speechSummary(in: Snapshot(tasks: [try task(.waitingForUser)])))
+        XCTAssertEqual(app.speechSummary(in: next), "Result")
+        app.apply(next)
+        XCTAssertNil(app.speechSummary(in: next))
+        let later = Snapshot(tasks: [try task(.waitingForUser, ready: true, updated: 125)])
+        XCTAssertEqual(app.speechSummary(in: later), "Result")
+        app.apply(later)
+        XCTAssertNil(app.speechSummary(in: Snapshot(tasks: [try task(.completed, updated: 250)])))
+    }
+
+    func testOptInIsRequiredAndStopWorksDuringTheGap() async throws {
+        let app = studio()
+        let input = SyntheticRecognizer()
+        app.preferences.continuousVoice = false
+        app.listening.start(app, using: input) { false }
+        XCTAssertFalse(app.listeningContinuously)
+        XCTAssertTrue(input.callbacks.isEmpty)
+        app.preferences.continuousVoice = true
+        app.listening.start(app, using: input) { false }
+        XCTAssertTrue(app.microphoneActive)
+        input.emit(.final("", confident: false, latencyMs: 0))
+        XCTAssertTrue(app.listeningContinuously)
+        XCTAssertFalse(app.microphoneActive)
+        XCTAssertFalse(app.launching)
+        app.talk()
+        XCTAssertFalse(app.listeningContinuously)
+        input.emit(.final("Emergency stop", confident: true, latencyMs: 1))
+        try await Task.sleep(for: .milliseconds(410))
+        XCTAssertEqual(input.callbacks.count, 1)
+        XCTAssertFalse(app.emergency)
+    }
+
+    func testAddressedStopWinsEvenWhenSpeechIsUncertain() {
+        for end in ["Hey Orbit, stop listening.", "Orbit, emergency stop!"] {
+            let app = studio()
+            let input = SyntheticRecognizer()
+            app.listening.start(app, using: input) { false }
+            input.emit(.final(end, confident: false, latencyMs: 2))
+            XCTAssertFalse(app.listeningContinuously)
+            XCTAssertEqual(app.emergency, end.contains("emergency"))
+            XCTAssertTrue(app.draft.isEmpty)
+        }
+    }
+
+    func testLaunchReviewCompletionAndSpeechResumeWithoutAnotherClick() async throws {
+        let app = studio()
+        let input = SyntheticRecognizer()
+        let output = SyntheticPlayback()
+        app.listening.start(app, using: input) { output.active }
+        defer { app.cancelVoice() }
+        input.emit(.partial("Search for"))
+        XCTAssertEqual(app.voiceTranscript, "Search for")
+        XCTAssertTrue(app.draft.isEmpty)
+        app.launching = true
+        try await waitFor { !app.microphoneActive }
+        XCTAssertTrue(app.listeningContinuously)
+        XCTAssertTrue(app.voiceTranscript.isEmpty)
+        app.apply(Snapshot(tasks: [try task(.waitingForUser)]))
+        app.launching = false
+        try await waitFor { app.voicePhase == "Review the action" }
+        XCTAssertNotNil(app.review)
+        // An approval window can stay open far beyond the old 750 ms retry.
+        try await Task.sleep(for: .milliseconds(820))
+        input.emit(.final("Allow once", confident: true, latencyMs: 1))
+        XCTAssertTrue(app.draft.isEmpty)
+        XCTAssertNotNil(app.review)
+        app.dismissReview()
+        XCTAssertNil(app.review)
+        try await Task.sleep(for: .milliseconds(410))
+        XCTAssertEqual(input.callbacks.count, 1)
+        output.active = true
+        app.apply(Snapshot(tasks: [try task(.completed)]))
+        try await waitFor { app.voicePhase == "Speaking" }
+        XCTAssertFalse(app.microphoneActive)
+        output.active = false
+        try await waitFor { input.callbacks.count == 2 }
+        XCTAssertTrue(app.microphoneActive)
+        input.callbacks.first?(.final("Emergency stop", confident: true, latencyMs: 0))
+        XCTAssertFalse(app.emergency)
+        input.emit(.final("Stop listening.", confident: true, latencyMs: 3))
+        XCTAssertFalse(app.listeningContinuously)
+    }
+
+    func testEveryRemotePhraseNeedsConsentAndClearingADraftRearms() async throws {
+        let app = studio()
+        let input = SyntheticRecognizer()
+        app.preferences.localOnly = false
+        app.preferences.provider = .openai
+        app.listening.start(app, using: input) { false }
+        defer { app.cancelVoice() }
+        for count in 1...2 {
+            try await waitFor { input.callbacks.count == count }
+            input.emit(.final("Read the synthetic page", confident: true, latencyMs: 3))
+            XCTAssertTrue(app.confirmRemote)
+            XCTAssertFalse(app.microphoneActive)
+            XCTAssertTrue(app.listeningContinuously)
+            XCTAssertFalse(app.launching)
+            input.emit(.final("Approve", confident: true, latencyMs: 4))
+            XCTAssertTrue(app.confirmRemote)
+            XCTAssertEqual(app.draft, "Read the synthetic page")
+            app.pendingRemote = nil
+            app.confirmRemote = false
+            try await waitFor { app.voicePhase == "Send or clear the draft" }
+            app.draft = ""
+        }
+        try await waitFor { input.callbacks.count == 3 }
+        XCTAssertFalse(app.launching)
+    }
+
+    func testAutomaticSelectionResumesButManualTargetChangesCancel() async throws {
+        let app = studio()
+        let input = SyntheticRecognizer()
+        app.target = "automatic"
+        app.listening.start(app, using: input) { false }
+        input.emit(.final("", confident: false, latencyMs: 0))
+        app.launching = true
+        try await waitFor { app.voicePhase == "Starting task" }
+        app.launching = false
+        try await waitFor { input.callbacks.count == 2 }
+        input.emit(.partial("Read"))
+        app.target = "demo"
+        input.emit(.final("Emergency stop", confident: true, latencyMs: 1))
+        XCTAssertFalse(app.emergency)
+        XCTAssertTrue(app.draft.isEmpty)
+        XCTAssertTrue(app.voiceTranscript.isEmpty)
+        XCTAssertFalse(app.listeningContinuously)
+
+        app.target = "automatic"
+        app.launching = true
+        app.listening.start(app, using: input) { false }
+        XCTAssertTrue(app.listeningContinuously)
+        app.target = "web"
+        app.launching = false
+        try await waitFor { !app.listeningContinuously }
+        XCTAssertEqual(input.callbacks.count, 2)
+    }
+
+    func testAmbiguousLowConfidenceAndTypedInputRequireReview() async throws {
+        let app = studio()
+        let input = SyntheticRecognizer()
+        app.listening.start(app, using: input) { false }
+        defer { app.cancelVoice() }
+        for phrase in ["Go ahead.", "Yes, please!", "Allow it."] {
+            input.emit(.final(phrase, confident: true, latencyMs: 2))
+            XCTAssertEqual(app.draft, phrase)
+            XCTAssertFalse(app.launching)
+            app.draft = ""
+            try await waitFor { app.microphoneActive }
+        }
+        input.emit(.final("Click search", confident: false, latencyMs: 2))
+        XCTAssertEqual(app.draft, "Click search")
+        XCTAssertFalse(app.launching)
+        app.draft = ""
+        try await waitFor { app.microphoneActive }
+        app.draft = "My text"
+        input.emit(.final("Click search", confident: true, latencyMs: 3))
+        XCTAssertEqual(app.draft, "My text")
+        XCTAssertFalse(app.launching)
+        XCTAssertFalse(app.microphoneActive)
+    }
+
+    func testAutomaticAndExplicitTargetsDiscardAmbientSpeechAndRearm() async throws {
+        for target in ["automatic", "demo"] {
+            let app = studio()
+            let input = SyntheticRecognizer()
+            app.target = target
+            app.listening.start(app, using: input) { false }
+            defer { app.cancelVoice() }
+            input.emit(.partial("The kettle"))
+            input.emit(.final("The kettle is boiling.", confident: true, latencyMs: 2))
+            XCTAssertTrue(app.draft.isEmpty)
+            XCTAssertTrue(app.voiceTranscript.isEmpty)
+            XCTAssertFalse(app.launching)
+            XCTAssertNil(app.problem)
+            try await waitFor { input.callbacks.count == 2 }
+            input.emit(.final("Read this page", confident: false, latencyMs: 2))
+            XCTAssertEqual(app.draft, "Read this page")
+            XCTAssertFalse(app.launching)
+        }
+    }
+
+    func testUnscoredWebsiteNamesStayEditableWithoutRouting() {
+        // Apple can report all-zero confidence. Whisper only reports VAD.
+        for (target, whisper, confident, phrase) in [
+            ("automatic", false, false, "Open fixture.invalid"),
+            ("automatic", true, true, "Open fixture.invalid"),
+            ("automatic", true, true, "fixture.invalid"),
+            ("demo", true, true, "Open fixture.invalid"),
+        ] {
+            let app = studio()
+            let input = SyntheticRecognizer()
+            app.target = target
+            app.preferences.useWhisper = whisper
+            app.listening.start(app, using: input) { false }
+            defer { app.cancelVoice() }
+            input.emit(.final(phrase, confident: confident, latencyMs: 2))
+            XCTAssertEqual(app.draft, phrase)
+            XCTAssertNil(app.routePreview)
+            XCTAssertFalse(app.confirmRemote)
+            XCTAssertFalse(app.launching)
+            XCTAssertFalse(app.microphoneActive)
+            XCTAssertTrue(app.listeningContinuously)
+        }
+    }
+
+    func testOnePhraseDictationDoesNotNeedContinuousConsent() {
+        let app = studio()
+        app.preferences.continuousVoice = false
+        app.preferences.localOnly = false
+        app.preferences.provider = .openai
+        app.testTranscript("Read the synthetic page", final: true)
+        XCTAssertTrue(app.confirmRemote)
+        XCTAssertFalse(app.listeningContinuously)
+        XCTAssertFalse(app.launching)
+    }
+
+    func testAutomaticForegroundSwitchDropsTheCurrentPhrase() async throws {
+        let app = studio()
+        let input = SyntheticRecognizer()
+        app.target = "automatic"
+        app.listening.start(app, using: input) { false }
+        input.emit(.partial("Read this"))
+        app.foregroundChanged()
+        input.emit(.final("Read this window", confident: true, latencyMs: 0))
+        XCTAssertTrue(app.draft.isEmpty)
+        XCTAssertTrue(app.voiceTranscript.isEmpty)
+        XCTAssertFalse(app.launching)
+        try await waitFor { input.callbacks.count == 2 }
+        XCTAssertTrue(app.microphoneActive)
+        app.foregroundChanged()
+        try await waitFor { !app.microphoneActive }
+        app.endCommandEntry()
+        XCTAssertFalse(app.listeningContinuously)
+    }
+
+    func testWithdrawalLockStopAndSettingsCancelCapture() async throws {
+        let cancellations: [(Studio) -> Void] = [
+            { $0.preferences.continuousVoice = false },
+            { $0.lockCredentials() },
+            { $0.credentials.forget() },
+            { $0.preferences.speechLocale = "fr-FR" },
+            { $0.appleSpeechNetwork = true },
+            { $0.cancelVoice() },
+            { $0.connection = .offline },
+            { $0.apply(Snapshot(stopped: true)) },
+        ]
+        for cancel in cancellations {
+            let app = studio()
+            let input = SyntheticRecognizer()
+            app.listening.start(app, using: input) { false }
+            input.emit(.partial("Click"))
+            cancel(app)
+            try await waitFor { !app.listeningContinuously }
+            XCTAssertFalse(app.microphoneActive)
+            XCTAssertTrue(app.voiceTranscript.isEmpty)
+            XCTAssertEqual(input.cancellations, 1)
+            input.emit(.final("Click search", confident: true, latencyMs: 4))
+            XCTAssertTrue(app.draft.isEmpty)
+            XCTAssertFalse(app.launching)
+        }
+    }
+
+    func testEditingVerificationTextDiscardsAnUnfinishedTurn() async throws {
+        let app = studio()
+        let input = SyntheticRecognizer()
+        app.listening.start(app, using: input) { false }
+        defer { app.cancelVoice() }
+        input.emit(.partial("Emergency"))
+        app.verifyText = "New verification requirement"
+        try await waitFor { !app.microphoneActive }
+        XCTAssertTrue(app.voiceTranscript.isEmpty)
+        try await waitFor { input.callbacks.count == 2 }
+        input.callbacks.first?(.final("Emergency stop", confident: true, latencyMs: 0))
+        XCTAssertFalse(app.emergency)
+        XCTAssertTrue(app.microphoneActive)
+    }
+
+    func testRecognitionFailureEndsSessionWithoutAutomatedRetry() async throws {
+        let app = studio()
+        let input = SyntheticRecognizer()
+        app.listening.start(app, using: input) { false }
+        input.emit(.partial("Read"))
+        input.emit(.failed("Synthetic microphone failure"))
+        XCTAssertFalse(app.listeningContinuously)
+        XCTAssertEqual(app.draft, "Read")
+        XCTAssertEqual(app.problem, "Synthetic microphone failure")
+        XCTAssertFalse(app.launching)
+    }
+}
+
+#if ORBIT_ENGINE_TEST
+    /// Synthetic audio callbacks, real command-bar submission, and a fresh
+    /// engine running only the local, intercepted Playwright demonstration.
+    @MainActor final class ContinuousVoiceEngineIntegrationTests: XCTestCase {
+        func testTwoPhrasesAndAnInterveningTypedCommandInOneSession() async throws {
+            try await runSession(automatic: false)
+        }
+
+        func testAutomaticRoutesEachNewPhraseOrTypedCommandAfterCompletion() async throws {
+            try await runSession(automatic: true)
+        }
+
+        func testOfflineDemoIgnoresSelectedCloudProfileForVoiceAndTyping() async throws {
+            try await runSession(automatic: true, cloudProfile: true)
+        }
+
+        private func runSession(automatic: Bool, cloudProfile: Bool = false) async throws {
+            let scratch = URL(fileURLWithPath: "/private/tmp/orbit-voice-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(
+                at: scratch, withIntermediateDirectories: false,
+                attributes: [.posixPermissions: 0o700])
+            defer { try? FileManager.default.removeItem(at: scratch) }
+            let app = Studio(testDirectory: scratch)
+            let input = SyntheticRecognizer()
+            app.preferences.continuousVoice = true
+            app.preferences.sendDictation = true
+            app.preferences.provider = cloudProfile ? .openai : .mock
+            app.preferences.localOnly = true
+            app.preferences.headless = true
+            app.target = automatic ? "automatic" : "demo"
+            app.mode = automatic ? .background : .autonomous
+            await app.connect()
+            do {
+                guard app.connection == .online else { throw UserIssue("Engine unavailable.") }
+                app.listening.start(app, using: input) { false }
+                let terms = automatic ? ["Orbit", "Orbit", "Orbit"] : ["Cedar", "Maple", "Pine"]
+                for (index, term) in terms.enumerated() {
+                    XCTAssertTrue(app.microphoneActive)
+                    XCTAssertTrue(app.listeningContinuously)
+                    let previous = app.commandAgent?.id
+                    let goal = "Search for " + term
+                    let instruction = automatic ? "Start the offline demo" : goal
+                    if index == 1 {
+                        input.emit(.partial("Unfinished speech"))
+                        app.draft = instruction
+                        try await waitUntil { !app.microphoneActive }
+                        input.emit(.final("Search for stale speech", confident: true, latencyMs: 1))
+                        XCTAssertTrue(app.voiceTranscript.isEmpty)
+                        XCTAssertEqual(app.draft, instruction)
+                        XCTAssertEqual(app.snapshot.tasks.count, index)
+                        XCTAssertFalse(app.launching)
+                        app.submit()  // Return in the bar
+                    } else {
+                        input.emit(.partial(automatic ? "Start the" : "Search for"))
+                        XCTAssertTrue(app.draft.isEmpty)
+                        XCTAssertFalse(app.launching)
+                        input.emit(.final(instruction, confident: true, latencyMs: 1))
+                    }
+                    try await waitUntil {
+                        app.problem != nil || app.confirmRemote
+                            || (app.snapshot.tasks.count == index + 1
+                                && app.commandAgent?.id != previous
+                                && app.commandAgent?.goal == goal
+                                && app.commandAgent?.state.isTerminal == true && app.microphoneActive)
+                    }
+                    XCTAssertNil(app.problem)
+                    XCTAssertFalse(app.confirmRemote)
+                    let task = try XCTUnwrap(app.commandAgent)
+                    XCTAssertEqual(task.state, .completed)
+                    XCTAssertEqual(task.provider, "mock")
+                    XCTAssertEqual(app.preferences.provider, cloudProfile ? .openai : .mock)
+                    XCTAssertEqual(task.summary, "Results for " + term)
+                    XCTAssertEqual(app.target, automatic ? "automatic" : "demo")
+                    XCTAssertEqual(task.target, "demo")
+                    XCTAssertTrue(app.draft.isEmpty)
+                }
+                XCTAssertEqual(input.callbacks.count, 4)
+                XCTAssertEqual(Set(app.snapshot.tasks.map(\.id)).count, 3)
+                app.talk()
+                XCTAssertFalse(app.listeningContinuously)
+            } catch {
+                await app.shutdown()
+                throw error
+            }
+            await app.shutdown()
+        }
+
+        private func waitUntil(_ condition: () -> Bool) async throws {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(20))
+            while !condition() {
+                guard ContinuousClock.now < deadline else {
+                    throw UserIssue("The offline voice demo did not settle.")
+                }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        }
+    }
+#endif

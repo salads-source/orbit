@@ -70,6 +70,34 @@
       "title": "Action",
       "type": "object"
     },
+    "CancelCurrent": {
+      "additionalProperties": false,
+      "description": "Abort only the pending selection with this original bridge request ID.",
+      "properties": {
+        "request_id": {
+          "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+          "title": "Request Id",
+          "type": "string"
+        },
+        "type": {
+          "const": "cancel_current",
+          "title": "Type",
+          "type": "string"
+        },
+        "version": {
+          "const": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "type",
+        "request_id"
+      ],
+      "title": "CancelCurrent",
+      "type": "object"
+    },
     "Command": {
       "additionalProperties": false,
       "properties": {
@@ -126,6 +154,19 @@
           "default": null,
           "title": "Generation"
         },
+        "intervention_id": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Intervention Id"
+        },
         "learning": {
           "anyOf": [
             {
@@ -154,6 +195,19 @@
           "title": "Request Id",
           "type": "string"
         },
+        "selection_id": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Selection Id"
+        },
         "task_id": {
           "maxLength": 512,
           "minLength": 1,
@@ -181,6 +235,96 @@
         "deadline_ms"
       ],
       "title": "Command",
+      "type": "object"
+    },
+    "Current": {
+      "additionalProperties": false,
+      "description": "A single desktop gesture. Only an explicit new-tab request includes a URL.",
+      "if": {
+        "properties": {
+          "open_url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "open_url"
+        ]
+      },
+      "properties": {
+        "deadline_ms": {
+          "exclusiveMinimum": 0,
+          "title": "Deadline Ms",
+          "type": "integer"
+        },
+        "open_url": {
+          "anyOf": [
+            {
+              "maxLength": 2048,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Open Url"
+        },
+        "origin_digests": {
+          "items": {
+            "pattern": "^[a-f0-9]{64}$",
+            "type": "string"
+          },
+          "maxItems": 256,
+          "title": "Origin Digests",
+          "type": "array"
+        },
+        "request_id": {
+          "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+          "title": "Request Id",
+          "type": "string"
+        },
+        "selection_id": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Selection Id"
+        },
+        "type": {
+          "const": "current",
+          "title": "Type",
+          "type": "string"
+        },
+        "version": {
+          "const": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "type",
+        "request_id",
+        "deadline_ms",
+        "origin_digests"
+      ],
+      "then": {
+        "properties": {
+          "origin_digests": {
+            "maxItems": 2,
+            "minItems": 1,
+            "uniqueItems": true
+          }
+        }
+      },
+      "title": "Current",
       "type": "object"
     },
     "Learning": {
@@ -329,7 +473,9 @@
   },
   "discriminator": {
     "mapping": {
+      "cancel_current": "#/$defs/CancelCurrent",
       "command": "#/$defs/Command",
+      "current": "#/$defs/Current",
       "ready": "#/$defs/Ready"
     },
     "propertyName": "type"
@@ -340,6 +486,12 @@
     },
     {
       "$ref": "#/$defs/Command"
+    },
+    {
+      "$ref": "#/$defs/Current"
+    },
+    {
+      "$ref": "#/$defs/CancelCurrent"
     }
   ]
 }

@@ -1,5 +1,6 @@
 """Exercise bundled installation only in a synthetic, temporary application and profile."""
 
+import hashlib
 import json
 import shutil
 import subprocess
@@ -13,6 +14,7 @@ from orbit.browser.wire import NATIVE_HOST
 ROOT = Path(__file__).resolve().parents[2]
 JS = [
     "background/service.js",
+    "debugger/current.js",
     "debugger/functions.js",
     "debugger/session.js",
     "messaging/native.js",
@@ -74,6 +76,26 @@ def test_export_then_update_known_resources_only(package: Path) -> None:
     (package / "extension/dist/popup.html").write_text("new popup")
     register(package, exported)
     assert (exported / "popup.html").read_text() == "new popup"
+    assert not list(package.parent.glob(".orbit-export-*"))
+
+
+def test_upgrade_intact_legacy_extension_preserves_identity(package: Path) -> None:
+    export = package.parent / "Orbit Extension"
+    register(package, export)
+    manifest = export / "manifest.json"
+    old = json.loads(manifest.read_text())
+    old["version"] = "0.1.1"
+    manifest.write_text(json.dumps(old))
+    (export / "debugger/current.js").unlink()
+    receipt = export / "orbit-export.json"
+    record = json.loads(receipt.read_text())
+    del record["sha256"]["debugger/current.js"]
+    record["sha256"]["manifest.json"] = hashlib.sha256(manifest.read_bytes()).hexdigest()
+    receipt.write_text(json.dumps(record, sort_keys=True))
+    register(package, export)
+    updated = json.loads(manifest.read_text())
+    assert updated["key"] == old["key"] and updated["version"] != old["version"]
+    assert (export / "debugger/current.js").exists()
     assert not list(package.parent.glob(".orbit-export-*"))
 
 

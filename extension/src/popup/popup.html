@@ -37,12 +37,44 @@
       <strong>Orbit</strong><span id="connection" role="status">Checking</span>
     </header>
     <main>
+      <section class="current">
+        <label class="option">
+          <input
+            id="current"
+            type="checkbox"
+            aria-describedby="currentHelp"
+            disabled
+          />
+          <strong>Use current tab</strong>
+        </label>
+        <p id="currentHelp">
+          When you ask about this page, Orbit connects the front tab. Using the
+          page pauses work.
+        </p>
+        <label class="option">
+          <input
+            id="openSites"
+            type="checkbox"
+            aria-describedby="openHelp"
+            disabled
+          />
+          <strong>Open sites in new tabs</strong>
+        </label>
+        <p id="openHelp">
+          Only when you ask in the command bar, Orbit opens a background tab in
+          this Chrome profile, including your signed-in accounts.
+        </p>
+      </section>
       <h1 id="headline">This tab</h1>
       <p id="origin"></p>
       <p id="help">
         The app can only interact with this tab on this website. Other tabs stay
         unassigned.
       </p>
+      <label id="persistence" class="option">
+        <input type="checkbox" id="keep" />
+        <span>Keep assigned when I use this page</span>
+      </label>
       <button id="assign" class="primary" disabled>Assign this tab</button>
       <button id="connect" hidden>Connect to Orbit</button>
       <section id="lesson" hidden>

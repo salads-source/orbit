@@ -3,6 +3,7 @@ import OrbitCore
 
 public enum TaskControl: String, Sendable {
     case pause, resume, cancel, revoke, intervene
+    case finishWorkspace = "finish_workspace"
 }
 
 public enum GlobalControl: String, Sendable {
@@ -17,6 +18,21 @@ private struct Priority: Encodable, Sendable { let id: String; let priority: Int
 private struct Approval: Encodable, Sendable { let id: String; let nonce: String; let allow: Bool }
 private struct Followup: Encodable, Sendable { let id: String; let goal: String }
 private struct Configuration: Encodable, Sendable { let maxConcurrency, retentionDays: Int }
+private struct CurrentTab: Encodable, Sendable {
+    let allowedOrigins: [String]
+    let openUrl: String?
+    let selectionId: String
+}
+private struct Selection: Encodable, Sendable { let selectionId: String }
+private struct NewAttachment: Decodable, Sendable { let created: Bool }
+private struct SelectedTab: Decodable, Sendable {
+    let binding: TabBinding
+    let created: Bool
+    init(from decoder: Decoder) throws {
+        binding = try TabBinding(from: decoder)
+        created = try NewAttachment(from: decoder).created
+    }
+}
 
 private struct NativeReply<T: Encodable & Sendable>: Encodable, Sendable {
     let requestId: String
@@ -30,6 +46,18 @@ extension EngineClient {
     }
     public func snapshot() async throws -> Snapshot {
         try await call("snapshot", Empty(), as: Snapshot.self)
+    }
+    public func currentTab(allowedOrigins: [String], openURL: String? = nil, selectionID: String)
+        async throws -> (binding: TabBinding, created: Bool)
+    {
+        let input = CurrentTab(
+            allowedOrigins: allowedOrigins, openUrl: openURL, selectionId: selectionID)
+        let result = try await call(
+            "current_tab", input, as: SelectedTab.self, timeout: .seconds(openURL == nil ? 8 : 13))
+        return (result.binding, result.created)
+    }
+    public func cancelTabSelection(_ id: String) async throws {
+        _ = try await call("cancel_current", Selection(selectionId: id), as: Empty.self)
     }
     public func create(_ start: Start) async throws -> String {
         try await call("start", start, as: Identifier.self).id

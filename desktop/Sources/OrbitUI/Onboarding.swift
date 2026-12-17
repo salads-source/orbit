@@ -72,7 +72,7 @@ public struct Onboarding: View {
         switch index {
         case 0:
             Text(
-                "Give an instruction by voice or text. Review the plan, set limits and watch each agent work."
+                "Start with a voice or text command. Name a website or app, or ask about the window you’re using."
             )
             .font(.system(size: 15)).lineSpacing(4)
             InstructionRow(
@@ -93,7 +93,7 @@ public struct Onboarding: View {
                 "Work with one chosen native app and pause when you take over.")
             InstructionRow(
                 Mode.background.symbol, "Background",
-                "Keep using other apps while Orbit addresses an assigned tab or supported accessibility controls."
+                "Choose Automatic to start from a command. Keep using your Mac while Orbit works in its own browser, a fixed Chrome tab or a supported app."
             )
             InstructionRow(
                 Mode.autonomous.symbol, "Autonomous",
@@ -148,6 +148,12 @@ public struct Onboarding: View {
 
     private func finish() {
         studio.preferences.onboarded = true
-        studio.open(.agents)
+        if studio.preferences.showCommandOnLaunch {
+            studio.newAgent()
+        } else {
+            studio.target = "automatic"
+            studio.adjustMode()
+            studio.open(.agents)
+        }
     }
 }

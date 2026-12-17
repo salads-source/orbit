@@ -7,11 +7,19 @@ import os
 import re
 from pathlib import Path
 from typing import Annotated, Literal, Self
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
-from pydantic import Field, TypeAdapter, model_validator
+from pydantic import (
+    AnyHttpUrl,
+    ConfigDict,
+    Field,
+    JsonValue,
+    TypeAdapter,
+    field_validator,
+    model_validator,
+)
 
-from orbit.contracts import Action, Identity, RawView, Receipt, Rect, Strict
+from orbit.contracts import Action, BrowserReceipt, Identity, RawView, Receipt, Rect, Strict
 
 NATIVE_HOST = "org.orbit.tabs"
 EXTENSION_ORIGIN = "chrome-extension://gjndhnmmmfogpdkpleoclhfimfakojdj/"
@@ -57,6 +65,79 @@ def web_origin(url: str) -> str:
     return f"{parsed.scheme}://{host}{suffix}"
 
 
+def opening_origin(url: str) -> str:
+    """Accept a literal destination whose authority Chrome will not reinterpret."""
+    try:
+        if len(url) > 2048 or not url.isascii() or "?" in url or "#" in url:
+            raise ValueError
+        origin = web_origin(url)
+        parsed = urlsplit(url)
+        host = parsed.hostname
+        if not host or parsed.port == 0 or url != origin + parsed.path:
+            raise ValueError
+        # Reject privileged pages before sending anything to the extension.
+        if host == "chromewebstore.google.com" or (
+            host == "chrome.google.com" and parsed.path.startswith("/webstore")
+        ):
+            raise ValueError
+        # Cleartext is exclusively for the local, explicitly ported fixture.
+        if parsed.scheme != "https" and (host != "127.0.0.1" or parsed.port is None):
+            raise ValueError
+        # Require browser-style serialization to agree, including IPv4
+        # aliases, IDN validity and dot-segment normalization.
+        if str(AnyHttpUrl(url)) != origin + (parsed.path or "/"):
+            raise ValueError
+        if ":" not in host and (
+            len(host) > 253
+            or any(
+                not re.fullmatch("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+                for label in host.split(".")
+            )
+        ):
+            raise ValueError
+        if not re.fullmatch(r"(?:[a-zA-Z0-9._~!$&'()*+,;=:@/-]|%[0-9a-fA-F]{2})*", parsed.path):
+            raise ValueError
+        if re.search(r"[\\\x00-\x1f\x7f]", unquote(parsed.path, errors="strict")):
+            raise ValueError
+    except ValueError:
+        raise ValueError("Invalid new-tab destination") from None
+    return origin
+
+
+def www_alias(url: str) -> str | None:
+    """Return the sole eligible redirect origin, without granting it."""
+    if not re.fullmatch(
+        r"https://(?!www\.)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.[a-z]{2,63}/?", url
+    ):
+        return None
+    try:
+        host = opening_origin(url).removeprefix("https://")
+    except ValueError:
+        return None
+    return "https://www." + host
+
+
+def validate_opening_scope(url: str, grants: list[str], *, digests: bool = False) -> None:
+    """A second initial origin is opt-in. No wildcard or ongoing subdomain access."""
+    expected = [opening_origin(url)]
+    if len(grants) == 2 and (alias := www_alias(url)):
+        expected.append(alias)
+    if digests:
+        expected = [hashlib.sha256(site.encode()).hexdigest() for site in expected]
+    if sorted(grants) != sorted(expected):
+        raise ValueError("The initial website grant does not match the destination")
+
+
+def opening_scope_schema(
+    field: Literal["allowed_origins", "origin_digests"],
+) -> dict[str, JsonValue]:
+    """Publish the conditional grant size without limiting current-tab allowlists."""
+    return {
+        "if": {"required": ["open_url"], "properties": {"open_url": {"type": "string"}}},
+        "then": {"properties": {field: {"minItems": 1, "maxItems": 2, "uniqueItems": True}}},
+    }
+
+
 def host_token(path: Path) -> Path:
     return path.with_name(path.name + ".auth")
 
@@ -68,6 +149,14 @@ def extension_id(key: bytes) -> str:
 class Message(Strict):
     version: Literal[1]
 
+    @field_validator("version", mode="before")
+    @classmethod
+    def integer_version(cls, value: object) -> int:
+        # Literal[1] alone accepts JSON true and 1.0 by value equality.
+        if type(value) is not int:
+            raise ValueError("Expected an integer protocol version")
+        return value
+
 
 class Auth(Message):
     type: Literal["authenticate"]
@@ -77,6 +166,15 @@ class Auth(Message):
 class Hello(Message):
     type: Literal["hello"]
     browser_id: UUID
+    extension_version: str | None = Field(default=None, pattern=r"^[0-9]{1,5}(\.[0-9]{1,5}){0,3}$")
+
+
+class Access(Message):
+    """Display-only status. A grant is always checked inside the browser."""
+
+    type: Literal["access"]
+    current: bool
+    open_sites: bool
 
 
 class Ready(Message):
@@ -105,9 +203,70 @@ class Assigned(Message):
     binding: Binding
 
 
+class Current(Message):
+    """A single desktop gesture. Only an explicit new-tab request includes a URL."""
+
+    model_config = ConfigDict(json_schema_extra=opening_scope_schema("origin_digests"))
+    type: Literal["current"]
+    request_id: UUID
+    selection_id: UUID | None = None
+    deadline_ms: int = Field(gt=0)
+    origin_digests: list[Annotated[str, Field(pattern="^[a-f0-9]{64}$")]] = Field(max_length=256)
+    open_url: str | None = Field(default=None, min_length=1, max_length=2048, repr=False)
+
+    @model_validator(mode="after")
+    def exact_destination(self) -> Self:
+        if self.open_url is not None:
+            validate_opening_scope(self.open_url, self.origin_digests, digests=True)
+        return self
+
+
+class CancelCurrent(Message):
+    """Abort only the pending selection with this original bridge request ID."""
+
+    type: Literal["cancel_current"]
+    request_id: UUID
+
+
+class Selected(Message):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "maxProperties": 5,  # Envelope, optional document pin and exactly one result.
+            "not": {"required": ["error", "selection_id"]},
+            "oneOf": [
+                {"required": [k], "properties": {k: {"not": {"type": "null"}}}}
+                for k in ("binding", "binding_id", "error")
+            ],
+        }
+    )
+    type: Literal["selected"]
+    request_id: UUID
+    selection_id: UUID | None = None
+    binding: Binding | None = None
+    binding_id: UUID | None = None
+    error: Literal["disabled", "unavailable", "changed", "restricted"] | None = None
+
+    @model_validator(mode="after")
+    def one_result(self) -> Self:
+        if self.error and "selection_id" in self.model_fields_set:
+            raise ValueError("A failed selection cannot grant a document pin")
+        supplied = self.model_fields_set & {"binding", "binding_id", "error"}
+        if len(supplied) != 1 or not any((self.binding, self.binding_id, self.error)):
+            raise ValueError("Expected one tab selection result")
+        return self
+
+
 class Released(Message):
     type: Literal["released"]
     binding_id: UUID
+
+
+class Interrupted(Message):
+    """A retained tab is locked until the user starts work or explicitly resumes."""
+
+    type: Literal["interrupted"]
+    binding_id: UUID
+    intervention_id: UUID
 
 
 class Fault(Strict):
@@ -118,7 +277,7 @@ class Result(Message):
     type: Literal["result"]
     binding_id: UUID
     request_id: UUID
-    answer: RawView | Receipt | Fault
+    answer: RawView | BrowserReceipt | Receipt | Fault
 
 
 class Learning(Strict):
@@ -135,6 +294,8 @@ class Command(Message):
     task_id: Identity
     deadline_ms: int = Field(gt=0)
     capture_image: bool = False
+    intervention_id: UUID | None = None
+    selection_id: UUID | None = None
     learning: Learning | None = None
     action: Action | None = None
     generation: int | None = Field(default=None, ge=1)
@@ -142,6 +303,10 @@ class Command(Message):
 
     @model_validator(mode="after")
     def check_arguments(self) -> Self:
+        if self.selection_id is not None and self.op != "observe":
+            raise ValueError("Only the first observation may consume a document pin")
+        if self.intervention_id is not None and self.op != "observe":
+            raise ValueError("Only a new observation can acknowledge an intervention")
         if (self.op == "learn") != (self.learning is not None):
             raise ValueError("Unexpected recording scope")
         if self.capture_image and self.op != "observe":
@@ -160,7 +325,10 @@ class Command(Message):
         return self
 
 
-FromChrome = Annotated[Hello | Assigned | Released | Result, Field(discriminator="type")]
-ToChrome = Annotated[Ready | Command, Field(discriminator="type")]
+FromChrome = Annotated[
+    Hello | Access | Assigned | Released | Interrupted | Result | Selected,
+    Field(discriminator="type"),
+]
+ToChrome = Annotated[Ready | Command | Current | CancelCurrent, Field(discriminator="type")]
 INBOUND = TypeAdapter(FromChrome)
 OUTBOUND = TypeAdapter(ToChrome)

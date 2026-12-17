@@ -143,6 +143,16 @@ class Gateway:
                     observation.assert_current()
                     result = await self._send(request, output)
                     observation.assert_current()
+                    if (
+                        request.step
+                        and isinstance(result, Action)
+                        and not request.step.accepts(result)
+                    ):
+                        raise ProviderError(
+                            "The proposal does not match the next requested step. "
+                            "Check the target and give a new instruction.",
+                            "invalid_response",
+                        )
                     return result
             except PrivacyBlocked:
                 raise ProviderError(

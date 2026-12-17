@@ -10,6 +10,7 @@ from typing import Any
 from orbit.contracts import READ, Action
 from orbit.execution.verification import has_content
 from orbit.planner.local import asks_about_view, needs_written_answer
+from orbit.planner.sequence import BrowserStep, browser_step
 from orbit.privacy import PrivacyBlocked, SanitizedObservation
 
 from .base import Decision, Provider, ProviderError, ViewAnswer
@@ -69,6 +70,7 @@ class WireRequest:
     has_image: bool = False
     # Local binding for a text-only answer, never derived from model-supplied fields.
     answer_for: str | None = field(default=None, repr=False)
+    step: BrowserStep | None = field(default=None, repr=False)
 
     @property
     def streaming(self) -> bool:
@@ -94,7 +96,7 @@ def _schema(model: type[Action] | type[Decision] | type[ViewAnswer]) -> Json:
     return adapt(original)
 
 
-def _openai_action_schema(schema: Json, view: Json) -> None:
+def _openai_action_schema(schema: Json, view: Json, step: BrowserStep | None) -> None:
     """Restrict generated actions to capabilities and opaque references from this view."""
     fields = schema["properties"]
     fields["observation_id"]["enum"] = [view["observation_id"]]
@@ -116,6 +118,12 @@ def _openai_action_schema(schema: Json, view: Json) -> None:
     # filtered browser view. Keep the full local check even for enormous pages
     # where truncating an enum would silently make some controls inaccessible.
     if view.get("source") in {"chrome", "playwright"}:
+        if step:
+            # Keep all permitted read, clarification and stop choices. The
+            # model can decline an action but cannot suggest a previous write.
+            fields["action"]["enum"] = sorted(set(verbs or []) & (READ | {step.verb}))
+            target["properties"]["id"]["enum"] = [step.element]
+            return
         ids = [e["id"] for e in view["elements"]]
         if 0 < len(ids) <= 250 and all(re.fullmatch(r"(?:e|tmp)_[0-9a-f]{32}", i) for i in ids):
             target["properties"]["id"]["enum"] = ids
@@ -144,6 +152,7 @@ def encode(
     schema = _schema(output)
     name = output.__name__.lower()
     answer_for = None
+    step = None
     stream = config.stream
     system = _COMMON + (_PLANNER if output is Action else _DECISION)
     if output is Action:
@@ -164,13 +173,36 @@ def encode(
             system = _COMMON + _VIEW_ANSWER
             schema, name = _schema(ViewAnswer), "view_answer"
         else:
-            system += (
-                _ANSWER
-                if question
-                else " If nothing has run, first use read to verify the evidence."
-            )
+            step = None if question else browser_step(instruction, records, snapshot)
+            if question:
+                system += _ANSWER
+            elif snapshot.get("source") in {"chrome", "playwright", "browser"} and "type" in verbs:
+                system += (
+                    " The observation already shows the page. Start with the first requested "
+                    "action if its target is clear. Browser type replaces the entire text field "
+                    "in one step. For replacement, target the textbox directly with the new "
+                    "value, without a click, focus, selection, clearing or keypress first. "
+                    "Use read for a requested inspection or missing completion evidence. "
+                    "The history lists completed actions in order. Each VERIFIED step already "
+                    "ran successfully. Continue with the next unfinished instruction. "
+                    "A field can display its label followed by a colon and its current value."
+                )
+                if step:
+                    system += step.guidance()
+                elif records and records[-1] == "type · VERIFIED":
+                    system += (
+                        " The last type has succeeded. A previous result can remain visible "
+                        "until the user-requested button is clicked. Do not retype the same value."
+                    )
+                elif records and records[-1] == "click · VERIFIED":
+                    system += (
+                        " The last click has succeeded. If another control was requested next, "
+                        "use it before finishing. Do not repeat the verified click."
+                    )
+            else:
+                system += " If nothing has run, first use read to verify the evidence."
             if config.kind == "openai" and config.structured:
-                _openai_action_schema(schema, snapshot)
+                _openai_action_schema(schema, snapshot, step)
                 if not verbs or not verbs <= READ:
                     # A write proposal is unusable before the complete response.
                     # Choose one body up front, never replay a rejected stream.
@@ -302,4 +334,4 @@ def encode(
             }
     else:
         raise ProviderError("Unsupported provider")
-    return WireRequest(path, headers, body, bool(image), answer_for)
+    return WireRequest(path, headers, body, bool(image), answer_for, step)

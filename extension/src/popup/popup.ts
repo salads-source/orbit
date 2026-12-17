@@ -2,6 +2,7 @@ import {
   origin,
   type Binding,
   type Popup,
+  type SelectionMode,
   type Site,
   type Status,
   type Recording,
@@ -10,24 +11,53 @@ import {
 const node = (id: string) => document.getElementById(id)!;
 const button = (id: string) => node(id) as HTMLButtonElement;
 const field = node("destination") as HTMLInputElement;
+const keep = node("keep") as HTMLInputElement;
+const useCurrent = node("current") as HTMLInputElement;
+const openSites = node("openSites") as HTMLInputElement;
+const options = { current: useCurrent, openSites };
+const unconfirmed = new Set<SelectionMode>();
+for (const type of ["current", "openSites"] as const) {
+  const option = options[type];
+  option.disabled = true;
+  option.onchange = () =>
+    void request({ type, enabled: !unconfirmed.has(type) && option.checked });
+}
+function displayConsent(type: SelectionMode, checked?: boolean) {
+  const option = options[type];
+  option.disabled = false;
+  option.indeterminate = checked === undefined;
+  option.checked = !!checked;
+  if (option.indeterminate) unconfirmed.add(type);
+  else unconfirmed.delete(type);
+}
 let site: Site | undefined;
 let current: Binding | undefined;
 let pending = 0;
+let revision = 0;
 
 async function request(message: Popup): Promise<void> {
   pending++;
+  const id = ++revision;
   button("assign").disabled = true;
   try {
     const result: Status = await chrome.runtime.sendMessage(message);
-    draw(result);
+    if (id === revision) draw(result);
   } catch {
+    if (id !== revision) return;
+    displayConsent("current");
+    displayConsent("openSites");
     node("feedback").textContent =
-      "Reopen the extension to check the connection.";
+      "Chrome has not confirmed these permissions. Reopen to check or click a marked setting to turn it off.";
   } finally {
     pending--;
   }
 }
 function draw(result: Status) {
+  for (const type of ["current", "openSites"] as const)
+    displayConsent(
+      type,
+      result.unconfirmed?.includes(type) ? undefined : result[type],
+    );
   const connection = node("connection");
   connection.textContent = result.connected ? "Connected" : "Offline";
   connection.dataset.live = String(result.connected);
@@ -36,12 +66,20 @@ function draw(result: Status) {
   current = result.bindings.find(
     (b) => b.tab_id === site?.tabId && b.window_id === site?.windowId,
   );
-  node("headline").textContent = current ? "Assigned to Orbit" : "Use this tab";
+  node("headline").textContent = current
+    ? "Assigned to Orbit"
+    : "Choose this tab manually";
   node("origin").textContent =
     site?.origin ?? "Choose a web page to get started.";
-  node("help").textContent = current
-    ? "Keep using other tabs. Click or type on this page to take over, or release it here."
-    : "Allow Orbit to read and act here on this website. You can release this tab at any time.";
+  node("persistence").hidden = !!current || !site;
+  const paused = current && result.paused?.includes(current.id);
+  node("help").textContent = paused
+    ? "You have control. Resume in Orbit or start a new task when ready."
+    : current
+      ? result.kept?.includes(current.id)
+        ? "Using this page pauses Orbit. A change already in progress may end access."
+        : "Keep using other tabs. Clicking, typing or scrolling here releases this tab."
+      : "Allow Orbit to work on this tab and website. Release it here at any time.";
   button("assign").textContent = current
     ? "Take over this tab"
     : "Assign this tab";
@@ -49,8 +87,8 @@ function draw(result: Status) {
   button("assign").disabled = !site;
   const recording = current && result.learning?.includes(current.id);
   const authorised = current && result.ready?.includes(current.id);
-  node("tools").hidden = !current || !!recording;
-  node("lesson").hidden = !current || !!result.review;
+  node("tools").hidden = !current || !!recording || !!paused;
+  node("lesson").hidden = !current || !!result.review || !!paused;
   button("record").hidden = !authorised && !recording;
   button("record").textContent = recording
     ? "Finish and review"
@@ -143,7 +181,7 @@ button("connect").onclick = () => void request({ type: "connect" });
 button("disconnect").onclick = () => void request({ type: "disconnect" });
 button("assign").onclick = () => {
   if (current) void request({ type: "release", id: current.id });
-  else if (site) void request({ type: "assign", site });
+  else if (site) void request({ type: "assign", site, keep: keep.checked });
 };
 async function websiteTool(type: "open" | "download") {
   const url = field.value;
@@ -157,8 +195,8 @@ async function websiteTool(type: "open" | "download") {
 button("open").onclick = () => void websiteTool("open");
 button("download").onclick = () => void websiteTool("download");
 
-// The assignment UI is the sole reader of the active tab. The worker uses
-// only the captured tab and window IDs after this one explicit selection.
+// Capture the manual assignment target once when the popup opens. A new-site
+// command has a separate opt-in and never uses this tab or its identity.
 chrome.runtime.onMessage.addListener((message, sender) => {
   if (
     sender.id === chrome.runtime.id &&
