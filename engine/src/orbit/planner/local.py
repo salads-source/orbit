@@ -186,6 +186,17 @@ def asks_about_view(goal: str) -> bool:
     return view_intent(goal) is not ViewIntent.PLAN
 
 
+def restricted_view_request(goal: str) -> bool:
+    """A read or question whose only preview marker forbids input.
+
+    Keep the original text for all permission checks. This classification
+    allows a terminal read of an existing window, never a launch or write.
+    """
+    text = normalise(unicodedata.normalize("NFKC", goal).replace("’", "'"))
+    remaining, count = _NO_INPUT.subn(" ", text)
+    return count > 0 and not requests_preview(remaining) and asks_about_view(goal)
+
+
 def read_only_question(goal: str) -> bool:
     return view_intent(goal, read_only=True) is ViewIntent.ANSWER
 

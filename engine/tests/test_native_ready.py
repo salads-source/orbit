@@ -14,6 +14,7 @@ from orbit.agent.service import Service
 from orbit.agent.state import State
 from orbit.agent.task import Task
 from orbit.configuration.run import Run
+from orbit.contracts import READ as READ_ACTIONS
 from orbit.contracts import Action, Element, RawView
 from orbit.execution.native import Native
 from orbit.ipc.control import Fault, Packet, Session
@@ -24,6 +25,7 @@ APP = "native:org.example.Workbench"
 POLICY = {"allowed_targets": [APP]}
 READ = "Read the visible text"
 QUESTION = "What colour is selected?"
+RESTRICTED = "What colour is selected? Do not click anything."
 STEPS = "Click Advance then click Confirm"
 
 
@@ -134,7 +136,7 @@ class Recorder(MockProvider):
         self.metrics["input_tokens"] += 2
         self.called.set()
         await self.hold.wait()
-        if goal == QUESTION:
+        if goal in {QUESTION, RESTRICTED}:
             return Action(
                 action="finish",
                 observation_id=observation["observation_id"],
@@ -162,13 +164,15 @@ async def workspace(tmp_path: Path) -> AsyncIterator[tuple[Service, Window]]:
         await db.close()
 
 
-async def start(s: Service, goal: str = READ, **changes: Any) -> tuple[Task, Recorder]:
+async def start(
+    s: Service, goal: str = READ, *, expected: State = State.WAITING_FOR_USER, **changes: Any
+) -> tuple[Task, Recorder]:
     result = await s.dispatch("start", request(goal, **changes))
     t = s.pool.get(result["id"])
     assert isinstance(t.backend, Native)
     planner = Recorder()
     t.planner = planner
-    await settled(t)
+    await settled(t, expected)
     # Let this task release its scheduler slot and install its timer without
     # waiting on an unrelated agent's in-progress model request.
     if worker := s.pool.active.get(t.id):
@@ -211,11 +215,48 @@ async def approve(s: Service, t: Task) -> str:
         {"goal": "Open app!"},
         {"goal": "Open Safari"},
         {"goal": "Preview only: Click Advance"},
+        {"goal": "Read the display. Preview only."},
+        {"goal": "Read the display, do not click, then type in the note"},
+        {"goal": "Read this without clicking", "launch_if_needed": True},
     ],
 )
 def test_ready_scope_is_narrow(changes: Packet) -> None:
     with pytest.raises(ValidationError):
         Run.model_validate(request(**changes))
+
+
+@pytest.mark.parametrize("existing", [False, True])
+@pytest.mark.parametrize(
+    "goal",
+    ["Read the display, don’t click anything.", "Read this without interacting."],
+)
+async def test_explicit_no_input_read_closes_window_turn(workspace, existing, goal):
+    s, client = workspace
+    if existing:
+        t, planner = await start(s)
+        await follow(s, t, goal)
+        await settled(t, State.COMPLETED)
+    else:
+        t, planner = await start(s, goal, expected=State.COMPLETED)
+    assert t.state == State.COMPLETED and "Cobalt" in t.summary
+    assert t.preview_only and t.answer_requested
+    assert not t.proposal and not t.awaiting_instruction and not t.idle_timer
+    await s.pool.drain()
+    assert not client.executed and client.closed == [t.id]
+    # This planner proposes a read, then finishes on the fresh observation.
+    assert [sent for sent, _, _ in planner.inputs] == [goal, goal]
+    assert all(set(obs["available_actions"]) <= READ_ACTIONS for _, obs, _ in planner.inputs)
+    assert "HIDDEN-MARKER" not in t.summary
+
+
+async def test_restricted_question_exposes_no_input_verbs_and_retires_target(workspace):
+    s, client = workspace
+    t, planner = await start(s, RESTRICTED, expected=State.COMPLETED)
+    await s.pool.drain()
+    assert "Cobalt" in t.summary and t.text_question and t.preview_only
+    assert not t.awaiting_instruction and not t.proposal and not client.executed
+    assert client.closed == [t.id] and len(planner.inputs) == 1
+    assert set(planner.inputs[0][1]["available_actions"]) <= {"read", "finish", "ask_user"}
 
 
 async def test_question_then_multiple_individually_approved_actions_then_read(workspace):

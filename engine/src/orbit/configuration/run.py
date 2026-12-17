@@ -6,7 +6,7 @@ from pydantic import Field, model_validator
 
 from orbit.browser.wire import UUID, validate_opening_scope, web_origin
 from orbit.contracts import Mode, Strict
-from orbit.planner.local import command, requests_preview
+from orbit.planner.local import command, requests_preview, restricted_view_request
 from orbit.planner.scroll import ScrollReview, ScrollTurn
 from orbit.privacy import Label, Policy
 from orbit.providers import Provider
@@ -53,8 +53,10 @@ class Run(Strict):
 
     def native_turn(self, goal: str) -> bool:
         """A launch can precede a real instruction, but never be the turn itself."""
+        if requests_preview(goal):
+            return not self.launch_if_needed and restricted_view_request(goal)
         local = command(goal, "validation", self.target)
-        return not requests_preview(goal) and not (local and local.action == "open_application")
+        return not (local and local.action == "open_application")
 
     @model_validator(mode="after")
     def scope(self) -> Self:

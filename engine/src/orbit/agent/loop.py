@@ -733,7 +733,10 @@ class Runner:
                 "Check the target and give a follow-up for any remaining work.",
             )
             return
-        if outcome == "VERIFIED" and (t.open_only or t.spec.keep_ready):
+        # An explicit no-input request can use a pinned native window once.
+        # End its grant instead of leaving an ambiguously writable next turn.
+        hold = t.open_only or t.spec.keep_ready
+        if outcome == "VERIFIED" and hold and not (t.spec.native_ready and t.preview_only):
             t.grant.check()
             if t.spec.native_ready:
                 t.native_anchor = current
