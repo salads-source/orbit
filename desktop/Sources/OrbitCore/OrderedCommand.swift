@@ -127,7 +127,7 @@ public struct OrderedCommand: Equatable, Sendable {
             destination: destination, title: title, explicitURL: explicitURL, instruction: instruction)
     }
 
-    private static func quotedRanges(in text: String) throws -> [Range<String.Index>] {
+    package static func quotedRanges(in text: String) throws -> [Range<String.Index>] {
         let pairs: [Character: Character] = [
             "\"": "\"", "'": "'", "“": "”", "‘": "’", "\u{60}": "\u{60}",
         ]

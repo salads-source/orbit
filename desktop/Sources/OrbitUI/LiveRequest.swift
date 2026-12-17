@@ -48,10 +48,31 @@ struct LiveRequest: Equatable {
     }
 
     static func explicitScreen(_ text: String) -> Bool {
-        text.range(
+        // Only a destination outside a quoted label or value can release
+        // the current window pin. Keep the original instruction intact.
+        guard text.unicodeScalars.count <= 4096,
+            let quotes = try? OrderedCommand.quotedRanges(in: text)
+        else { return false }
+        var outside = ""
+        var start = text.startIndex
+        for quote in quotes {
+            outside += text[start..<quote.lowerBound]
+            outside += "…"
+            start = quote.upperBound
+        }
+        outside += text[start...]
+        guard
+            let screen = outside.range(
+                of:
+                    #"\b(?:(?:my|this|current|front|active|foreground) (?:screen|window|desktop|app)|in front of me)\b"#,
+                options: options)
+        else { return false }
+        // Dictation can omit quotes. A user can still explicitly name the
+        // target before the entry command, e.g. “In this window, type …”.
+        return outside[..<screen.lowerBound].range(
             of:
-                #"\b(?:(?:my|this|current|front|active|foreground) (?:screen|window|desktop|app)|in front of me)\b"#,
-            options: options) != nil
+                #"\b(?:type|enter|paste|copy|write|insert|replace|fill|dictate|set|rename|search for|look for|look up|called|named|labelled|labeled)\b"#,
+            options: options) == nil
     }
 
     /// An unqualified "open" can mean a site. The caller must already have

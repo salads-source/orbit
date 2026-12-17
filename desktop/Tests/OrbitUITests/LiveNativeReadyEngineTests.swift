@@ -150,6 +150,37 @@
             }
         }
 
+        func testTypedAndSpokenSearchTextCannotChangeTheReadyWindow() async throws {
+            try await setup { app in
+                app.foregroundChanged()
+                let typed = "Type “this window” into Search"
+                app.draft = typed
+                app.submit()
+                try await waitForRoute(app)
+                let route = try XCTUnwrap(app.pendingRemote?.route, app.problem ?? "")
+                XCTAssertEqual(route.target, target)
+                XCTAssertEqual(route.continuation, key)
+                XCTAssertEqual(route.readyAt, 1001)
+                XCTAssertEqual(route.goal, typed)
+                app.declineRemote()
+                app.draft = ""
+
+                let speech = WindowSpeech()
+                app.live.unmute(app, using: speech)
+                let receive = try XCTUnwrap(speech.receive)
+                receive(.partial("Type my screen"))
+                XCTAssertNil(app.pendingRemote)
+                let spoken = "Type my screen into Search"
+                receive(.final(spoken, confident: true, latencyMs: 10))
+                try await waitForRoute(app)
+                let next = try XCTUnwrap(app.pendingRemote?.route, app.problem ?? "")
+                XCTAssertEqual(next.target, target)
+                XCTAssertEqual(next.continuation, key)
+                XCTAssertEqual(next.readyAt, 1001)
+                XCTAssertEqual(next.goal, spoken)
+            }
+        }
+
         func testOtherSessionCannotReuseWindow() async throws {
             try await setup(own: false) { app in
                 XCTAssertNil(app.pinnedAutomaticWorkspace)

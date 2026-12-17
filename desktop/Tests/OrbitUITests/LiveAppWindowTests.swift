@@ -134,6 +134,70 @@ import XCTest
         XCTAssertFalse(app.confirmRemote)
     }
 
+    func testForegroundMustBeRequestedOutsideAValueOrQuotation() {
+        for request in [
+            "What’s on my screen?", "Read this window", "Which is the foreground app?",
+            "Show me what’s in front of me", "What does it say in this window?",
+            "In the active window, type North into Search", "Read the current desktop",
+            "Click “Enter” in the front app", "On my screen, find the button labelled “this app”",
+        ] {
+            XCTAssertTrue(LiveRequest.explicitScreen(request), request)
+        }
+        for request in [
+            "Type this window into Search", "Enter my screen in the field",
+            "Paste in front of me into the filter", "Fill the field with current desktop",
+            "Replace North with foreground app", "Click Search and then type active window",
+            "Look for “in front of me”", "Click 'This Window'", "Select ‘my screen’",
+            "Highlight \u{60}front app\u{60}", #"Read the caption "current window""#,
+            #"Click "Label \"My Window\"""#, "Read “current app", "Search for this window",
+        ] {
+            XCTAssertFalse(LiveRequest.explicitScreen(request), request)
+        }
+    }
+
+    func testTypedControlLabelKeepsLaunchPinWithoutReadingForeground() async throws {
+        let app = makeStudio()
+        defer { app.live.stop(app) }
+        try await open(app)
+        let revision = try XCTUnwrap(app.live.appWindow.revision)
+        app.foregroundChanged()
+        for request in ["Click “This Window”", "Type my screen into Search"] {
+            app.draft = request
+            app.submit()
+            try await settle(app)
+            let route = try XCTUnwrap(app.pendingRemote?.route, app.problem ?? request)
+            XCTAssertEqual(route.target, "native:" + identity.bundle)
+            XCTAssertEqual(route.launchReference, revision)
+            XCTAssertEqual(route.goal, request)
+            app.declineRemote()
+        }
+    }
+
+    func testExplicitForegroundRequestStillSelectsTheFrontApp() async throws {
+        let app = makeStudio()
+        defer { app.live.stop(app) }
+        try await open(app)
+        let front = CommandApp(
+            name: "Canvas", bundle: "org.example.canvas",
+            url: URL(filePath: "/synthetic/Canvas.app"), pid: getpid())
+        let window = choice("Canvas")
+        app.environment.foreground = { front }
+        app.environment.focusedWindow = { target, pid in
+            XCTAssertEqual(target.bundle, front.bundle)
+            XCTAssertEqual(pid, front.pid)
+            return window
+        }
+        app.foregroundChanged()
+        app.draft = "Read this window"
+        app.submit()
+        try await settle(app)
+        let route = try XCTUnwrap(app.pendingRemote?.route, app.problem ?? "")
+        XCTAssertEqual(route.target, "native:" + front.bundle)
+        XCTAssertEqual(route.native?.window?.id, window.id)
+        XCTAssertNil(route.launchReference)
+        XCTAssertNil(route.continuation)
+    }
+
     func testSpokenFollowupRequiresFinalAddressAndCurrentWindow() async throws {
         let app = makeStudio()
         defer { app.live.stop(app) }
