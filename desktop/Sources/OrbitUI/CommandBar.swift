@@ -11,6 +11,7 @@ public struct CommandBar: View {
     @State private var composingReturn = false
     private var listening: Bool { studio.listeningContinuously }
     private var prompt: String {
+        if studio.live.active { return "Ask about this window, open a document or start a task…" }
         if studio.arrows.busy { return "Waiting for the page…" }
         if studio.arrows.grant != nil { return "One direction at a time · Left, right, up or down" }
         if studio.orderedRun != nil { return "Pause, resume or cancel this command…" }
@@ -35,7 +36,24 @@ public struct CommandBar: View {
                     Label("Local only", systemImage: "lock.fill")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                if studio.target == "automatic" && studio.followup == nil && studio.orderedRun == nil {
+                if studio.live.active {
+                    Button {
+                        studio.toggleLive()
+                    } label: {
+                        Label("End Live", systemImage: "stop.circle.fill")
+                    }.tint(.red).buttonStyle(.bordered).setupControl("live.end", studio: studio)
+                } else if !studio.live.reviewing {
+                    Button {
+                        studio.toggleLive()
+                    } label: {
+                        Label("Live", systemImage: "waveform.circle.fill")
+                    }.buttonStyle(.borderedProminent).disabled(!studio.canDispatch)
+                        .accessibilityLabel("Start Live").setupControl("live.offer", studio: studio)
+                        .help("Talk or type across apps and websites")
+                }
+                if !studio.live.active && !studio.live.reviewing && studio.target == "automatic"
+                    && studio.followup == nil && studio.orderedRun == nil
+                {
                     Menu {
                         if studio.preferences.provider != .mock && studio.preferences.provider != .apple
                         {
@@ -62,6 +80,7 @@ public struct CommandBar: View {
             }
             ConnectionBar(studio: studio)
             MessageBar(studio: studio)
+            if studio.live.active || studio.live.reviewing { LiveControls(studio: studio) }
             ArrowBar(studio: studio)
             if studio.microphoneActive || listening { VoiceStatus(studio: studio) }
             HStack(spacing: 12) {
@@ -87,7 +106,8 @@ public struct CommandBar: View {
                             : "Close the review to edit this instruction."
                     )
                     .disabled(
-                        studio.followupUnavailable || studio.inquiry != nil
+                        studio.followupUnavailable || studio.inquiry != nil || studio.live.reviewing
+                            || studio.liveToolReview || !studio.live.choices.isEmpty
                             || studio.arrows.review != nil
                     )
                     .focused($focused)
@@ -117,7 +137,14 @@ public struct CommandBar: View {
                 if studio.speaker.active {
                     IconButton("Interrupt speech", "speaker.slash.fill") { studio.speaker.stop() }
                 }
-                voiceControls
+                if studio.live.active {
+                    IconButton(
+                        listening ? "Mute microphone" : "Listen between requests",
+                        listening ? "mic.fill" : "mic.slash"
+                    ) { studio.talk() }
+                } else if !studio.live.reviewing {
+                    voiceControls
+                }
 
                 if studio.launching {
                     ProgressView().controlSize(.small)
@@ -130,6 +157,8 @@ public struct CommandBar: View {
                     }
                     .disabled(
                         !studio.canDispatch || (studio.microphoneActive && !listening)
+                            || studio.live.reviewing
+                            || studio.liveToolReview || !studio.live.choices.isEmpty
                             || studio.inquiry != nil
                             || studio.arrows.busy || studio.arrows.review != nil
                             || studio.followupUnavailable
@@ -143,7 +172,9 @@ public struct CommandBar: View {
             if let run = studio.destinations {
                 DestinationProgress(studio: studio, run: run)
             }
-            if studio.orderedRun == nil && studio.followup == nil {
+            if !studio.live.active && !studio.live.reviewing && studio.orderedRun == nil
+                && studio.followup == nil
+            {
                 if studio.target.hasPrefix("native:") {
                     HStack {
                         Picker("Window", selection: $studio.nativeWindowId) {
@@ -233,7 +264,12 @@ public struct CommandBar: View {
             } else if let task = studio.commandAgent {
                 VStack(alignment: .leading, spacing: 7) {
                     HStack(spacing: 8) {
-                        StatusLabel(state: task.state, ready: task.awaitingInstruction == true)
+                        if task.followingCues == true {
+                            Label("Following arrows", systemImage: "arrowkeys").foregroundStyle(
+                                Ink.accent)
+                        } else {
+                            StatusLabel(state: task.state, ready: task.awaitingInstruction == true)
+                        }
                         Text(task.summary).lineLimit(1).foregroundStyle(.secondary).font(.callout)
                         Spacer(minLength: 0)
                         if studio.orderedRun == nil { TaskActions(studio: studio, task: task) }
@@ -314,6 +350,10 @@ public struct CommandBar: View {
         .tint(Ink.accent)
         .sheet(isPresented: $studio.pickingDisplays) { DisplayPicker(studio: studio) }
         .onChange(of: studio.commandExpanded) { _, _ in studio.present(.resizeCommand) }
+        .onChange(of: studio.live.active) { _, _ in
+            studio.present(.resizeCommand); focused = true
+        }
+        .onChange(of: studio.live.reviewing) { _, _ in studio.present(.resizeCommand) }
         .onChange(of: studio.arrows.review != nil) { _, showing in
             studio.present(.resizeCommand)
             if !showing { focused = true }

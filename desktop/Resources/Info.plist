@@ -9,13 +9,14 @@
   <key>CFBundleDisplayName</key><string>Orbit</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-  <key>CFBundleShortVersionString</key><string>0.1.9</string>
-  <key>CFBundleVersion</key><string>10</string>
+  <key>CFBundleShortVersionString</key><string>0.1.10</string>
+  <key>CFBundleVersion</key><string>11</string>
   <key>CFBundleIconFile</key><string>Orbit.icns</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSMicrophoneUsageDescription</key><string>Listen during voice commands. Speech stays on this Mac unless you allow Apple network recognition or choose to send a recorded phrase to OpenAI.</string>
+  <key>NSAppleEventsUsageDescription</key><string>Ask the music app you chose to play the requested song and check which track is playing.</string>
   <key>NSSpeechRecognitionUsageDescription</key><string>Transcribe voice commands on this Mac by default. If you allow Apple network recognition for a session, Apple may receive microphone audio.</string>
   <key>NSScreenCaptureUsageDescription</key><string>Read selected windows or a display view containing only apps you include. Apple Vision checks the capture locally.</string>
 </dict>

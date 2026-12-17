@@ -4,6 +4,27 @@ import OrbitCapture
 import OrbitCore
 import OrbitIPC
 
+/// A spoken "this window" must refer to the same document at dispatch.
+/// Only a timestamp is passed to the browser worker. An AX handle never
+/// crosses an IPC boundary or becomes visible to a model.
+struct SpokenFocus {
+    let startedMs: Int64
+    let window: WindowChoice?
+
+    @MainActor static func begin(_ studio: Studio) -> Self? {
+        guard studio.live.active, studio.target == "automatic", studio.followup == nil else {
+            return nil
+        }
+        return Self(
+            startedMs: Int64(Date().timeIntervalSince1970 * 1000),
+            window: studio.live.observation.speechWindow)
+    }
+
+    static let changed = UserIssue(
+        "I couldn’t confirm the same window throughout that request. Check the target and press Return to use the current view."
+    )
+}
+
 /// Private, short-lived result of one user command. It travels with the
 /// destination review instead of overwriting the user's chosen input mode.
 struct ResolvedCommand: Equatable, Sendable {
@@ -22,6 +43,7 @@ struct ResolvedCommand: Equatable, Sendable {
     var readyOrigin: String?
     var native: NativeTarget?
     var openOnly = false
+    var followCues = false
     var launchIfNeeded = false
     var alreadyRunning: CommandApp?
     var remainingBudget: SequenceBudget?
@@ -71,6 +93,7 @@ extension Studio {
     /// credentials, permissions, starting the engine task and revalidation.
     func prepareAutomatic(
         goal: String, localPreview: Bool, livePreview: Bool,
+        spokenFocus: SpokenFocus? = nil,
         send: @escaping @MainActor (ResolvedCommand?) -> Void
     ) {
         let original = CommandScope(self)
@@ -88,7 +111,9 @@ extension Studio {
         case .website, .application, .demo: question = nil
         }
         var ready: Agent?
-        if let question, readyWorkspace != nil || CommandIntent.needsPriorWorkspace(question) {
+        if let question, !(live.active && LiveRequest.explicitScreen(question)),
+            readyWorkspace != nil || CommandIntent.needsPriorWorkspace(question)
+        {
             // Preserve the Ready fence even after idle expiry. A dependent
             // question cannot fall through to foreground or reopen a tab.
             guard !preview, let pinned = pinnedAutomaticWebsite else {
@@ -155,7 +180,9 @@ extension Studio {
             }
             let route: ResolvedCommand?
             do {
-                route = try await resolve(intent, goal: goal, mode: chosenMode, preview: preview)
+                route = try await resolve(
+                    intent, goal: goal, mode: chosenMode, preview: preview,
+                    spokenFocus: spokenFocus)
             } catch {
                 launching = false
                 guard original == CommandScope(self), !emergency else { return }
@@ -210,7 +237,10 @@ extension Studio {
         return scope
     }
 
-    func resolve(_ intent: CommandIntent, goal: String, mode: Mode, preview: Bool) async throws
+    func resolve(
+        _ intent: CommandIntent, goal: String, mode: Mode, preview: Bool,
+        spokenFocus: SpokenFocus? = nil
+    ) async throws
         -> ResolvedCommand?
     {
         switch intent {
@@ -224,7 +254,8 @@ extension Studio {
         case .website(let url, let instruction):
             let origin = try permittedSite(url)
             let configured =
-                mode == .background && preferences.openSitesInChrome && !preferences.readOnly && !preview
+                !live.active && mode == .background && preferences.openSitesInChrome
+                && !preferences.readOnly && !preview
             if configured {
                 guard !preferences.excludesChrome else {
                     throw UserIssue("Chrome is excluded in Privacy.")
@@ -275,8 +306,11 @@ extension Studio {
                 throw UserIssue("Name a website to use an isolated browser.")
             }
             let app = try environment.foreground()
+            if let spokenFocus, app.bundle != "com.google.Chrome", spokenFocus.window == nil {
+                throw SpokenFocus.changed
+            }
             let result = try await applicationRoute(
-                app, named: false, goal: goal, mode: mode, preview: preview)
+                app, named: false, goal: goal, mode: mode, preview: preview, spokenFocus: spokenFocus)
             guard try environment.foreground() == app else {
                 throw UserIssue(
                     "The front app changed before Orbit could pin it. Send the command again.")
@@ -293,7 +327,8 @@ extension Studio {
     }
 
     private func applicationRoute(
-        _ app: CommandApp, named: Bool, goal: String?, mode: Mode, preview: Bool
+        _ app: CommandApp, named: Bool, goal: String?, mode: Mode, preview: Bool,
+        spokenFocus: SpokenFocus? = nil
     ) async throws -> ResolvedCommand? {
         try checkAutomaticAccess(to: app)
         guard mode != .autonomous else {
@@ -306,7 +341,9 @@ extension Studio {
             guard snapshot.browserConnected else {
                 throw UserIssue("Connect the Orbit extension and enable “Use current tab” in Chrome.")
             }
-            let (tab, pin) = try await bindChrome(allowed: preferences.sites.sorted())
+            let (tab, pin) = try await bindChrome(
+                allowed: preferences.sites.sorted(),
+                unchangedSinceMs: spokenFocus?.startedMs)
             if case .occupied(let owner) = tabUsage(tab) {
                 selected = owner.id
                 throw UserIssue("This tab is in use. Inspect its agent to follow up or stop it.")
@@ -346,7 +383,11 @@ extension Studio {
                 routePreview = message
                 return nil
             }
-            route.native?.window = try await environment.focusedWindow(initial, pid)
+            let window = try await environment.focusedWindow(initial, pid)
+            if let spokenFocus, spokenFocus.window?.matches(window) != true {
+                throw SpokenFocus.changed
+            }
+            route.native?.window = window
         } else {
             guard named, mode != .guide, !preferences.readOnly, !preview else {
                 throw UserIssue("The requested app isn’t running. Use Background to request a launch.")
@@ -356,7 +397,9 @@ extension Studio {
         return route
     }
 
-    func bindChrome(allowed: [String], opening url: String? = nil) async throws -> (TabBinding, String) {
+    func bindChrome(allowed: [String], opening url: String? = nil, unchangedSinceMs: Int64? = nil)
+        async throws -> (TabBinding, String)
+    {
         let generation = cancellationGeneration
         let session = commandSession
         let token = UUID().uuidString.lowercased()
@@ -364,7 +407,7 @@ extension Studio {
         defer { if selectingTab == token { selectingTab = nil } }
         let (tab, created) = try await client.currentTab(
             allowedOrigins: allowed, openURL: url,
-            selectionID: token)
+            selectionID: token, unchangedSinceMs: unchangedSinceMs)
         guard selectingTab == token, generation == cancellationGeneration, session == commandSession,
             !emergency,
             !preferences.excludesChrome, allowed.isEmpty || allowed.contains(tab.origin)

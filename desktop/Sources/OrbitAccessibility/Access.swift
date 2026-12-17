@@ -9,6 +9,12 @@ public struct WindowChoice: Identifiable, @unchecked Sendable {
     public let title: String
     let owner: pid_t
     let window: AXUIElement
+
+    /// Lookups have fresh UI identifiers. Compare the underlying pin without
+    /// exposing AX handles, titles or geometry outside this module.
+    package func matches(_ other: WindowChoice) -> Bool {
+        owner == other.owner && CFEqual(window, other.window)
+    }
 }
 
 public struct NativeTarget: Sendable {

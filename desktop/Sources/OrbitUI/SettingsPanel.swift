@@ -63,6 +63,21 @@ public struct SettingsPanel: View {
                 }
             }.pickerStyle(.segmented)
             Toggle("Start with floating command bar", isOn: $studio.preferences.showCommandOnLaunch)
+                .disabled(studio.preferences.liveStartup != nil)
+            if let saved = studio.preferences.liveStartup {
+                HStack {
+                    Label(
+                        saved.listen ? "Live with microphone on launch" : "Live with text on launch",
+                        systemImage: saved.listen ? "mic.fill" : "keyboard")
+                    Spacer()
+                    Button("Turn off automatic Live") { studio.preferences.liveStartup = nil }
+                }
+            } else {
+                Text(
+                    "To talk across apps, open the command bar and choose Live. You can also have it start when you open \(Brand.name)."
+                )
+                .font(.callout).foregroundStyle(.secondary)
+            }
             Toggle("Show companion annotations", isOn: $studio.preferences.companionOverlay)
             Picker("New agent mode", selection: $studio.preferences.startMode) {
                 ForEach([Mode.dryRun, .guide, .autonomous, .background]) { mode in

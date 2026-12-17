@@ -94,6 +94,11 @@ public struct Profile: Codable, Equatable, Sendable {
         provider.options = options
         provider.inputUsdPerMillion = inputUsdPerMillion
         provider.outputUsdPerMillion = outputUsdPerMillion
+        #if DEBUG && ORBIT_OFFICE_TRIAL
+            // The opt-in developer harness reserves each possible call before
+            // synthesis or browsing. This includes schema and prompt bytes.
+            if kind == .openai { provider.maxRequestBytes = 16_384 }
+        #endif
         return provider
     }
 
@@ -126,6 +131,18 @@ public struct MaskSet: Codable, Equatable, Sendable {
 }
 
 public struct Preferences: Codable, Sendable, Equatable {
+    /// Explicit launch opt-in, never a saved destination, cloud grant, file
+    /// permission, or active task. The window must be visible before use.
+    public struct LiveStartup: Codable, Equatable, Sendable {
+        public let listen, window, image, lookup: Bool
+        public init(listen: Bool, window: Bool, image: Bool, lookup: Bool) {
+            self.listen = listen
+            self.window = window
+            self.image = window && image
+            self.lookup = lookup
+        }
+    }
+    public var liveStartup: LiveStartup?
     public var maxCostUsd: Double? = nil
     public var onboarded = false
     public var localOnly = true

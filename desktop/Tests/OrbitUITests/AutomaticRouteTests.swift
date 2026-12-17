@@ -161,6 +161,38 @@ import XCTest
         XCTAssertEqual(app.draft, "Then click Search")
     }
 
+    func testLiveConsentDoesNotTransferToOlderTaskAtSameEndpoint() throws {
+        let app = makeStudio()
+        app.preferences.provider = .openai
+        app.preferences.localOnly = false
+        app.externalLabels = ["PUBLIC", "PERSONAL"]
+        let old = try task("https://earlier.test")
+        app.apply(Snapshot(tasks: [old]))
+        app.automaticTasks[old.id] = ContinuationAuthority(CommandScope(app))
+        app.remoteEndpoints[old.id] = app.remoteRecipients
+        app.externalLabels = ["PUBLIC"]
+        app.live.start(app, listen: false, window: false, lookup: false, shareText: true)
+        XCTAssertTrue(app.live.active)
+        XCTAssertFalse(app.live.sharing.isEmpty)
+        XCTAssertEqual(app.remoteEndpoints[old.id], app.live.sharing)
+        app.draft = "Current instruction"
+        app.beginFollowup(old)
+        XCTAssertFalse(app.canContinueTask(old.id))
+        XCTAssertNil(app.followup)
+        XCTAssertEqual(app.draft, "Current instruction")
+        // Also exercise late stale selection after a previously valid review.
+        app.followup = old.id
+        app.submitPrepared(
+            route: nil, goal: app.draft, allowRemote: false, demo: false,
+            executeDemo: false, localPreview: false, livePreview: false)
+        XCTAssertFalse(app.launching)
+        XCTAssertNil(app.pendingRemote)
+        XCTAssertTrue(app.followupUnavailable)
+        app.followup = nil
+        app.live.stop(app)
+        XCTAssertTrue(app.canContinueTask(old.id))
+    }
+
     func testDecliningAnAutomaticFollowupNeverPinsFutureDrafts() async throws {
         let app = makeStudio()
         app.preferences.localOnly = false

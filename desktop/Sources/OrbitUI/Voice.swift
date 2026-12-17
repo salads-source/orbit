@@ -29,13 +29,13 @@ extension Studio {
         VoiceConfiguration(
             locale: preferences.speechLocale,
             whisperModel: preferences.useWhisper ? preferences.whisperModel : nil,
-            appleNetwork: !preferences.localOnly && appleSpeechNetwork)
+            appleNetwork: !live.active && !preferences.localOnly && appleSpeechNetwork)
     }
 
     /// Consent for directions dies with the grant. It cannot enable the
     /// ordinary command path or change future microphone preferences.
     var canListenBetweenTurns: Bool {
-        preferences.continuousVoice
+        live.active || preferences.continuousVoice
             || (arrows.grant?.directionVoice == true && !speechConfiguration.appleNetwork
                 && !cloudVoice.enabled)
     }
@@ -50,6 +50,10 @@ extension Studio {
     }
 
     public func talk() {
+        if live.active {
+            if listening.active { cancelVoice() } else { live.unmute(self) }
+            return
+        }
         if listening.active || cloudVoice.awaitingSend {
             cancelVoice()
         } else if voice.active {
@@ -61,6 +65,7 @@ extension Studio {
 
     public func holdToTalk(_ down: Bool) {
         guard !cloudVoice.awaitingSend else { return }
+        if live.active && listening.active { return }
         if down {
             if voice.active && voice.mode == .press { return }
             listen(.press)
@@ -71,7 +76,7 @@ extension Studio {
 
     private func listen(_ mode: VoiceMode) {
         guard !isTesting, !emergency, !launching, fileVoice == nil,
-            arrows.review == nil, !arrows.busy
+            arrows.review == nil, !arrows.busy, !music.busy
         else { return }
         cancelVoice()
         present(.command)
@@ -81,8 +86,9 @@ extension Studio {
             return
         }
         let scope = CommandScope(self)
+        let reference = SpokenFocus.begin(self)
         voice.start(mode, configuration: speechConfiguration) { [weak self] event in
-            self?.receiveSpeech(event, mode: mode, initial: scope)
+            self?.receiveSpeech(event, mode: mode, initial: scope, spokenFocus: reference)
         }
     }
 
@@ -151,13 +157,17 @@ extension Studio {
         return local
     }
 
-    func receiveSpeech(_ event: VoiceEvent, mode: VoiceMode, initial: CommandScope) {
+    func receiveSpeech(
+        _ event: VoiceEvent, mode: VoiceMode, initial: CommandScope,
+        spokenFocus: SpokenFocus? = nil
+    ) {
+        guard initial.liveID == live.id else { return }
         switch event {
         case .partial(let text):
-            guard initial.arrowTurn == arrows.turn else { return }
+            guard initial.arrowTurn == arrows.turn, initial.readerTurn == reader.turn else { return }
             voiceTranscript = String(text.prefix(4096))
         case .failed(let message):
-            guard initial.arrowTurn == arrows.turn else { return }
+            guard initial.arrowTurn == arrows.turn, initial.readerTurn == reader.turn else { return }
             if arrows.turn == nil && !voiceTranscript.isEmpty && draft.isEmpty {
                 draft = voiceTranscript
             }
@@ -167,13 +177,37 @@ extension Studio {
         case .final(let text, let confident, let duration):
             voiceTranscript = ""
             let spoken = text
-            let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let text =
+                live.active
+                ? LiveRequest.normalized(text) : text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return }
             if duration > 0 { lastVoiceMS = duration }
             let command = text.lowercased().trimmingCharacters(
                 in: .punctuationCharacters.union(.whitespacesAndNewlines))
+            if live.active
+                && ["end live", "stop live", "end live session", "stop listening"].contains(command)
+            {
+                live.stop(self)
+                return
+            }
             if let local = Self.speechStop(text) {
                 _ = controlPhrase(local)
+                return
+            }
+            guard initial.readerTurn == reader.turn else { return }
+            if live.active, let prompt = music.artistPromptID {
+                if command == "cancel" { music.cancel(); return }
+                guard confident, initial == CommandScope(self), draft.isEmpty, canDispatch,
+                    let intro = text.range(
+                        of: #"^by\s+"#, options: [.regularExpression, .caseInsensitive])
+                else { return }
+                let artist = String(text[intro.upperBound...]).trimmingCharacters(
+                    in: CharacterSet(charactersIn: " .!?"))
+                run { [self] in
+                    guard music.artistPromptID == prompt, initial == CommandScope(self), live.active
+                    else { return }
+                    try await music.specifyArtist(artist, studio: self)
+                }
                 return
             }
             // A late recognition belongs to the turn in which it started.
@@ -230,11 +264,31 @@ extension Studio {
             }
             var review = Self.needsTranscriptReview(command)
             if mode == .continuous {
+                if live.active && review { return }
+                let liveSite = live.active ? try? LiveRequest.site(text) : nil
                 let direct =
                     CommandIntent.isVoiceCommand(text)
-                    || addressedFollowupQuestion(text, initial: initial)
+                    || (live.active
+                        && ((DirectArrow.recognizes(text) && readyWorkspace != nil)
+                            || text.range(
+                                of:
+                                    #"^(?:put on|listen to)\b.+\b(?:on|in|using|with) (?:the )?(?:spotify|(?:apple )?music)\b"#,
+                                options: [.regularExpression, .caseInsensitive]) != nil
+                            || (try? LiveFileIntent.parse(text)) != nil
+                            || LocalAudio.recognizes(text)
+                            || (reader.visible
+                                && PDFCommand.recognizesSpeech(
+                                    text, pinned: reader.pinned, spoken: spoken))
+                            || (try? DocumentOpeningRequest.parse(text)) != nil
+                            || liveSite != nil))
+                    // Live removes the spoken name before routing. Check who
+                    // was addressed against the original final transcript.
+                    || addressedFollowupQuestion(
+                        spoken.trimmingCharacters(in: .whitespacesAndNewlines), initial: initial)
                 let website: Bool
-                if let chain = try? OrderedCommand.parse(text) {
+                if liveSite?.address != nil {
+                    website = true
+                } else if let chain = try? OrderedCommand.parse(text) {
                     website = chain.steps.contains {
                         if case .website = $0.destination { return true }
                         return false
@@ -257,14 +311,14 @@ extension Studio {
             let unchanged = initial == CommandScope(self)
             draft = empty ? text : draft + " " + text
             guard unchanged, empty, confident, !review,
-                preferences.sendDictation,
-                mode != .continuous || (preferences.continuousVoice && listening.active),
+                (live.active || preferences.sendDictation),
+                mode != .continuous || (canListenBetweenTurns && listening.active),
                 canDispatch
             else {
                 notify("Review the final transcript and press Return when ready.")
                 return
             }
-            submit()
+            submit(spokenFocus: spokenFocus)
         }
     }
 

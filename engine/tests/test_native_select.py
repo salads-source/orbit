@@ -111,7 +111,13 @@ def test_filtered_point_requires_an_explicit_boolean_grant():
         "available_actions": ["click"],
     }
     owner = PrivacyFilter(policy)
-    for grant in [{}, {"allow_points": False}, {"allow_points": 1}, {"allow_points": "true"}]:
+    invalid_grants: list[dict[str, object]] = [
+        {},
+        {"allow_points": False},
+        {"allow_points": 1},
+        {"allow_points": "true"},
+    ]
+    for grant in invalid_grants:
         with pytest.raises(Denied):
             gate.validate(click, SanitizedObservation(pixels | grant, owner), available)
     gate.validate(click, SanitizedObservation(pixels | {"allow_points": True}, owner), available)

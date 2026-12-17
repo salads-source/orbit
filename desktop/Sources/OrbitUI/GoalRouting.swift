@@ -161,13 +161,15 @@ struct ProtectedText: Decodable, Sendable {
         return rules
     }
 
-    func protectText(_ text: String) async throws -> ProtectedText {
+    func protectText(_ text: String, document: Bool = false) async throws -> ProtectedText {
         struct Input: Encodable, Sendable {
             let text: String
             let policy: Policy
+            let document: Bool?
         }
         return try await client.call(
-            "check_local_text", Input(text: text, policy: textPolicy("local-text")),
+            "check_local_text",
+            Input(text: text, policy: textPolicy("local-text"), document: document ? true : nil),
             as: ProtectedText.self)
     }
 

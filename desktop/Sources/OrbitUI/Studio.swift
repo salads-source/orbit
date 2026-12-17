@@ -61,6 +61,17 @@ public final class Studio {
     let voice = VoiceController()
     let cloudVoice = CloudVoiceSession()
     let listening = ListeningSession()
+    let live = LiveSession()
+    let documents = DocumentOpening()
+    let liveFiles = LiveFiles()
+    let music = MusicPlayback()
+    let localAudio = LocalAudio()
+    let reader = PDFReaderSession()
+    var liveFileReview: Bool {
+        documents.needsReview || liveFiles.needsReview || localAudio.needsReview || reader.needsReview
+    }
+
+    var liveToolReview: Bool { music.needsReview || liveFileReview }
     @ObservationIgnored var arrows = ArrowControls()
     var fileVoice: FileCommandDraft?
     let speaker = Speaker()
@@ -72,13 +83,14 @@ public final class Studio {
     }
     @ObservationIgnored private(set) var speechAfterLock: SpeechAfterLock?
     public var appleSpeechNetwork = false {
-        didSet { if appleSpeechNetwork != oldValue { arrows.stop(self) } }
+        didSet { if appleSpeechNetwork != oldValue { live.stop(self); arrows.stop(self) } }
     }
     public var voiceTranscript = ""
     public var lastVoiceMS: Double?
     public var labels: [String] = ["PUBLIC"] {
         didSet {
             if oldValue != labels {
+                live.stop(self)
                 arrows.stop(self)
                 closeInquiry()
                 endDestinations("Data permissions changed. Later steps were cleared.", cancelChild: true)
@@ -88,6 +100,7 @@ public final class Studio {
     public var externalLabels: [String] = ["PUBLIC"] {
         didSet {
             if oldValue != externalLabels {
+                live.stop(self)
                 arrows.stop(self)
                 closeInquiry()
                 endDestinations(
@@ -99,7 +112,7 @@ public final class Studio {
     var damagedPreferences = false
     public var preferences: Preferences {
         didSet {
-            if oldValue != preferences { arrows.stop(self); closeInquiry() }
+            if oldValue != preferences { live.stop(self); arrows.stop(self); closeInquiry() }
             if oldValue != preferences && (selectingTab != nil || provisionalTab != nil) {
                 declineRemote()
             }
@@ -186,15 +199,22 @@ public final class Studio {
     @ObservationIgnored var automaticTasks: [String: ContinuationAuthority] = [:]
     public var listeningReview = false
     public var policyRevision = 0 {
-        didSet { if policyRevision != oldValue { arrows.stop(self) } }
+        didSet { if policyRevision != oldValue { live.stop(self); arrows.stop(self) } }
     }
     var cancellationGeneration = UUID()
     public var target = "demo" {
-        didSet { if oldValue != target { arrows.stop(self); closeInquiry() } }
+        didSet {
+            if oldValue != target {
+                live.stop(self, restore: false)
+                arrows.stop(self)
+                closeInquiry()
+            }
+        }
     }
     public var mode: Mode {
         didSet {
             if oldValue != mode {
+                live.stop(self, restore: false)
                 arrows.stop(self)
                 closeInquiry()
                 routePreview = nil
@@ -234,7 +254,9 @@ public final class Studio {
         }
     }
     public var snapshot = Snapshot()
-    public var connection = Connection.offline
+    public var connection = Connection.offline {
+        didSet { if connection != .online { live.stop(self) } }
+    }
     public var emergency = false
     public private(set) var awaitingStop = false
     public var launching = false {
@@ -358,10 +380,11 @@ public final class Studio {
     /// Inspecting a result should not implicitly dismiss the remaining
     /// review. Leave the command bar visible alongside the workspace.
     public var keepReviewVisible: Bool {
-        inquiry != nil || orderedRun?.nextReview != nil || orderedRun?.phase == .consent
+        live.active || inquiry != nil || orderedRun?.nextReview != nil || orderedRun?.phase == .consent
     }
 
     public func endCommandEntry() {
+        live.stop(self)
         arrows.stop(self)
         closeInquiry()
         if let batch = orderedRun, batch.nextReview != nil {
@@ -574,6 +597,7 @@ public final class Studio {
     }
 
     private func interrupt() {
+        live.stop(self, cancelWork: false)
         arrows.stop(self, pausePending: false)
         closeInquiry()
         endDestinations(emergency ? "Emergency stop." : "Paused all. Later steps were cleared.")
@@ -595,6 +619,7 @@ public final class Studio {
     }
 
     public func lockCredentials() {
+        live.stop(self)
         arrows.stop(self)
         speechAfterLock = SpeechAfterLock()
         closeInquiry()

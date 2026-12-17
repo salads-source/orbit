@@ -1,0 +1,2 @@
+# PDF cross-reference entries are byte-positioned, including the trailing spaces.
+fixtures/desktop/reader/*.pdf binary

@@ -215,6 +215,8 @@ package struct InteractionSite {
         let permit = valid[0]
         if fixture != nil { return permit }
         switch name {
+        case "rounds", "switches", "mystery":
+            guard approvesEveryday(permit, in: view, used: used, first: first) else { return nil }
         case "search":
             guard entry.permits.prefix(used.count).elementsEqual(used),
                 entry.permits[used.count] == permit, stage(used.count, on: view)
@@ -277,6 +279,8 @@ package struct InteractionSite {
         }
         guard let before, let last, end.observation != last.observation else { return false }
         switch name {
+        case "rounds", "switches", "mystery":
+            return everydayResult(before: before, last: last, end: end, second: second, reply: reply)
         case "search":
             guard let second, let reply, stage(0, on: before), stage(1, on: last),
                 before.generation == last.generation, end.generation == before.generation + 1,

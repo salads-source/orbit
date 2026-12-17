@@ -32,6 +32,8 @@ struct ContinuationAuthority: Equatable {
 struct CommandScope: Equatable {
     let route: ResolvedCommand?
     let session: UUID
+    let liveID: UUID?
+    let readerTurn: UUID?
     let arrowTurn: UUID?
     private(set) var foreground: UUID?
     let readyWorkspace: String?
@@ -69,6 +71,8 @@ struct CommandScope: Equatable {
     @MainActor init(_ studio: Studio, route: ResolvedCommand? = nil) {
         self.route = route
         session = studio.commandSession
+        liveID = studio.live.id
+        readerTurn = studio.reader.turn
         arrowTurn = studio.arrows.turn
         readyWorkspace = studio.readyWorkspace
         foreground =

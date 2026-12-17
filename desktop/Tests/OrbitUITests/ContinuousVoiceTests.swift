@@ -71,16 +71,19 @@ import XCTest
         return try Wire.decode(Agent.self, JSONSerialization.data(withJSONObject: item))
     }
 
-    private func listeningToReadySite() throws -> (Studio, SyntheticRecognizer, Agent) {
+    private func listeningToReadySite(live: Bool = false) throws -> (Studio, SyntheticRecognizer, Agent)
+    {
         let app = studio()
         app.target = "automatic"
         app.mode = .background
         app.preferences.localOnly = false
         app.preferences.provider = .openai
+        if live { app.live.start(app, listen: false, window: false, lookup: false) }
         let site = "https://fixture.invalid"
         let held = try task(.waitingForUser, ready: true, target: "web", privateOrigin: site)
         app.apply(Snapshot(tasks: [held]))
         app.activeCommand = held.id
+        if live { app.live.track(held.id, session: app.live.id) }
         app.activeScopes[held.id] = site
         app.automaticTasks[held.id] = ContinuationAuthority(CommandScope(app))
         app.remoteEndpoints[held.id] = ["https://model.invalid"]
@@ -89,8 +92,44 @@ import XCTest
             throw UserIssue("No foreground is available.")
         }
         let input = SyntheticRecognizer()
-        app.listening.start(app, using: input) { false }
+        if live {
+            app.live.unmute(app, using: input)
+        } else {
+            app.listening.start(app, using: input) { false }
+        }
         return (app, input, held)
+    }
+
+    func testLiveAddressedQuestionKeepsTheReadyRecipientAndConsent() async throws {
+        for switched in [false, true] {
+            let (app, input, held) = try listeningToReadySite(live: true)
+            defer { app.live.stop(app, cancelWork: false) }
+            input.emit(.partial("Hey Orbit, when"))
+            if switched { app.foregroundChanged() }
+            XCTAssertFalse(app.confirmRemote)
+            XCTAssertTrue(app.draft.isEmpty)
+            input.emit(.final("Hey Orbit, when does it open?", confident: true, latencyMs: 1))
+            try await waitFor { !app.launching }
+            XCTAssertEqual(app.pendingRemote?.followup, held.id)
+            XCTAssertEqual(app.pendingRemote?.draft, "when does it open?")
+            XCTAssertTrue(app.confirmRemote)
+            XCTAssertFalse(app.microphoneActive)
+            XCTAssertEqual(app.snapshot.tasks.count, 1)
+        }
+    }
+
+    func testLiveUnaddressedOrRetargetedSpeechDoesNotReachTheReadyPage() async throws {
+        for phrase in ["When does it open?", "Orbit, what does it say in this window?"] {
+            let (app, input, _) = try listeningToReadySite(live: true)
+            defer { app.live.stop(app, cancelWork: false) }
+            input.emit(.partial("When"))
+            if phrase.hasPrefix("Orbit") { app.foregroundChanged() }
+            input.emit(.final(phrase, confident: true, latencyMs: 1))
+            try await waitFor { input.callbacks.count == 2 }
+            XCTAssertNil(app.pendingRemote)
+            XCTAssertFalse(app.launching)
+            XCTAssertTrue(app.draft.isEmpty)
+        }
     }
 
     func testOnlyAnAddressedPrivateQuestionCanSurviveForegroundChanges() async throws {

@@ -25,6 +25,13 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     static func main() {
+        // Check the identity macOS actually launched. A Swift test binary
+        // has a different grant from the installed app. Never prompt, open
+        // windows, or read the contents of any app during this check.
+        if CommandLine.arguments.contains("--accessibility-status") {
+            print(AXIsProcessTrusted() ? "Accessibility granted" : "Accessibility unavailable")
+            return
+        }
         let app = NSApplication.shared
         let delegate = OrbitApp()
         app.delegate = delegate
@@ -57,13 +64,23 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             windows.show(.onboarding)
         } else {
             let bar =
-                studio.preferences.showCommandOnLaunch || CommandLine.arguments.contains("--command")
+                studio.preferences.liveStartup != nil || studio.preferences.showCommandOnLaunch
+                || CommandLine.arguments.contains("--command")
             windows.show(bar ? .command : .workspace)
         }
-        Task { await studio.connect() }
+        let entry = studio.preferences.onboarded && studio.preferences.liveStartup != nil
+        Task {
+            await studio.connect()
+            if entry {
+                studio.resumeLiveOnLaunch(barVisible: windows.command.isVisible && !NSApp.isHidden)
+            }
+        }
     }
 
-    func applicationDidHide(_ notification: Notification) { studio.cancelVoice() }
+    func applicationDidHide(_ notification: Notification) {
+        if studio.liveActive { studio.toggleLive() }
+        studio.cancelVoice()
+    }
 
     private func monitorSession() {
         NSWorkspace.shared.notificationCenter.addObserver(
@@ -200,6 +217,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(item("Command Bar", #selector(openBar), "", "rectangle.and.pencil.and.ellipsis"))
         menu.addItem(
             item(
+                studio.liveActive ? "End Live" : "Start Live…", #selector(live), "",
+                studio.liveActive ? "stop.circle" : "waveform.circle"))
+        menu.addItem(
+            item(
                 studio.listeningContinuously
                     ? "Stop Listening"
                     : studio.reviewingAudio
@@ -237,6 +258,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func toggleVoice() { studio.talk() }
+    @objc private func live() { studio.toggleLive() }
     @objc private func toggleSession() { studio.toggleVoiceSession() }
     @objc private func silence() { studio.cancelVoice() }
     @objc private func openWorkspace() { windows.show(.workspace) }

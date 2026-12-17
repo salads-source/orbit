@@ -1,7 +1,7 @@
 import OrbitCore
 import SwiftUI
 
-private extension View {
+extension View {
     @ViewBuilder func setupControl(_ name: String, studio: Studio) -> some View {
         if studio.isTesting {
             self.accessibilityIdentifier(name)

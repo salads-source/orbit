@@ -26,9 +26,9 @@ struct SuggestionReview {
     var remote: Bool { !profile.isLocal(provider) }
 }
 
-private struct SuggestionRequest: Encodable, Sendable {
+struct SuggestionRequest<Operation: Encodable & Sendable>: Encodable, Sendable {
     let id: String
-    let operation: SuggestionKind
+    let operation: Operation
     let instruction: String
     let evidence: String
     let provider: Provider
@@ -40,7 +40,7 @@ private struct SuggestionRequest: Encodable, Sendable {
     let maxCostUsd: Double?
 }
 
-private struct SuggestionResult: Decodable, Sendable {
+struct SuggestionResult: Decodable, Sendable {
     let steps: [GoalStep]
     let body: String
     let metrics: [String: JSONValue]

@@ -10,6 +10,7 @@ import OrbitAudio
     private struct Turn: Equatable {
         let command: CommandScope
         let taskID: String?
+        let artistPrompt: UUID?
         let sequence: ObjectIdentifier?
         let step: Int?
         let privateSite: String?
@@ -18,6 +19,7 @@ import OrbitAudio
         func samePrivateTurn(as other: Turn) -> Bool {
             privateSite != nil && privateSite == other.privateSite && readyAt == other.readyAt
                 && sequence == nil && other.sequence == nil && taskID == other.taskID
+                && artistPrompt == nil && other.artistPrompt == nil
                 && command.differsOnlyByForeground(from: other.command)
         }
     }
@@ -46,6 +48,10 @@ import OrbitAudio
             studio.fileVoice == nil,
             studio.connection == .online, !studio.damagedPreferences
         else { return }
+        guard !studio.music.busy else {
+            studio.notify("Wait for the player to respond before turning on the mic.")
+            return
+        }
         studio.cancelVoice()
         studio.present(.command)
         self.source = source
@@ -82,7 +88,8 @@ import OrbitAudio
             studio.appleSpeechNetwork == network
         else { return .stop }
         let current = CommandScope(studio)
-        guard baseline.session == current.session, baseline.settings == current.settings,
+        guard baseline.session == current.session, baseline.liveID == current.liveID,
+            baseline.settings == current.settings,
             baseline.generation == current.generation,
             baseline.revision == current.revision, baseline.labels == current.labels,
             baseline.externalLabels == current.externalLabels, baseline.patterns == current.patterns,
@@ -95,6 +102,17 @@ import OrbitAudio
             current.mode == baseline.mode, current.display == baseline.display,
             current.address == baseline.address
         else { return .stop }
+        if studio.live.active
+            && ((studio.music.needsReview
+                && (!studio.music.needsArtist || !studio.music.artistDraft.isEmpty))
+                || studio.liveFileReview
+                || !studio.live.choices.isEmpty)
+        {
+            return .pause("Review the request")
+        }
+        if studio.localAudio.isPlaying && !studio.localAudio.isMuted {
+            return .pause("Listening paused during playback")
+        }
         if studio.confirmRemote || studio.pendingRemote != nil {
             return .pause("Review the destination")
         }
@@ -124,6 +142,7 @@ import OrbitAudio
         return .ready(
             Turn(
                 command: current, taskID: studio.commandAgent?.id ?? studio.inspected?.id,
+                artistPrompt: studio.music.artistPromptID,
                 sequence: run.map(ObjectIdentifier.init), step: run?.index,
                 privateSite: site, readyAt: readyAt))
     }
@@ -182,6 +201,7 @@ import OrbitAudio
 
     private func capture(_ studio: Studio, scope: Turn) {
         let token = UUID()
+        let reference = SpokenFocus.begin(studio)
         utterance = (token, scope, .now)
         capturing = true
         status = ""
@@ -240,7 +260,9 @@ import OrbitAudio
                     return
                 }
             }
-            studio.receiveSpeech(event, mode: .continuous, initial: current.command)
+            studio.receiveSpeech(
+                event, mode: .continuous, initial: current.command,
+                spokenFocus: reference)
             if self.active { self.update(self.gate(studio), studio) }
         }
     }

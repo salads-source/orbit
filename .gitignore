@@ -1,5 +1,6 @@
 .DS_Store
 .local/
+tmp/pdfs/
 recordings/
 *.log
 *.sock

@@ -10,7 +10,7 @@ import OrbitKeychain
         current: () -> Bool
     ) async throws -> Start {
         let planner = offline ? ProviderKind.mock : settings.provider
-        let decision = offline ? nil : settings.decision
+        let decision = offline || draft.followCues ? nil : settings.decision
         let revision = credentials.revision
         func check() throws {
             try Task.checkCancellation()

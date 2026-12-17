@@ -6,7 +6,7 @@ from test_visual_wait import Canvas
 
 from orbit.agent.task import Task
 from orbit.configuration.run import Run
-from orbit.contracts import Action, RawView
+from orbit.contracts import Action, Mode, RawView
 from orbit.execution.permission import Denied
 from orbit.privacy import Policy, PrivacyBlocked
 from orbit.providers.requests import encode
@@ -37,7 +37,7 @@ class VisualDesk(Canvas):
     ],
 )
 async def test_native_point_contract(
-    pool: Pool, source: str, allow: bool, share: bool, complete: bool, mode: str, expected: bool
+    pool: Pool, source: str, allow: bool, share: bool, complete: bool, mode: Mode, expected: bool
 ) -> None:
     page = VisualDesk()
     page.source = source

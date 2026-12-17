@@ -227,6 +227,22 @@ public enum CommandIntent: Equatable, Sendable {
         matches(#"(?:[a-z0-9-]\.[a-z0-9-]|://|www\.|[/\\@]|(?:^|\s)https?:)"#, text)
     }
 
+    private static let fileSuffix =
+        #"(?:pdf|pages|numbers|key|docx?|xlsx?|pptx?|txt|text|csv|tsv|md|markdown|rst|app|zip|png|jpe?g|gif|tiff?|heic|webp|svg|mp[34]|mov|wav|aiff?|m4a|flac|ogg|opus|aac|m3u8?|rtf|html?|json|ya?ml|py|swift|js|log|env|local|internal|dmg|pkg|exe)"#
+
+    /// A filename can look like a host after dictation normalizes "dot".
+    /// Keep both spellings out of implicit navigation and public title searches.
+    package static func containsFileReference(_ text: String) -> Bool {
+        matches(#"(?:\.\s*|\s+dot\s+)"# + fileSuffix + #"(?![\w-]|\.[\w-])"#, text)
+    }
+
+    /// Only call on the name portion of a local request, never on file contents.
+    package static func fileSpelling(_ text: String) -> String {
+        text.replacingOccurrences(
+            of: #"(?: +dot +|\. +)("# + fileSuffix + #")\b"#, with: ".$1",
+            options: [.caseInsensitive, .regularExpression])
+    }
+
     static func applicationName(_ text: String) throws -> String {
         let name = text.trimmingCharacters(in: CharacterSet(charactersIn: ".?! ").union(.whitespaces))
         guard matches(#"^[\p{L}\p{N}][\p{L}\p{N} +&'’-]{0,79}$"#, name) else { throw unclear }
@@ -242,12 +258,9 @@ public enum CommandIntent: Equatable, Sendable {
             !matches(#"[\\@?#%]"#, name)
         else { throw invalidSite }
         if !name.contains("://") {
-            // A spoken file name is not permission to contact a namesake site.
-            if matches(
-                #"\.(?:pdf|pages|numbers|key|docx?|xlsx?|pptx?|txt|csv|tsv|md|markdown|app|zip|png|jpe?g|gif|mp[34]|mov|rtf|html?|json|py|swift|js|log|env|local|internal|dmg|pkg|exe)$"#,
-                name)
-            {
-                throw invalidSite
+            if containsFileReference(name) {
+                throw UserIssue(
+                    "That looks like a local filename. For a website, include the full HTTPS address.")
             }
             name = "https://" + name
         }

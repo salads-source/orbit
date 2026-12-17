@@ -79,6 +79,7 @@ struct Caption: View {
 struct StatusLabel: View {
     let state: Agent.State
     var ready = false
+    var following = false
     var color: Color {
         switch state {
         case .completed, .executing, .verifying: Ink.accent
@@ -100,9 +101,12 @@ struct StatusLabel: View {
         }
     }
     var body: some View {
-        Label(ready ? "Ready" : state.label, systemImage: ready ? "text.bubble" : symbol)
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(ready ? Ink.accent : color)
+        Label(
+            following ? "Following arrows" : ready ? "Ready" : state.label,
+            systemImage: following ? "arrowkeys" : ready ? "text.bubble" : symbol
+        )
+        .font(.system(size: 11, weight: .semibold))
+        .foregroundStyle((ready || following) ? Ink.accent : color)
     }
 }
 

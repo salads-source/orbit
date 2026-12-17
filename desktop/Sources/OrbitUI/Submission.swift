@@ -392,14 +392,37 @@ extension Studio {
         allowRemote: Bool = false, demo: Bool = false, executeDemo: Bool = false,
         localPreview: Bool = false, livePreview: Bool = false
     ) {
+        submit(
+            spokenFocus: nil, allowRemote: allowRemote, demo: demo, executeDemo: executeDemo,
+            localPreview: localPreview, livePreview: livePreview)
+    }
+
+    func submit(
+        spokenFocus: SpokenFocus?, allowRemote: Bool = false, demo: Bool = false,
+        executeDemo: Bool = false, localPreview: Bool = false, livePreview: Bool = false
+    ) {
         let local = demo || localPreview || livePreview
-        let goal =
+        let originalGoal =
             livePreview
             ? "Live preview"
             : localPreview
                 ? "Read"
                 : demo ? "Search for Orbit" : draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let goal = live.active && !local ? LiveRequest.normalized(originalGoal) : originalGoal
+        if !local, live.active,
+            ["end live", "stop live", "end live session", "stop listening"].contains(goal.lowercased())
+        {
+            live.stop(self)
+            draft = ""
+            return
+        }
         if !local && controlPhrase(goal) { draft = ""; return }
+        if live.reviewing
+            || (live.active
+                && (liveToolReview || !live.choices.isEmpty))
+        {
+            return
+        }
         if arrows.turn != nil {
             if !local && !allowRemote && arrows.grant != nil && !arrows.busy {
                 arrows.send(draft, in: self)
@@ -414,6 +437,12 @@ extension Studio {
             // Clear the unapproved command. Opening the menu must never
             // queue it for later, and activation needs an empty input.
             draft = ""
+            if live.owns(task.id), arrows.canRequest(self),
+                let direction = DirectArrow(id: task.id, goal: goal, readyAt: task.updatedAt)
+            {
+                live.send(direction, in: self)
+                return
+            }
             notify(
                 arrows.canRequest(self)
                     ? "Enable arrow controls in the hand menu, then give the direction again."
@@ -461,12 +490,20 @@ extension Studio {
                 if consultTools(request, preview: local) { return }
                 if beginDestinations(request, preview: local) { return }
                 prepareAutomatic(
-                    goal: goal, localPreview: localPreview, livePreview: livePreview, send: send)
+                    goal: goal, localPreview: localPreview, livePreview: livePreview,
+                    spokenFocus: spokenFocus, send: send)
             }
-            if let candidates = CommandIntent.comparisonCandidates(request) {
-                reviewComparison(request, candidates: candidates, preview: local, fallback: proceed)
+            let ordinary: @MainActor () -> Void = { [self] in
+                if let candidates = CommandIntent.comparisonCandidates(request) {
+                    reviewComparison(request, candidates: candidates, preview: local, fallback: proceed)
+                } else {
+                    proceed()
+                }
+            }
+            if live.active, !local {
+                live.route(request, in: self, fallback: ordinary)
             } else {
-                proceed()
+                ordinary()
             }
         } else {
             send(allowRemote ? pendingRemote?.route : nil)
@@ -480,8 +517,20 @@ extension Studio {
     ) {
         let local = demo || localPreview || livePreview
         let offlineDemo = route?.target == "demo"
+        let cues = live.active && !local && route?.followCues == true
+        let localAppLaunch = live.active && route?.launchIfNeeded == true && goal == "Open application"
+        let localLaunch =
+            localAppLaunch
+            || (live.active && route?.openOnly == true
+                && route?.target == "web" && (!cues || preferences.provider == .mock))
         let selectedTarget = demo ? "demo" : route?.target ?? target
         let context = CommandScope(self, route: route)
+        // An older task can point at exactly the same provider but retain
+        // a broader data grant. Live consent is bound to this session's jobs.
+        if !local, let followup = context.followup, live.active, !live.owns(followup) {
+            problem = "End Live before continuing an agent from another session."
+            return
+        }
         let previousTask = snapshot.tasks.first { $0.id == context.followup }
         let destination = previousTask?.target ?? selectedTarget
         let browser = destination == "web" || destination.hasPrefix("chrome:")
@@ -529,6 +578,7 @@ extension Studio {
                 return
             }
         } else if !local && !offlineDemo && !excerptOnly && directScroll == nil
+            && !localLaunch && !live.allows(self, scope: context)
             && !context.endpoints.isEmpty
         {
             guard !preferences.localOnly else {
@@ -553,6 +603,10 @@ extension Studio {
                 try await client.followup(
                     id: id, goal: instruction, directScroll: directScroll, plannerScroll: plannerScroll,
                     readyAt: route?.readyAt)
+                guard context.liveID == live.id else {
+                    try? await client.control(.cancel, id: id)
+                    return
+                }
                 if usesScrollPermission && scrollEpoch != quickScrollEpoch {
                     try? await client.control(.pause, id: id)
                     return
@@ -619,22 +673,25 @@ extension Studio {
             guard (url?.unicodeScalars.count ?? 0) <= 2048 else {
                 throw UserIssue("Use up to 2,048 characters for the starting URL.")
             }
-            if !local && !offlineDemo && !excerptOnly && directScroll == nil {
+            if !local && !offlineDemo && !excerptOnly && directScroll == nil && !localAppLaunch {
                 try checkFixtureProvider(settings.provider)
                 if let decision = settings.decision { try checkFixtureProvider(decision) }
             }
             var request = Start(
-                goal: instruction, mode: mode, target: target, url: url, headless: settings.headless,
+                goal: instruction, mode: mode, target: target, url: url,
+                headless: context.liveID != nil && !isTesting ? false : settings.headless,
                 policy: policy,
                 readOnly: livePreview || display != nil || (!demo && settings.readOnly),
                 ttlSeconds: settings.ttlMinutes * 60)
             request.livePreview = livePreview
             request.directScroll = directScroll
             request.plannerScroll = plannerScroll
-            if directScroll != nil || excerptOnly { request.policy.shareImage = false }
+            if directScroll != nil || excerptOnly || cues { request.policy.shareImage = false }
             request.openOnly = route?.openOnly == true && !local
+            request.followCues = cues
             request.keepReady =
-                batch == nil && settings.keepWebsiteReady && route?.target == "web"
+                batch == nil && (settings.keepWebsiteReady || context.liveID != nil)
+                && route?.target == "web"
                 && directScroll == nil
                 && mode == .autonomous && !local && expected.isEmpty && route?.openInChrome == false
             request.allowWwwRedirect = route?.wwwAlias != nil && route?.openInChrome != true
@@ -655,10 +712,10 @@ extension Studio {
                 target.hasPrefix("native:") && settings.allowVisualInput && !excerptOnly
                 && (mode == .dryRun || mode == .companion)
             request.maxTokens = settings.maxTokens
-            request.maxRetries = settings.maxRetries
+            request.maxRetries = cues ? 0 : settings.maxRetries
             request = try await ProviderAccess.configure(
                 request, settings: settings,
-                offline: local || offlineDemo || excerptOnly || directScroll != nil,
+                offline: local || offlineDemo || excerptOnly || directScroll != nil || localAppLaunch,
                 credentials: credentials
             ) {
                 !emergency && previous == cancellationGeneration && revision == policyRevision
@@ -716,6 +773,7 @@ extension Studio {
                 provisionalTab = nil
             }
             if previous != cancellationGeneration || revision != policyRevision
+                || context.liveID != live.id
                 || batch?.authorized(self) == false
                 || (usesScrollPermission && scrollEpoch != quickScrollEpoch)
                 || preferences.localOnly
@@ -734,6 +792,7 @@ extension Studio {
                 displayLayouts[id] = display.layout
                 displayTitles[id] = display.title
             }
+            live.track(id, session: context.liveID)
             registerWorkspace(id, scope: scope, request: request)
             if let batch { destinationStarted(id, in: batch) }
             if route != nil && !local && !offlineDemo {
@@ -793,10 +852,15 @@ extension Studio {
     }
 
     func canContinueTask(_ id: String) -> Bool {
-        snapshot.tasks.first(where: { $0.id == id })?.canFollowUp == true
+        (!live.active || live.owns(id))
+            && snapshot.tasks.first(where: { $0.id == id })?.canFollowUp == true
     }
 
     func beginFollowup(_ task: Agent) {
+        guard !live.active || live.owns(task.id) else {
+            notify("End Live before continuing an agent from another session.")
+            return
+        }
         guard orderedRun == nil else {
             notify("Finish or stop this command before giving a follow-up.")
             return

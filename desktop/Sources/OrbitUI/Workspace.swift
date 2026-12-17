@@ -248,7 +248,9 @@ private struct AgentRow: View {
             }
             Text(task.summary).font(.callout).lineLimit(2)
             HStack(spacing: 6) {
-                StatusLabel(state: task.state, ready: task.awaitingInstruction == true)
+                StatusLabel(
+                    state: task.state, ready: task.awaitingInstruction == true,
+                    following: task.followingCues == true)
                 Elapsed(agent: task)
                 Spacer(minLength: 2)
                 TaskActions(studio: studio, task: task)

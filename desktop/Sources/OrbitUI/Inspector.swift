@@ -10,7 +10,9 @@ struct AgentInspector: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                StatusLabel(state: task.state, ready: task.awaitingInstruction == true)
+                StatusLabel(
+                    state: task.state, ready: task.awaitingInstruction == true,
+                    following: task.followingCues == true)
                 Text(task.mode.title).font(.callout).foregroundStyle(.secondary)
                 Spacer()
                 TaskActions(studio: studio, task: task)
@@ -51,9 +53,11 @@ struct AgentInspector: View {
                     Text(studio.targetName(task.target, task: task)).lineLimit(1)
                     Text("·")
                     Text(
-                        task.directScroll != nil || task.isLocalExcerpt
-                            ? "Local command"
-                            : ProviderKind(rawValue: task.provider)?.title ?? task.provider
+                        task.cueWorkspace == true && task.provider == "mock"
+                            ? "Local direction tracking"
+                            : task.directScroll != nil || task.isLocalExcerpt
+                                ? "Local command"
+                                : ProviderKind(rawValue: task.provider)?.title ?? task.provider
                     )
                 }.foregroundStyle(.secondary).font(.callout)
             }
@@ -154,6 +158,39 @@ private struct Activity: View {
                     ActionLabel(event: event)
                 }
             }
+            if let steps = task.decisions, !steps.isEmpty {
+                DisclosureGroup("Who chose each action?") {
+                    VStack(alignment: .leading, spacing: 9) {
+                        Text(
+                            "Up to 40 checked actions, including earlier instructions in this workspace. Review records a separate approval."
+                        )
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text("\(index + 1)").monospacedDigit().foregroundStyle(.secondary)
+                                Text(
+                                    step.verb.rawValue.replacingOccurrences(of: "_", with: " ")
+                                        .capitalized
+                                )
+                                .fontWeight(.medium)
+                                Spacer(minLength: 4)
+                                VStack(alignment: .trailing, spacing: 1) {
+                                    Text(step.proposedBy.title)
+                                        .multilineTextAlignment(.trailing)
+                                    Text(
+                                        step.outcome.rawValue.capitalized
+                                            + (step.reviewed ? " · Reviewed" : "")
+                                    )
+                                    .font(.caption).foregroundStyle(.secondary)
+                                }
+                            }.accessibilityElement(children: .combine)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .font(.callout).padding(.vertical, 6)
+                }
+            }
             if task.mode == .dryRun {
                 Label("Dry run leaves the target unchanged.", systemImage: "shield")
                     .font(.callout).foregroundStyle(.secondary)
@@ -209,8 +246,15 @@ struct ReviewBody: View {
             let offer = RoutineNavigationChoice.Offer(task)
             let repeats = choice.enabled(for: offer)
             VStack(alignment: .leading, spacing: 10) {
-                Label("Review before acting", systemImage: "hand.raised")
-                    .fontWeight(.semibold)
+                HStack(alignment: .firstTextBaseline) {
+                    Label("Review before acting", systemImage: "hand.raised")
+                        .fontWeight(.semibold)
+                    Spacer(minLength: 8)
+                    if let source = proposed.proposedBy {
+                        Text(source.title).font(.callout).foregroundStyle(.secondary)
+                            .multilineTextAlignment(.trailing)
+                    }
+                }
                 Text(studio.targetName(task.target, task: task))
                     .font(.callout).foregroundStyle(.secondary)
                 ScrollView {

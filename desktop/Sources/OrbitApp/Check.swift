@@ -45,7 +45,44 @@ import SwiftUI
             try await finishSetup(skipping: false)
             guard studio.snapshot.tasks.isEmpty else { throw UserIssue("Onboarding launched a task.") }
             try await render(windows.command, "automatic", output)
+            // Use only text and synthesized views inside the test process.
+            // Real microphone, capture and network permissions stay untouched.
+            studio.preferences.liveStartup = .init(
+                listen: false, window: false, image: false, lookup: false)
+            try await settle()
+            try press("live.offer", in: windows.command)
+            try await settle()
+            try await render(windows.command, "live-setup", output)
+            try press("live.begin", in: windows.command)
+            try await settle()
+            guard studio.liveActive, studio.mode == .background, !studio.microphoneActive else {
+                throw UserIssue("The text-only Live session did not start safely.")
+            }
+            try await render(windows.command, "live-command", output)
+            try await inspectLiveActivity("live-activity", in: output)
+            try press("live.end", in: windows.command)
+            try await settle()
+            guard !studio.liveActive, studio.mode == .dryRun else {
+                throw UserIssue("Ending Live failed to restore Dry run.")
+            }
             studio.preferences.appearance = .dark
+            try await settle()
+            try press("live.offer", in: windows.command)
+            try await settle()
+            try await render(windows.command, "live-setup-dark", output)
+            try press("live.begin", in: windows.command)
+            try await settle()
+            guard studio.liveActive, studio.mode == .background, !studio.microphoneActive else {
+                throw UserIssue("The Live session wasn't active in Dark Mode.")
+            }
+            try await render(windows.command, "live-command-dark", output)
+            try await inspectLiveActivity("live-activity-dark", in: output)
+            try press("live.end", in: windows.command)
+            try await settle()
+            guard !studio.liveActive, studio.mode == .dryRun, studio.snapshot.tasks.isEmpty else {
+                throw UserIssue("Ending Live failed to restore the initial mode.")
+            }
+            studio.preferences.liveStartup = nil
             try await render(windows.command, "automatic-dark", output)
             studio.draft = "Hey, can you open chess.com and play a game?"
             studio.submit()
@@ -483,6 +520,24 @@ import SwiftUI
         throw UserIssue(
             "No terminal task in \(seconds) s (\(mode.rawValue), current \(current), connection \(studio.connection.rawValue), \(studio.status ?? "no status"))"
         )
+    }
+
+    private func inspectLiveActivity(_ name: String, in output: URL) async throws {
+        let previous = Set((windows.command.childWindows ?? []).map(ObjectIdentifier.init))
+        try press("live.activity", in: windows.command)
+        try await settle()
+        let shown = (windows.command.childWindows ?? []).filter {
+            $0.isVisible && !previous.contains(ObjectIdentifier($0))
+        }
+        guard shown.count == 1, let panel = shown.first, studio.liveActive,
+            panel.frame.width <= 420, panel.frame.height < 500
+        else { throw UserIssue("Live activity did not present a single, bounded popover.") }
+        try await render(panel, name, output)
+        try press("live.activity.done", in: panel)
+        try await settle()
+        guard !panel.isVisible, studio.liveActive, !studio.microphoneActive else {
+            throw UserIssue("Closing Activity did not return to the original Live session.")
+        }
     }
 
     private func render(_ window: NSWindow, _ name: String, _ output: URL) async throws {

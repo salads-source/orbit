@@ -19,7 +19,16 @@ import OrbitUI
 
     /// Dispatch events inside this one test window. Nothing is posted to Quartz.
     func press(_ identifier: String, in window: NSWindow) throws {
-        guard studio.isTesting, window === windows.onboarding, window.isVisible,
+        let scoped =
+            (window === windows.onboarding && identifier.hasPrefix("setup."))
+            || (window === windows.command
+                && ["live.offer", "live.begin", "live.end", "live.activity"].contains(identifier))
+            || (identifier == "live.activity.done" && studio.liveActive
+                && window.parent === windows.command && window !== windows.command)
+        if identifier == "live.end" && !studio.liveActive {
+            throw UserIssue("There is no Live session to end.")
+        }
+        guard studio.isTesting, scoped, window.isVisible,
             window.attachedSheet == nil, let root = window.contentView
         else {
             throw UserIssue("Setup window is unavailable.")
