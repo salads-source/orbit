@@ -178,12 +178,18 @@ struct LiveControls: View {
     private var results: some View {
         VStack(alignment: .leading, spacing: 7) {
             if let choice = live.choices.first, case .lookUp(let name, let play) = choice.action {
-                Text(play ? "Is “\(name)” a public game?" : "Is “\(name)” a public website?")
-                    .fontWeight(.medium).fixedSize(horizontal: false, vertical: true)
                 Text(
-                    play
-                        ? "Send this name to Bing and GitHub. Orbit can open an exact match and follow arrow cues."
-                        : "Send this name to Bing and GitHub. Orbit can open an exact match in a fresh browser window."
+                    live.offeringWebsiteInstead
+                        ? "No installed app named “\(name)”. Look for a website?"
+                        : play ? "Is “\(name)” a public game?" : "Is “\(name)” a public website?"
+                )
+                .fontWeight(.medium).fixedSize(horizontal: false, vertical: true)
+                Text(
+                    live.offeringWebsiteInstead
+                        ? "Send only this name to Bing and GitHub. You’ll choose the site before Orbit opens it."
+                        : play
+                            ? "Send this name to Bing and GitHub. Orbit can open an exact match and follow arrow cues."
+                            : "Send this name to Bing and GitHub. Orbit can open an exact match in a fresh browser window."
                 )
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 HStack {
@@ -201,7 +207,11 @@ struct LiveControls: View {
                     if let name = live.search {
                         Text("Looking up \(name)…")
                     } else {
-                        Text("Which public site should I open?").fontWeight(.medium)
+                        Text(
+                            live.offeringWebsiteInstead
+                                ? "Choose a website for this request"
+                                : "Which public site should I open?"
+                        ).fontWeight(.medium)
                     }
                     Spacer()
                     Button("Cancel") { live.cancelLookup(studio) }

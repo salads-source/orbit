@@ -33,6 +33,7 @@ struct LiveRequest: Equatable {
     let instruction: String?
     let directions: Bool
     let needsLookupReview: Bool
+    private(set) var missingApp = false
     private static let options: String.CompareOptions = [.regularExpression, .caseInsensitive]
 
     static func normalized(_ input: String) -> String {
@@ -51,6 +52,29 @@ struct LiveRequest: Equatable {
             of:
                 #"\b(?:(?:my|this|current|front|active|foreground) (?:screen|window|desktop|app)|in front of me)\b"#,
             options: options) != nil
+    }
+
+    /// An unqualified "open" can mean a site. The caller must already have
+    /// proved that there is no installed match. Reuse the same local name
+    /// checks as "go to", then require an explicit choice before networking.
+    static func alternative(_ text: String, for intent: CommandIntent) -> Self? {
+        guard case .application(let name, let instruction) = intent,
+            let prefix = text.range(of: #"^open(?: up)?\s+"#, options: options),
+            text[prefix.upperBound...].hasPrefix(name),
+            !CommandIntent.isMailAlias(name),
+            name.range(
+                of:
+                    #"\b(?:app|application|finder|directory|attachment|drive|local|private|inbox|draft)\b"#,
+                options: options) == nil,
+            let candidate = try? site("Go to " + name),
+            candidate.name == name, candidate.address == nil, candidate.instruction == nil,
+            candidate.needsLookupReview, !candidate.directions
+        else { return nil }
+        var result = Self(
+            name: name, address: nil, instruction: instruction, directions: false,
+            needsLookupReview: true)
+        result.missingApp = true
+        return result
     }
 
     static func site(_ text: String) throws -> Self? {

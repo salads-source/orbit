@@ -237,6 +237,11 @@ extension Studio {
             } catch {
                 launching = false
                 guard original == CommandScope(self), !emergency else { return }
+                if !preview, !Task.isCancelled, error is CommandEnvironment.MissingApplication,
+                    live.offerMissingApp(intent, goal: goal, scope: original, in: self)
+                {
+                    return
+                }
                 throw error
             }
             launching = false

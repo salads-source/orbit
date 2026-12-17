@@ -57,6 +57,99 @@
             try await settle(studio)
         }
 
+        func testMissingAppOffersLookupBeforeSharingAndRequiresSiteChoice() async throws {
+            let app = studio()
+            defer { app.live.stop(app) }
+            app.environment.installed = { name in
+                XCTAssertEqual(name, "Cobalt")
+                throw CommandEnvironment.MissingApplication()
+            }
+            let site = LiveSite(title: "Cobalt", url: "https://cobalt.example.org/")
+            app.live.testLookup = { [self] name in
+                names.append(name)
+                return [site]
+            }
+            let phrase = "Could you open Cobalt and read the hours"
+            try await send(phrase, app)
+            XCTAssertTrue(app.live.offeringWebsiteInstead)
+            XCTAssertTrue(names.isEmpty)
+            let consent = try XCTUnwrap(app.live.choices.first)
+            XCTAssertEqual(consent.action, .lookUp("Cobalt", play: false))
+            app.live.choose(consent, in: app)
+            try await settle(app)
+            XCTAssertEqual(names, ["Cobalt"])
+            XCTAssertTrue(app.live.offeringWebsiteInstead)
+            XCTAssertTrue(site.matches("Cobalt"))
+            let destination = try XCTUnwrap(app.live.choices.first)
+            XCTAssertEqual(destination.action, .open(site))
+            XCTAssertEqual(app.draft, phrase)
+            app.draft = "Open something else"
+            app.live.choose(destination, in: app)
+            try await settle(app)
+            XCTAssertTrue(app.live.choices.isEmpty)
+            XCTAssertEqual(names, ["Cobalt"])
+        }
+
+        func testSpokenMissingAppNeverSelfApprovesOrUsesTheForeground() async throws {
+            let speech = LookupSpeech()
+            let app = studio(speech: speech)
+            defer { app.live.stop(app) }
+            app.environment.installed = { _ in throw CommandEnvironment.MissingApplication() }
+            let callback = try XCTUnwrap(speech.receive)
+            callback(.partial("Please open Cobalt"))
+            XCTAssertTrue(app.live.choices.isEmpty)
+            callback(.final("Please open Cobalt", confident: true, latencyMs: 5))
+            try await settle(app)
+            let offer = try XCTUnwrap(app.live.choices.first)
+            XCTAssertEqual(offer.action, .lookUp("Cobalt", play: false))
+            XCTAssertTrue(app.live.offeringWebsiteInstead)
+            XCTAssertFalse(app.listening.capturing)
+            callback(.final("Yes, look up Cobalt", confident: true, latencyMs: 4))
+            XCTAssertTrue(names.isEmpty)
+            XCTAssertEqual(app.live.choices, [offer])
+            app.live.stop(app)
+            app.live.choose(offer, in: app)
+            XCTAssertTrue(names.isEmpty && app.live.choices.isEmpty)
+        }
+
+        func testMissingAppLookupIgnoresNonOpenAndExplicitNativeRequests() throws {
+            for goal in [
+                "Launch Cobalt", "Start Cobalt", "Open the application Cobalt", "Open app Cobalt",
+                "Open my project", "Open Private Draft", "Open Company Mail", "Open local drive",
+                "In Cobalt, read the hours", "Open the first document", "Open Company Notes",
+                "Open https://cobalt.example.org", "Open Personal Folder", "Open PDF document",
+            ] {
+                if let intent = try? CommandIntent.parse(goal) {
+                    XCTAssertNil(LiveRequest.alternative(goal, for: intent), goal)
+                }
+            }
+            let goal = "Open Cobalt then read the hours"
+            let request = try XCTUnwrap(LiveRequest.alternative(goal, for: CommandIntent.parse(goal)))
+            XCTAssertEqual(request.instruction, "read the hours")
+            XCTAssertTrue(request.needsLookupReview && request.missingApp)
+            XCTAssertFalse(request.directions)
+        }
+
+        func testMissingAppReviewRequiresPositiveLookupAuthorityAndDefiniteMiss() async throws {
+            for scenario in ["local", "disabled", "ambiguous", "installed", "excluded"] {
+                let app = studio(lookup: scenario != "disabled", localOnly: scenario == "local")
+                defer { app.live.stop(app) }
+                let known = CommandApp(
+                    name: "Cobalt", bundle: "org.example.cobalt",
+                    url: URL(fileURLWithPath: "/Applications/Cobalt.app"), pid: 111)
+                app.environment.installed = { _ in
+                    if scenario == "ambiguous" { throw UserIssue("Multiple candidates.") }
+                    if scenario == "installed" || scenario == "excluded" { return known }
+                    throw CommandEnvironment.MissingApplication()
+                }
+                app.environment.focusedWindow = { _, _ in throw UserIssue("No window") }
+                if scenario == "excluded" { app.preferences.excludedApps.insert(known.bundle) }
+                try await send("Open Cobalt", app)
+                XCTAssertTrue(names.isEmpty, scenario)
+                XCTAssertTrue(app.live.choices.isEmpty, scenario)
+            }
+        }
+
         func testDirectAddressesNeverNeedNameResolution() throws {
             for phrase in [
                 "Open arcade.example and play it", "Play arcade.example",

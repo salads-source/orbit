@@ -281,6 +281,23 @@ import OrbitIPC
         }
     }
 
+    func offerMissingApp(
+        _ intent: CommandIntent, goal: String, scope: CommandScope, in studio: Studio
+    ) -> Bool {
+        guard active, lookupAllowed, canLookUp(studio), scope == CommandScope(studio),
+            studio.canDispatch, studio.target == "automatic", studio.mode == .background,
+            !studio.snapshot.stopped, !studio.liveToolReview, studio.pendingRemote == nil,
+            studio.inquiry == nil, studio.followup == nil, studio.orderedRun == nil,
+            preparing == nil, choices.isEmpty, !studio.credentials.changing,
+            !studio.snapshot.tasks.contains(where: { $0.canContinue && $0.confirmation != nil }),
+            let request = LiveRequest.alternative(goal, for: intent)
+        else { return false }
+        offer([.lookUp(request.name, play: false)], for: request, scope: scope, in: studio)
+        return true
+    }
+
+    var offeringWebsiteInstead: Bool { review?.request.missingApp == true }
+
     private func find(_ name: String, in studio: Studio) async throws -> [LiveSite] {
         #if DEBUG
             if studio.isTesting, let testLookup { return try await testLookup(name) }
@@ -378,7 +395,9 @@ import OrbitIPC
                 guard !candidates.isEmpty else {
                     throw UserIssue("No exact public site in the allowed scope. Give the HTTPS address.")
                 }
-                if candidates.count == 1, let site = candidates.first, site.matches(request.name) {
+                if !request.missingApp, candidates.count == 1, let site = candidates.first,
+                    site.matches(request.name)
+                {
                     resolved = try self.resolve(request, url: site.url, in: studio)
                 } else {
                     self.offer(
