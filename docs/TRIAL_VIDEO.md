@@ -23,6 +23,8 @@ When the engine records the source of a proposal, new recordings can display it 
 
 ## Interpreting the first 25 clips
 
+Clips 06–10 used fixed seeds. Wrong choices were available, but the grader required a specific number of inputs. The flight page supplied a decision rule, the archive used fixed text, and the rehearsal had an unselectable busy room. Those cases test how the model uses displayed information within a bounded task. They provide little evidence about independent discovery or recovery after mistakes.
+
 Each clip counts as one attempt. These 25 recordings include 22 passes and three failures, with reruns of related tasks. The counts describe this collection. They cannot predict success on an arbitrary request. **Failed** isolates the attempts that missed a check. The gallery shows their results before playback.
 
 The [browser test driver](../desktop/Tests/OrbitOpenAICheck/InteractionTrial.swift) started a fresh browser with a chosen site and goal. GPT-6 Luna received filtered text. The driver approved permitted proposals and checked the resulting state separately. The [public task rules](../desktop/Tests/InteractionSupport/InteractionSites.swift) limited actions to the expected controls and values. Several tasks included a scripted follow-up question. The [local exercises](../benchmarks/session/scoring.py) allowed incorrect choices too.
@@ -52,6 +54,14 @@ The videos reproduce the isolated browser viewport or, in clip 21, the offscreen
 The [inventory trial](../desktop/Tests/OrbitOpenAICheck/AppKitFree.swift) has two separate paths. In the rehearsal, code chooses a sequence to exercise both wrong and correct edits. In the paid path, the test gives the planner one outcome and filtered controls on a shuffled native desk. The model can choose the control order and propose different short values. Approval is confined to safe inputs in this one in-process test. A separate grader inspects the saved synthetic record. No cross-application input, personal files, actual orders or physical microphone are involved.
 
 Run `make rehearse-everyday` for the local checks. No make target starts a paid recording.
+
+### Additional outcome checks
+
+The [practice list](../desktop/Tests/InteractionSupport/ListOutcome.swift) gives the planner a time allowance and five jobs with fresh durations. The review code knows only the practice field, eligible names, target and input limits. It can approve wrong choices, duplicates and edits. The grader separately checks for exactly two distinct active tasks that fill the available time as closely as possible. Order is irrelevant. The [counterfactual tests](../desktop/Tests/OrbitUITests/ListOutcomeTests.swift) hold the actions fixed and change the time budget. A pair can pass with one budget and fail with another.
+
+The [inventory checker](../desktop/Tests/OrbitOpenAICheck/AppKitFreeInventoryCheck.swift) varies shortage rank independently of eligibility and compares the first and last save separately. The first native process was built before this extra check. Its result cannot establish first-save accuracy or coverage of those additional layouts.
+
+These two new challenges are developer tests. Neither is a recipe used by the agent. The public read-only preflight and the offline inventory rehearsal are separate from the paid run.
 
 ## Reproducing the input tests
 

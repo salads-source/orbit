@@ -50,6 +50,7 @@ Press **Control–Option–Space → Live**. Switch off listening for keyboard-o
 | Request | Behavior during Live |
 | --- | --- |
 | `Open Calculator` followed by `Read the visible text` | Launch a stopped application after review or identify the running application's focused window. A confirmed window reference lasts up to two minutes. A follow-up starts its own normally permissioned task. A failed identity check cannot switch to another app. |
+| `Open Cobalt` when no such app is installed | With public lookup enabled, review the name before sending it and choose the specific site before opening it. An explicit `Launch Cobalt` stays local. A blocked or ambiguous app cannot become a web search. |
 | `In Calculator, read the display`, then `Orbit, what is its value?` | If the task shows **Ready**, a text-only Background instruction reuses the same app window, deadline and budget. Switch to another app without changing the recipient. A change in the old window can invalidate the next turn. |
 | `Open Daylight.pdf`, `Scroll down one page`, `Highlight the delivery instruction` | Choose the folder and exact match. The built-in reader navigates locally. A semantic request uses the checked excerpt and your model. Inspect the proposed passage and save a separate copy. `Open Daylight.pdf in Preview` is a separate, external handoff. The internal highlight tool does not edit Preview. |
 | `Play Interlude.wav`, `Pause audio`, `Resume playback`, `Stop playback` | Select a local audio file. Orbit checks actual player progress. Audible playback pauses listening to avoid interpreting the track as instructions. The typed controls remain available. |
@@ -61,8 +62,6 @@ After a successful text-only native turn the original task can wait without poll
 **Activity** keeps up to 20 local outcomes during the session. **Inspect agent** opens task details and the available decision sources. General natural-language planning requires a model. Exact local commands, explicit workflows and visual cue tracking can execute without one. A model does not run on every frame or partial transcript. Double Escape stops all agents and input when the desktop shortcut is authorised. **End Live** releases session-owned work and speech.
 
 ![The Live command bar with listening and the local window preview switched off](images/live-command.png)
-
-Open **Activity** for local tools, including the PDF reader. For browser and native actions choose **Inspect agent** and check the decision source. A model can propose a step, the local permission layer can require approval and an independent verifier can still reject the result. These are separate events. Earlier task histories may lack the proposer.
 
 ## Command bar and agents
 
@@ -122,6 +121,12 @@ These switches grant no click, typing, form submission, native app or workflow p
 Repeated clicks have a separate, much narrower permission. On supported Next and Previous controls you can [allow repeats](ROUTINE_NAVIGATION.md) after reviewing the exact button. Changing document, pausing or an uncertain outcome stops the allowance.
 
 ## Reading an action receipt
+
+![Live Activity showing a verified file creation, rename and undo in private test storage](images/live-activity-dark.png)
+
+![The inspector identifies all three actions of a replay as saved workflow steps](images/controller-workflow-light.png)
+
+The screenshots show actual synthetic file operations and an offline replay. In the UI check a test controller reviewed the file changes. A model label identifies the planner that proposed an action. The label alone cannot establish that a paid endpoint handled it.
 
 Open **Agents → Activity → Who chose each action?** for up to 40 checked actions from the current task and its follow-ups. The app distinguishes actions proposed by a model, model choices limited to the next requested step, direct local commands, setup and verification reads, visual tracking, the on-device planner, saved workflows and the offline mock. A review means that the specific proposal had its own approval. This report covers checked engine actions. For an interrupted dispatch use the journal. The transcript, credentials and typed values are absent from this metadata.
 
