@@ -109,12 +109,10 @@ class SearchFixture(MockProvider):
         controls = {e["id"]: e["text"] for e in observation["elements"]}
         assert observation["source"] == "application"
         verb: Verb
-        # A reviewed background launch isn't part of the planner context.
-        # Let the controls, rather than a step count, select the next action.
-        if not controls:
-            assert not history
-            verb, target, value = "open_application", Target(type="application", id=BUNDLE), None
-        elif controls["fixture-search"] == "Search":
+        # The real app resolves named launches locally in both modes. The
+        # planner must never have to invent or receive a private bundle ID.
+        assert controls and "open_application" not in observation["available_actions"]
+        if controls["fixture-search"] == "Search":
             assert controls["fixture-result"] == "Ready"
             verb, target, value = "type", Target(type="element", id="fixture-search"), "Nebula"
         elif controls["fixture-result"] == "Ready":
@@ -148,7 +146,7 @@ async def pending_button(pool: Pool, mode: Mode) -> tuple[Task, AppKitFixture, s
             goal="Open the test app and search for Nebula",
             target=TARGET,
             mode=mode,
-            launch_if_needed=mode == "background",
+            launch_if_needed=True,
             verify_text="Results for Nebula",
             max_retries=0,
         ),
@@ -161,6 +159,9 @@ async def pending_button(pool: Pool, mode: Mode) -> tuple[Task, AppKitFixture, s
     for count, verb in enumerate(("open_application", "type")):
         await until(task, State.WAITING_FOR_USER)
         assert task.proposal and task.proposal.action.action == verb
+        if verb == "open_application":
+            assert task.proposal.proposed_by == "startup"
+            assert task.proposal.action.target == Target(type="application", id=BUNDLE)
         assert TARGET in task.proposal.description
         assert len(desk.actions) == count
         pool.approve(task, task.proposal.nonce, True)

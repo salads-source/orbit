@@ -33,6 +33,7 @@ from orbit.contracts import (
     Verdict,
 )
 from orbit.execution.answer_evidence import supported_lookup
+from orbit.execution.native_evidence import native_evidence
 from orbit.execution.navigation import MAX_REPEATS, NavigationStep
 from orbit.execution.permission import (
     Denied,
@@ -42,13 +43,20 @@ from orbit.execution.permission import (
     restriction_reason,
 )
 from orbit.execution.provenance import ProposedBy, RecordedStep
-from orbit.execution.verification import action_identity, has_answer, includes_text, readable
+from orbit.execution.verification import (
+    action_identity,
+    has_answer,
+    has_content,
+    includes_text,
+    readable,
+)
 from orbit.observation.buffer import Frame
 from orbit.observation.visual_wait import VisualWait, changed
 from orbit.planner.arrows import arrow_key, visible_key_effect
 from orbit.planner.dialogue import Topic
 from orbit.planner.local import command
 from orbit.privacy import Classified, PlaceholderVault, PrivacyBlocked, SanitizedObservation
+from orbit.privacy.text import REPLACEMENT
 from orbit.providers.apple import AppleProvider
 from orbit.providers.gateway import Gateway
 from orbit.providers.mock import MockProvider
@@ -175,7 +183,9 @@ class Runner:
                 available &= {"press"}
             elif t.scroll:
                 available &= {"scroll"}
-            elif t.launch_if_needed and raw.fingerprint == "not-running":
+            elif t.spec.target.startswith("native:") and raw.fingerprint == "not-running":
+                # No controls exist yet. Only a named startup request or an
+                # exact local command can ask the user to open this app.
                 available &= {"open_application"}
             elif t.answer_requested and not t.replay:
                 available &= {"read", "finish", "ask_user"} if t.text_question else READ
@@ -409,10 +419,11 @@ class Runner:
             t.text_question
             and not t.replay
             and not t.launch_if_needed
-            and not frame.view.get("image")
+            and (t.spec.target.startswith("native:") or not frame.view.get("image"))
             and not readable(frame)
         ):
-            # No evidence for either model. Avoid a billable request for a blank view.
+            # Native answers need a verified local text read. An image can
+            # guide a control action, but cannot satisfy that postcondition.
             t.move(State.WAITING_FOR_USER, NO_TEXT)
             return
         if pending:
@@ -837,6 +848,27 @@ class Runner:
         local = command(t.goal, frame.view["observation_id"], t.spec.target)
         if local:
             return local, ProposedBy.COMMAND
+        if t.spec.target.startswith("native:"):
+            if frame.fingerprint == "not-running":
+                # Model observations deliberately omit private bundle IDs.
+                # Never ask a planner to guess an application identity.
+                raise Denied(
+                    "The target window is unavailable. Name the app in your command "
+                    "or open it before trying again."
+                )
+            # A masked transcript can conceal the entire instruction even
+            # when unrelated controls remain visible. Resume cannot restore it.
+            if REPLACEMENT in t.goal.casefold() and not has_content(t.goal):
+                t.needs_instruction = True
+                raise Denied(
+                    "The privacy filter hid the instruction. "
+                    "Check the target window and give a new instruction."
+                )
+            if not await native_evidence(frame):
+                raise Denied(
+                    "No readable content or usable controls in the selected app. "
+                    "Check the target window and privacy settings before trying again."
+                )
         t.grant.check()
         if t.spec.provider.remote or (t.spec.decision and t.spec.decision.remote):
             contents = [t.goal, *t.model_history()]
