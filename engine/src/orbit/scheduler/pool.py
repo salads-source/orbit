@@ -191,6 +191,8 @@ class Pool:
         except TargetLost:
             t.grant.revoked = True
             self.halt(t, "Target unavailable. Check permissions and reassign.")
+        except Denied as exc:
+            self.halt(t, str(exc))
         except PrivacyBlocked:
             self.halt(t, "Privacy check failed. Revalidate the masks and target.")
         except Exception:

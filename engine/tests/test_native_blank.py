@@ -1,5 +1,6 @@
 """Synthetic AX observations only. Both provider roles use the in-memory HTTP transport."""
 
+import asyncio
 import json
 from typing import Any
 
@@ -190,7 +191,7 @@ async def test_partly_hidden_native_command_never_requests_a_guess(
         pool.resume(task)
 
 
-@pytest.mark.parametrize("during", ["review", "dispatch"])
+@pytest.mark.parametrize("during", ["watch", "review", "dispatch"])
 async def test_mask_first_seen_after_proposal_stops_further_native_work(
     pool: Pool, wire: Wire, during: str
 ) -> None:
@@ -206,16 +207,33 @@ async def test_mask_first_seen_after_proposal_stops_further_native_work(
             {"id": "advance", "role": "AXButton", "text": "Advance"},
         ]
 
-    if during == "review":
+    if during in {"watch", "review"}:
         hide()
     else:
         window.on_write = hide
-    pool.approve(task, task.proposal.nonce, True)
+    if during == "watch":
+        changed = task.changed
+        paused = asyncio.Event()
+
+        def report() -> None:
+            if task.state == State.PAUSED:
+                paused.set()
+            changed()
+
+        task.changed = report
+        try:
+            await asyncio.wait_for(paused.wait(), 3)
+        finally:
+            task.changed = changed
+    else:
+        pool.approve(task, task.proposal.nonce, True)
     await settled(task, State.PAUSED)
     assert task.needs_instruction and "privacy" in task.summary and "[redacted]" in task.goal
     assert not task.proposal and wire.calls == ["decision", "action"]
     assert len(window.executed) == int(during == "dispatch")
     assert list(task.history) == (["click · VERIFIED"] if during == "dispatch" else [])
+    with pytest.raises(Fault, match="new instruction"):
+        pool.resume(task)
 
 
 async def test_partly_filtered_read_only_question_remains_read_only(pool: Pool, wire: Wire) -> None:
