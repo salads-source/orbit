@@ -123,8 +123,11 @@ extension LocalInput {
     }
 
     var completeTable: [[Control]]? {
-        guard answeringFromRead,
-            let start = controls.firstIndex(where: { $0.role == "columnheader" }),
+        answeringFromRead ? Self.singleTable(controls) : nil
+    }
+
+    static func singleTable(_ controls: [Control]) -> [[Control]]? {
+        guard let start = controls.firstIndex(where: { $0.role == "columnheader" }),
             !controls.prefix(start).contains(where: {
                 ["cell", "gridcell", "rowheader"].contains($0.role)
             }),

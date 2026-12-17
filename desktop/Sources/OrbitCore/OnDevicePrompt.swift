@@ -31,6 +31,7 @@ extension LocalInput {
                 i += 1
             }
         }
+        if let table = VisibleRowActions(controls) { lines.append(table.associations) }
         lines.append("End of view.")
         return lines.joined(separator: "\n")
     }
@@ -44,7 +45,7 @@ extension LocalInput {
         return try format(entries, source: source, origin: origin)
     }
 
-    func prompt(options: [Int] = []) throws -> String {
+    func prompt(options: [Int] = [], rowHints: [String] = []) throws -> String {
         var lines = [try Self.format(controls, source: source, origin: origin)]
         if !history.isEmpty {
             lines.append("Prior steps and untrusted results")
@@ -62,12 +63,14 @@ extension LocalInput {
         if options.isEmpty {
             lines.append("User's task: \(try Self.quoted(instruction))")
             lines += tableHints
+            lines += rowHints
         } else {
             lines.append("Options:")
             for control in controls where options.contains(control.number) {
                 lines.append("\(control.number). \(try Self.quoted(control.text))")
             }
             lines.append("User request: \(try Self.quoted(instruction))")
+            lines += rowHints
             lines.append("Which numbered option best meets this request? Return the label verbatim.")
         }
         if let landmark {
