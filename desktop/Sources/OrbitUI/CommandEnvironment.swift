@@ -23,7 +23,7 @@ struct CommandApp: Equatable, Sendable {
     var focusedWindow: (NativeTarget, pid_t) async throws -> WindowChoice
     var backgroundWindow: ((NativeTarget, pid_t) async throws -> WindowChoice)?
     var runningMatch: (String) throws -> CommandApp? = { _ in nil }
-    var sealLaunch: (WindowChoice) async throws -> WindowChoice = { try await $0.forLiveLaunch() }
+    var bindDocument: (WindowChoice) async throws -> WindowChoice = { try await $0.bindingDocument() }
     var runningPreview: (app: CommandApp, message: String)?
 
     nonisolated static let mailURL = URL(fileURLWithPath: "/System/Applications/Mail.app")

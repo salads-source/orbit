@@ -71,7 +71,7 @@ struct FilteredWindow: Decodable, Sendable {
     var open: @MainActor (Studio, NativeTarget, pid_t) async throws -> WindowReader = {
         studio, target, pid in
         guard !studio.isTesting else { throw CancellationError() }
-        let choice = try await target.focusedWindow(pid: pid)
+        let choice = try await target.focusedWindow(pid: pid).bindingDocument()
         try Task.checkCancellation()
         var pinned = target
         pinned.window = choice
@@ -83,7 +83,10 @@ struct FilteredWindow: Decodable, Sendable {
         return WindowReader(
             matchesFocus: {
                 guard gate.active else { return false }
-                return try await choice.matches(target.focusedWindow(pid: pid))
+                let current = try await target.focusedWindow(pid: pid)
+                guard gate.active, choice.matches(current) else { return false }
+                let bound = try await current.bindingDocument()
+                return gate.active && choice.matchesDocument(bound)
             },
             observe: { try await session.observe(shareImage: $0) },
             revoke: { gate.cancel(revoke: true) }, window: choice)

@@ -9,7 +9,7 @@ public struct WindowChoice: Identifiable, @unchecked Sendable {
     public let title: String
     let owner: pid_t
     let window: AXUIElement
-    // Bind the first read after a launch or a running-app review. No
+    // Bind the first read after a launch or an automatic window selection. No
     // document name or URL crosses the module boundary for this check.
     var identityDigest: String?
 
@@ -41,14 +41,16 @@ public struct WindowChoice: Identifiable, @unchecked Sendable {
             !window.bool(kAXMinimizedAttribute), !window.bool(kAXModalAttribute),
             let digest = sample(), sample() == digest, window.pid == owner
         else {
-            throw UserIssue("I couldn’t confirm the same document. Name the app in your next request.")
+            throw UserIssue(
+                "I couldn’t confirm the same document. Check the target or choose a window from the target menu."
+            )
         }
         var copy = self
         copy.identityDigest = digest
         return copy
     }
 
-    package func forLiveLaunch() async throws -> Self {
+    package func bindingDocument() async throws -> Self {
         try await Task.detached { try self.bound() }.value
     }
 
@@ -56,6 +58,13 @@ public struct WindowChoice: Identifiable, @unchecked Sendable {
     /// exposing AX handles, titles or geometry outside this module.
     package func matches(_ other: WindowChoice) -> Bool {
         owner == other.owner && CFEqual(window, other.window)
+    }
+
+    /// Tabs in a native editor can replace the document in the same AX window.
+    /// A pair of unknown document identities is never a match.
+    package func matchesDocument(_ other: WindowChoice) -> Bool {
+        guard let identityDigest else { return false }
+        return matches(other) && identityDigest == other.identityDigest
     }
 }
 

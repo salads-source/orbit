@@ -394,17 +394,7 @@ extension Studio {
             var route = try await applicationRoute(
                 app, named: true, goal: instruction, mode: mode, preview: preview)
             if let choice {
-                guard let window = route?.native?.window, let pid = choice.app.pid,
-                    window.belongs(to: pid)
-                else { throw RunningAppChoice.changed }
-                // An AX window can keep its handle while displaying another
-                // document. Compare a local digest on the very first read.
-                let bound = try await environment.sealLaunch(window)
-                try Task.checkCancellation()
-                guard window.matches(bound), bound.boundToDocument else {
-                    throw RunningAppChoice.changed
-                }
-                route?.native?.window = bound
+                guard route != nil else { throw RunningAppChoice.changed }
                 route?.openApp = choice
                 try validateOpenApp(route)
             }
@@ -502,7 +492,7 @@ extension Studio {
                         // Capture only the identity of this exact process and
                         // window. Missing identity leaves a visible routing fence.
                         if let window = try? await selectWindow(initial, pid) {
-                            route.native?.window = try? await environment.sealLaunch(window)
+                            route.native?.window = try? await environment.bindDocument(window)
                         }
                     }
                     return route
@@ -514,10 +504,22 @@ extension Studio {
                 return nil
             }
             let window = try await selectWindow(initial, pid)
+            guard window.belongs(to: pid) else { throw RunningAppChoice.changed }
+            // Reject a replacement before asking for even its document metadata.
             if let spokenFocus, spokenFocus.window?.matches(window) != true {
                 throw SpokenFocus.changed
             }
-            route.native?.window = window
+            // The document can change while waiting for review, even in an
+            // installed app. NativeSession checks this again on its first read.
+            let bound = try await environment.bindDocument(window)
+            try Task.checkCancellation()
+            guard window.matches(bound), bound.boundToDocument,
+                !window.boundToDocument || window.matchesDocument(bound)
+            else { throw RunningAppChoice.changed }
+            if let spokenFocus, spokenFocus.window?.matchesDocument(bound) != true {
+                throw SpokenFocus.changed
+            }
+            route.native?.window = bound
         } else {
             guard named, mode != .guide, !preferences.readOnly, !preview else {
                 throw UserIssue("The requested app isn’t running. Use Background to request a launch.")

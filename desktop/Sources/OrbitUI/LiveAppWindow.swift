@@ -127,7 +127,8 @@ import OrbitCore
         guard expected == revision, let link, current(link, studio),
             link.verified, let window = link.window?.window, let selected = route.native?.window
         else { return false }
-        return route.target == link.target && window.id == selected.id && window.matches(selected)
+        return route.target == link.target && window.id == selected.id
+            && window.matchesDocument(selected)
     }
 
     private func invalidate(_ studio: Studio) {

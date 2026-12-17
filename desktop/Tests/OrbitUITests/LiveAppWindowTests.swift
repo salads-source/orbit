@@ -60,7 +60,7 @@ import XCTest
             XCTAssertEqual(pid, identity.pid)
             return selected
         }
-        app.environment.sealLaunch = { $0 }
+        app.environment.bindDocument = { $0 }
         app.live.start(app, listen: false, window: false, lookup: false)
         return app
     }
@@ -230,7 +230,7 @@ import XCTest
             defer { app.live.stop(app) }
             switch condition {
             case 0:
-                app.environment.sealLaunch = { _ in throw UserIssue("No stable handle") }
+                app.environment.bindDocument = { _ in throw UserIssue("No stable handle") }
             case 1:
                 app.live.appWindow.testLifetime = .milliseconds(40)
             case 2: break

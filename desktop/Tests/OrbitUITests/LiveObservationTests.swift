@@ -1,7 +1,9 @@
 import AppKit
+import ApplicationServices
 import OrbitCore
 import XCTest
 
+@testable import OrbitAccessibility
 @testable import OrbitUI
 
 /// No NSWorkspace inspection, real AX access, screen recording, microphone
@@ -11,6 +13,7 @@ import XCTest
         let studio: Studio
         var bundle = "test.Paint"
         var window = 1
+        var selection: WindowChoice?
         var accessible = true
         var screen = false
         var throwOnImage = false
@@ -68,7 +71,7 @@ import XCTest
                         }
                         return raw
                     },
-                    revoke: { [self] in revocations += 1 })
+                    revoke: { [self] in revocations += 1 }, window: selection)
             }
             let filter = capture.filter
             capture.filter = { [self] client, sample in
@@ -200,6 +203,40 @@ import XCTest
             XCTAssertTrue(f.samples.isEmpty)
             XCTAssertNil(live.preview)
         }
+    }
+
+    func testSpeechRequiresBoundAndFilteredDocumentAndDiscardsItOnChange() async throws {
+        let f = Fixture()
+        var selected = WindowChoice(
+            id: UUID(), title: "Document", owner: getpid(),
+            window: AXUIElementCreateApplication(getpid()))
+        // A local preview without a document identity cannot anchor a command.
+        f.selection = selected
+        let live = f.begin()
+        defer { live.stop() }
+        try await wait { live.preview != nil }
+        XCTAssertNil(live.speechWindow)
+        selected.identityDigest = WindowChoice.digest(
+            document: "synthetic:original", title: "Journal", identifier: "editor")
+        f.selection = selected
+        f.stallFilter = true
+        f.window += 1
+        try await wait { f.pending != nil }
+        XCTAssertNil(live.speechWindow)
+        f.release()
+        try await wait { live.speechWindow?.matchesDocument(selected) == true }
+        let original = try XCTUnwrap(live.speechWindow)
+        selected.identityDigest = WindowChoice.digest(
+            document: "synthetic:replacement", title: "Journal", identifier: "editor")
+        f.selection = selected
+        f.window += 1
+        try await wait { live.speechWindow?.matchesDocument(selected) == true }
+        XCTAssertTrue(original.matches(selected))
+        XCTAssertFalse(original.matchesDocument(selected))
+        XCTAssertEqual(f.revocations, 2)
+        XCTAssertTrue(f.studio.snapshot.tasks.isEmpty)
+        live.stop()
+        XCTAssertNil(live.speechWindow)
     }
 
     func testSwitchToTerminalRetiresWindowWithoutTextOrImageCapture() async throws {

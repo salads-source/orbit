@@ -76,8 +76,10 @@ struct LiveWindowPreview: Identifiable, Sendable {
     /// No new AX lookup here. Capture a reference only from a locally
     /// authorised, already filtered preview when a voice turn begins.
     var speechWindow: WindowChoice? {
-        guard active, preview != nil, let owner, let pin, authorized(owner, pin.app) else { return nil }
-        return pin.reader.window
+        guard active, preview != nil, let owner, let pin, authorized(owner, pin.app),
+            let window = pin.reader.window, window.boundToDocument
+        else { return nil }
+        return window
     }
 
     init(capture: LiveWindowCapture = LiveWindowCapture()) {

@@ -30,7 +30,7 @@ import XCTest
         }
         app.environment.installed = { _ in throw CommandEnvironment.MissingApplication() }
         app.environment.runningMatch = { try RunningAppChoice.unique($0, among: apps) }
-        app.environment.sealLaunch = { window in
+        app.environment.bindDocument = { window in
             var choice = window
             choice.identityDigest = WindowChoice.digest(
                 document: "sample:original", title: "Local", identifier: "editor")
@@ -140,8 +140,8 @@ import XCTest
     func testSwitchWhileResolvingANamedAppNeverRetargetsOrAdmitsEdits() async throws {
         for changed in [false, true] {
             let app = studio([makeApp()])
-            let seal = app.environment.sealLaunch
-            app.environment.sealLaunch = { [weak app] window in
+            let seal = app.environment.bindDocument
+            app.environment.bindDocument = { [weak app] window in
                 app?.foregroundChanged()
                 if changed { app?.draft = "In another app, read the first line" }
                 return try await seal(window)
@@ -176,7 +176,7 @@ import XCTest
 
     func testUnidentifiableDocumentStopsBeforeReview() async throws {
         let app = studio([makeApp()])
-        app.environment.sealLaunch = { $0 }
+        app.environment.bindDocument = { $0 }
         app.draft = "In Paper Studio, click the outline"
         app.submit()
         try await settle(app)
@@ -247,6 +247,63 @@ import XCTest
             _ = try await app.resolve(named, goal: "Read", mode: mode, preview: false)
             XCTAssertEqual(backgroundLookups, mode == .background ? 1 : 0)
         }
+    }
+
+    func testAutomaticBindsDocumentsForInstalledAndFrontAppsBeforeReview() async throws {
+        let candidate = makeApp()
+        for command in ["In PaperStudio, read the heading", "Read the heading"] {
+            let app = studio([candidate])
+            app.environment.foreground = { candidate }
+            app.environment.installed = { _ in candidate }
+            app.draft = command
+            app.submit()
+            try await settle(app)
+            let route = try XCTUnwrap(app.pendingRemote?.route, app.problem ?? command)
+            XCTAssertNil(route.openApp)
+            let choice = try XCTUnwrap(route.native?.window)
+            XCTAssertTrue(
+                choice.matchesLaunch(
+                    owner: getpid(), document: "sample:original", title: "Local", identifier: "editor"))
+            XCTAssertFalse(
+                choice.matchesLaunch(
+                    owner: getpid(), document: "sample:changed", title: "Local", identifier: "editor"))
+            app.declineRemote()
+            app.environment.bindDocument = { $0 }
+            app.submit()
+            try await settle(app)
+            XCTAssertNil(app.pendingRemote)
+            XCTAssertNotNil(app.problem)
+            XCTAssertTrue(app.snapshot.tasks.isEmpty)
+        }
+    }
+
+    func testSpokenWindowReusingSameHandleMustStillShowOriginalDocument() async throws {
+        let candidate = makeApp()
+        let app = studio([candidate])
+        app.environment.foreground = { candidate }
+        let target = NativeTarget(bundle: candidate.bundle, application: candidate.url)
+        let handle = try await app.environment.focusedWindow(target, getpid())
+        app.environment.focusedWindow = { _, _ in handle }
+        let goal = "Read this window"
+        let original = try await app.environment.bindDocument(handle)
+        let match = try await app.resolve(
+            .current, goal: goal, mode: .background, preview: false,
+            spokenFocus: SpokenFocus(startedMs: 1, window: original))
+        XCTAssertEqual(match?.native?.window?.id, handle.id)
+        var changed = original
+        changed.identityDigest = WindowChoice.digest(
+            document: "sample:other", title: "Local", identifier: "editor")
+        for prior in [changed, handle] {
+            do {
+                _ = try await app.resolve(
+                    .current, goal: goal, mode: .background, preview: false,
+                    spokenFocus: SpokenFocus(startedMs: 1, window: prior))
+                XCTFail("The reviewed document was replaced or unidentifiable")
+            } catch let error as UserIssue {
+                XCTAssertEqual(error.message, SpokenFocus.changed.message)
+            }
+        }
+        XCTAssertTrue(app.snapshot.tasks.isEmpty)
     }
 
     func testReviewStillRequiredForLocalAndLiveWithoutAppPermissions() async throws {

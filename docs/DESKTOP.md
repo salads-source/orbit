@@ -77,6 +77,8 @@ In Background, Orbit checks installed applications first. If you explicitly name
 
 In Live, a follow-up can stay with its existing window. Saying “type this window into Search” leaves the words to enter intact. To change the destination deliberately, say “In this window” before your instruction.
 
+If an editor switches documents while you speak or review the target, Orbit may stop even though the app is still open. Check the document and start again. A visible local preview lets Live compare the window at the start of a spoken request with the one at the end. If there’s no preview, name the app explicitly or type your request.
+
 | Control | Effect |
 | --- | --- |
 | Control–Option–Space | Show the floating bar on the display containing the pointer. Drag its header to reposition it. |
