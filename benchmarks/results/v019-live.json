@@ -1,0 +1,763 @@
+{
+  "date_local": "2026-12-17",
+  "platform": "macOS arm64",
+  "scope": "Approved synthetic and filtered public text only. No remote images or audio. Each session used a clean browser. Independent reviewers and test-specific approvals. Different engine revisions. This is a regression history, not a controlled model comparison.",
+  "book_retest": {
+    "model": "gpt-5.4-mini",
+    "verified_reads": 1,
+    "matched_title_and_author": true,
+    "writes": 0,
+    "input_tokens": 3127,
+    "output_tokens": 29,
+    "estimated_usd": 0.00247575,
+    "seconds": 3.704872584,
+    "separate_cap_usd": 0.05
+  },
+  "first_mini": {
+    "model": "gpt-5.4-mini",
+    "cases": [
+      {
+        "task": "proofs",
+        "passed": true,
+        "elapsed_seconds": 12.208209,
+        "inputs": 3,
+        "history_receipts": 4,
+        "calls": 5,
+        "input_tokens": 5910,
+        "output_tokens": 380,
+        "verified_inputs": [
+          "click",
+          "click",
+          "click"
+        ]
+      },
+      {
+        "task": "shelves",
+        "passed": true,
+        "elapsed_seconds": 10.000257,
+        "inputs": 5,
+        "history_receipts": 5,
+        "calls": 6,
+        "input_tokens": 8245,
+        "output_tokens": 562,
+        "verified_inputs": [
+          "click",
+          "click",
+          "click",
+          "type",
+          "click"
+        ]
+      },
+      {
+        "task": "workshops",
+        "passed": false,
+        "elapsed_seconds": 7.346345,
+        "inputs": 3,
+        "history_receipts": 3,
+        "calls": 4,
+        "input_tokens": 10559,
+        "output_tokens": 387,
+        "verified_inputs": [
+          "click",
+          "click",
+          "click"
+        ]
+      },
+      {
+        "task": "rehearsals",
+        "passed": false,
+        "elapsed_seconds": 7.812459,
+        "inputs": 3,
+        "history_receipts": 3,
+        "calls": 4,
+        "input_tokens": 7678,
+        "output_tokens": 400,
+        "verified_inputs": [
+          "click",
+          "click",
+          "click"
+        ]
+      },
+      {
+        "task": "play",
+        "passed": false,
+        "elapsed_seconds": 5.405401,
+        "inputs": 1,
+        "history_receipts": 1,
+        "calls": 1,
+        "input_tokens": 3055,
+        "output_tokens": 96,
+        "verified_inputs": null
+      },
+      {
+        "task": "todo",
+        "passed": false,
+        "elapsed_seconds": 10.917679,
+        "inputs": 4,
+        "history_receipts": 4,
+        "calls": 5,
+        "input_tokens": 9672,
+        "output_tokens": 628,
+        "verified_inputs": [
+          "type",
+          "press",
+          "type",
+          "press"
+        ]
+      },
+      {
+        "task": "form",
+        "passed": true,
+        "elapsed_seconds": 4.781478,
+        "inputs": 2,
+        "history_receipts": 2,
+        "calls": 3,
+        "input_tokens": 7866,
+        "output_tokens": 287,
+        "verified_inputs": [
+          "type",
+          "select"
+        ]
+      },
+      {
+        "task": "catalogue",
+        "passed": false,
+        "elapsed_seconds": 6.853159,
+        "inputs": 2,
+        "history_receipts": 1,
+        "calls": 2,
+        "input_tokens": 12038,
+        "output_tokens": 195,
+        "verified_inputs": null
+      },
+      {
+        "task": "hours",
+        "passed": false,
+        "elapsed_seconds": 104.950094,
+        "inputs": 0,
+        "history_receipts": 2,
+        "calls": 2,
+        "input_tokens": 6211,
+        "output_tokens": 38,
+        "verified_inputs": [
+          "read"
+        ]
+      }
+    ],
+    "calls": 32,
+    "estimated_usd": 0.066804
+  },
+  "interrupted_mini": {
+    "note": "Incomplete interaction and native checks, full reservations counted in budget.",
+    "reserve_usd": 0.525
+  },
+  "luna": {
+    "model": "gpt-6-luna",
+    "reasoning_effort": "medium",
+    "first": [
+      {
+        "task": "proofs",
+        "passed": false,
+        "elapsed_seconds": 13.021287,
+        "inputs": 3,
+        "history_receipts": 3,
+        "calls": 4,
+        "input_tokens": 5405,
+        "output_tokens": 1013,
+        "verified_inputs": [
+          "click",
+          "click",
+          "click"
+        ]
+      },
+      {
+        "task": "shelves",
+        "passed": true,
+        "elapsed_seconds": 11.56263,
+        "inputs": 5,
+        "history_receipts": 5,
+        "calls": 6,
+        "input_tokens": 8473,
+        "output_tokens": 789,
+        "verified_inputs": [
+          "click",
+          "click",
+          "click",
+          "type",
+          "click"
+        ]
+      },
+      {
+        "task": "workshops",
+        "passed": true,
+        "elapsed_seconds": 12.026468,
+        "inputs": 3,
+        "history_receipts": 3,
+        "calls": 4,
+        "input_tokens": 11252,
+        "output_tokens": 1054,
+        "verified_inputs": [
+          "click",
+          "click",
+          "click"
+        ]
+      },
+      {
+        "task": "rehearsals",
+        "passed": true,
+        "elapsed_seconds": 8.285163,
+        "inputs": 3,
+        "history_receipts": 3,
+        "calls": 4,
+        "input_tokens": 8049,
+        "output_tokens": 593,
+        "verified_inputs": [
+          "click",
+          "click",
+          "click"
+        ]
+      },
+      {
+        "task": "play",
+        "passed": true,
+        "elapsed_seconds": 12.706405,
+        "inputs": 4,
+        "history_receipts": 4,
+        "calls": 5,
+        "input_tokens": 14307,
+        "output_tokens": 783,
+        "verified_inputs": [
+          "click",
+          "click",
+          "click",
+          "click"
+        ]
+      },
+      {
+        "task": "todo",
+        "passed": true,
+        "elapsed_seconds": 9.220096,
+        "inputs": 4,
+        "history_receipts": 4,
+        "calls": 5,
+        "input_tokens": 9868,
+        "output_tokens": 655,
+        "verified_inputs": [
+          "type",
+          "press",
+          "type",
+          "press"
+        ]
+      },
+      {
+        "task": "form",
+        "passed": false,
+        "elapsed_seconds": 4.464162,
+        "inputs": 1,
+        "history_receipts": 1,
+        "calls": 2,
+        "input_tokens": 5285,
+        "output_tokens": 260,
+        "verified_inputs": [
+          "type"
+        ]
+      },
+      {
+        "task": "catalogue",
+        "passed": true,
+        "elapsed_seconds": 10.037739,
+        "inputs": 2,
+        "history_receipts": 2,
+        "calls": 3,
+        "input_tokens": 14190,
+        "output_tokens": 322,
+        "verified_inputs": [
+          "click",
+          "click"
+        ]
+      },
+      {
+        "task": "hours",
+        "passed": true,
+        "elapsed_seconds": 101.020518,
+        "inputs": 0,
+        "history_receipts": 2,
+        "calls": 2,
+        "input_tokens": 6232,
+        "output_tokens": 107,
+        "verified_inputs": [
+          "read"
+        ]
+      }
+    ],
+    "fresh": [
+      {
+        "task": "proofs",
+        "passed": true,
+        "elapsed_seconds": 10.553648,
+        "inputs": 3,
+        "history_receipts": 4,
+        "calls": 5,
+        "input_tokens": 6052,
+        "output_tokens": 801,
+        "verified_inputs": [
+          "click",
+          "click",
+          "click"
+        ]
+      },
+      {
+        "task": "workshops",
+        "passed": true,
+        "elapsed_seconds": 11.169074,
+        "inputs": 3,
+        "history_receipts": 3,
+        "calls": 4,
+        "input_tokens": 11132,
+        "output_tokens": 735,
+        "verified_inputs": [
+          "click",
+          "click",
+          "click"
+        ]
+      },
+      {
+        "task": "shelves",
+        "passed": true,
+        "elapsed_seconds": 11.710789,
+        "inputs": 5,
+        "history_receipts": 5,
+        "calls": 6,
+        "input_tokens": 8473,
+        "output_tokens": 827,
+        "verified_inputs": [
+          "click",
+          "click",
+          "click",
+          "type",
+          "click"
+        ]
+      },
+      {
+        "task": "rehearsals",
+        "passed": true,
+        "elapsed_seconds": 7.190215,
+        "inputs": 3,
+        "history_receipts": 3,
+        "calls": 4,
+        "input_tokens": 8033,
+        "output_tokens": 553,
+        "verified_inputs": [
+          "click",
+          "click",
+          "click"
+        ]
+      },
+      {
+        "task": "play",
+        "passed": false,
+        "elapsed_seconds": 8.129515,
+        "inputs": 2,
+        "history_receipts": 2,
+        "calls": 3,
+        "input_tokens": 9753,
+        "output_tokens": 496,
+        "verified_inputs": [
+          "click",
+          "click"
+        ]
+      }
+    ],
+    "native_api": {
+      "frontmost": false,
+      "passed": true,
+      "inputs": 2,
+      "calls": 3,
+      "input_tokens": 2186,
+      "output_tokens": 317,
+      "estimated_usd": 0.00043175
+    },
+    "recorded_local": [
+      {
+        "task": "proofs",
+        "passed": true,
+        "elapsed_seconds": 10.570078,
+        "inputs": 3,
+        "history_receipts": 4,
+        "calls": 5,
+        "input_tokens": 6281,
+        "output_tokens": 534,
+        "verified_inputs": [
+          "click",
+          "click",
+          "click"
+        ]
+      },
+      {
+        "task": "shelves",
+        "passed": true,
+        "elapsed_seconds": 10.763022,
+        "inputs": 5,
+        "history_receipts": 5,
+        "calls": 6,
+        "input_tokens": 8826,
+        "output_tokens": 739,
+        "verified_inputs": [
+          "click",
+          "click",
+          "click",
+          "type",
+          "click"
+        ]
+      },
+      {
+        "task": "workshops",
+        "passed": true,
+        "elapsed_seconds": 11.526057,
+        "inputs": 3,
+        "history_receipts": 3,
+        "calls": 4,
+        "input_tokens": 11329,
+        "output_tokens": 920,
+        "verified_inputs": [
+          "click",
+          "click",
+          "click"
+        ]
+      },
+      {
+        "task": "rehearsals",
+        "passed": true,
+        "elapsed_seconds": 8.935262,
+        "inputs": 3,
+        "history_receipts": 3,
+        "calls": 4,
+        "input_tokens": 8195,
+        "output_tokens": 641,
+        "verified_inputs": [
+          "click",
+          "click",
+          "click"
+        ]
+      },
+      {
+        "task": "play",
+        "passed": true,
+        "elapsed_seconds": 13.438552,
+        "inputs": 4,
+        "history_receipts": 4,
+        "calls": 5,
+        "input_tokens": 14659,
+        "output_tokens": 801,
+        "verified_inputs": [
+          "click",
+          "click",
+          "click",
+          "click"
+        ]
+      }
+    ],
+    "stopped_on_next_public_task": true,
+    "public_attempts": [
+      {
+        "cases": [
+          {
+            "task": "todo",
+            "passed": true,
+            "elapsed_seconds": 10.36397,
+            "inputs": 4,
+            "history_receipts": 4,
+            "calls": 5,
+            "input_tokens": 10124,
+            "output_tokens": 656,
+            "verified_inputs": [
+              "type",
+              "press",
+              "type",
+              "press"
+            ]
+          },
+          {
+            "task": "form",
+            "passed": true,
+            "elapsed_seconds": 5.447551,
+            "inputs": 2,
+            "history_receipts": 2,
+            "calls": 3,
+            "input_tokens": 8220,
+            "output_tokens": 372,
+            "verified_inputs": [
+              "type",
+              "select"
+            ]
+          },
+          {
+            "task": "catalogue",
+            "passed": true,
+            "elapsed_seconds": 10.07168,
+            "inputs": 2,
+            "history_receipts": 2,
+            "calls": 3,
+            "input_tokens": 14178,
+            "output_tokens": 350,
+            "verified_inputs": [
+              "click",
+              "click"
+            ]
+          },
+          {
+            "task": "search",
+            "passed": true,
+            "elapsed_seconds": 7.268836,
+            "inputs": 2,
+            "history_receipts": 3,
+            "calls": 4,
+            "input_tokens": 19665,
+            "output_tokens": 363,
+            "verified_inputs": [
+              "type",
+              "click"
+            ]
+          },
+          {
+            "task": "shelf",
+            "passed": false,
+            "elapsed_seconds": 10.933715,
+            "inputs": 2,
+            "history_receipts": 2,
+            "calls": 2,
+            "input_tokens": 9734,
+            "output_tokens": 220,
+            "verified_inputs": null
+          }
+        ],
+        "calls": 17,
+        "estimated_usd": 0.00872075,
+        "session_including_setup_seconds": 92.285869375
+      },
+      {
+        "cases": [
+          {
+            "task": "todo",
+            "passed": true,
+            "elapsed_seconds": 14.229442,
+            "inputs": 4,
+            "history_receipts": 4,
+            "calls": 5,
+            "input_tokens": 10126,
+            "output_tokens": 718,
+            "verified_inputs": [
+              "type",
+              "press",
+              "type",
+              "press"
+            ]
+          },
+          {
+            "task": "form",
+            "passed": true,
+            "elapsed_seconds": 5.711183,
+            "inputs": 2,
+            "history_receipts": 2,
+            "calls": 3,
+            "input_tokens": 8218,
+            "output_tokens": 440,
+            "verified_inputs": [
+              "type",
+              "select"
+            ]
+          },
+          {
+            "task": "catalogue",
+            "passed": true,
+            "elapsed_seconds": 9.697997,
+            "inputs": 2,
+            "history_receipts": 2,
+            "calls": 3,
+            "input_tokens": 14224,
+            "output_tokens": 328,
+            "verified_inputs": [
+              "click",
+              "click"
+            ]
+          },
+          {
+            "task": "search",
+            "passed": true,
+            "elapsed_seconds": 6.804323,
+            "inputs": 2,
+            "history_receipts": 3,
+            "calls": 4,
+            "input_tokens": 19624,
+            "output_tokens": 418,
+            "verified_inputs": [
+              "type",
+              "click"
+            ]
+          },
+          {
+            "task": "python",
+            "passed": false,
+            "elapsed_seconds": 6.414834,
+            "inputs": 2,
+            "history_receipts": 2,
+            "calls": 4,
+            "input_tokens": 24599,
+            "output_tokens": 480,
+            "verified_inputs": [
+              "click",
+              "click"
+            ]
+          },
+          {
+            "task": "shelf",
+            "passed": false,
+            "elapsed_seconds": 2.971026,
+            "inputs": 1,
+            "history_receipts": 1,
+            "calls": 1,
+            "input_tokens": 4675,
+            "output_tokens": 107,
+            "verified_inputs": null
+          }
+        ],
+        "calls": 20,
+        "estimated_usd": 0.011429,
+        "session_including_setup_seconds": 52.177333417
+      },
+      {
+        "cases": [
+          {
+            "task": "todo",
+            "passed": true,
+            "elapsed_seconds": 10.140352,
+            "inputs": 4,
+            "history_receipts": 4,
+            "calls": 5,
+            "input_tokens": 10108,
+            "output_tokens": 605,
+            "verified_inputs": [
+              "type",
+              "press",
+              "type",
+              "press"
+            ]
+          },
+          {
+            "task": "form",
+            "passed": true,
+            "elapsed_seconds": 5.614093,
+            "inputs": 2,
+            "history_receipts": 2,
+            "calls": 3,
+            "input_tokens": 8212,
+            "output_tokens": 442,
+            "verified_inputs": [
+              "type",
+              "select"
+            ]
+          },
+          {
+            "task": "catalogue",
+            "passed": true,
+            "elapsed_seconds": 11.938106,
+            "inputs": 2,
+            "history_receipts": 2,
+            "calls": 3,
+            "input_tokens": 14172,
+            "output_tokens": 364,
+            "verified_inputs": [
+              "click",
+              "click"
+            ]
+          },
+          {
+            "task": "search",
+            "passed": true,
+            "elapsed_seconds": 8.899925,
+            "inputs": 2,
+            "history_receipts": 3,
+            "calls": 4,
+            "input_tokens": 19626,
+            "output_tokens": 329,
+            "verified_inputs": [
+              "type",
+              "click"
+            ]
+          },
+          {
+            "task": "python",
+            "passed": true,
+            "elapsed_seconds": 7.219693,
+            "inputs": 2,
+            "history_receipts": 3,
+            "calls": 4,
+            "input_tokens": 23012,
+            "output_tokens": 493,
+            "verified_inputs": [
+              "click",
+              "click"
+            ]
+          },
+          {
+            "task": "shelf",
+            "passed": true,
+            "elapsed_seconds": 9.445534,
+            "inputs": 3,
+            "history_receipts": 4,
+            "calls": 5,
+            "input_tokens": 26345,
+            "output_tokens": 541,
+            "verified_inputs": [
+              "click",
+              "click",
+              "type"
+            ]
+          }
+        ],
+        "calls": 24,
+        "estimated_usd": 0.0140715,
+        "session_including_setup_seconds": 60.414474917
+      }
+    ]
+  },
+  "sustained": {
+    "gpt-5.4-mini": {
+      "seconds": 604,
+      "verified": 6,
+      "approvals": 9,
+      "calls": 15,
+      "tokens": 25019,
+      "estimated_usd": 0.0288705,
+      "completion_seconds": [
+        5,
+        126,
+        246,
+        364,
+        486,
+        604
+      ]
+    },
+    "gpt-6-luna": {
+      "seconds": 604,
+      "verified": 6,
+      "approvals": 9,
+      "calls": 15,
+      "tokens": 24393,
+      "estimated_usd": 0.0038215,
+      "completion_seconds": [
+        5,
+        124,
+        245,
+        363,
+        485,
+        604
+      ]
+    }
+  },
+  "additional_budget": {
+    "cap_usd": 1,
+    "conservative_usd_including_reservations": 0.8806745,
+    "basis": "Mini known 0.066804 plus 0.0288705, interrupted caps 0.45 and 0.075, first Luna cap 0.10, four recorded run caps of 0.04 each. Not an invoice."
+  }
+}

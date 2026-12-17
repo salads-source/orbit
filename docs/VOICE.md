@@ -21,6 +21,18 @@ File command dictation always uses an on-device recognizer. Spoken replies use t
 
 Automatic submission requires a usable final transcript. A command cut short by Orbit’s recording limit requires review. The local emergency stop remains available even at low confidence. In continuous mode, Whisper keeps roughly one to two seconds of quiet lead-in before it detects speech, then retains the phrase until the endpoint. It does not send an entire idle minute to its local helper. If recognition fails or the selected target or permissions change, check the status and restart the session as needed.
 
+## Directions on a live page
+
+1. In **Settings → Voice**, use Apple Speech with network recognition off or a verified local Whisper model. Grant microphone access when prompted and Speech Recognition if using Apple Speech. To dispatch confirmed phrases without pressing Return, enable **Send confident final transcripts automatically**. The direction control works without a permanent continuous-listening preference.
+2. In **Chrome**, turn on **Keep new websites ready for follow-ups**. Press Control–Option–Space and select **Autonomous** and **Automatic**. From the destination menu, check **Show new isolated browser windows** before opening the site. It applies only to new windows.
+3. Open a trusted, single-player site such as `Open https://www.2048.org/`. Leave the bar visible with an empty draft. When the site is **Ready**, expand its row and choose **Arrows…**. Confirm the displayed origin. **Enable arrows** works for typed directions. **Enable and listen for 2 minutes** temporarily starts local listening limited to directions. If a continuous session is already running the button offers to keep it.
+4. Try “move left”, “right”, “up” or “down”. Each complete phrase sends one key. Wait for **Ready** before the next. There is no queue and no planner call for a direction. Silence on a healthy feed renews the local listening turn. Input loss, an ambiguous phrase and a truncated recording cannot dispatch a direction.
+5. Select **Turn off** to end the grant. A listening session started for directions ends with it. The limit is 24 keys or two minutes, whichever comes first. The task may have a smaller remaining budget. Changing focus, editing the draft or changing authority can interrupt a turn. Double Escape stops all work.
+
+The arrow session is limited to one writable, unmasked, isolated browser document. An assigned tab, a text editor, a modal dialog, a hidden target, a changed origin and a page that ignores synthetic keyboard events are unsuitable. A page can bind a direction to an unexpected action. Only use this feature on trusted pages. Orbit needs a handled key and a visible response. A no-op move can end the session. It never switches to physical keyboard input. This does not provide autonomous game strategy, competitive play or a way to send keys into unrelated applications.
+
+The [timing tests](../BENCHMARKS.md) used generated audio and local Whisper. Physical microphone pickup, recognition in background noise and latency from your own voice remain separate checks.
+
 ## Optional OpenAI transcription
 
 1. In **Privacy**, turn off local-only mode if you want to use a remote transcription service.

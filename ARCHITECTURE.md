@@ -83,6 +83,14 @@ For an open-ended goal, the planner receives filtered controls on each turn and 
 
 [Progress tracking](engine/src/orbit/planner/progress.py) carries a compact record of verified actions across changing observations. [Required effects](engine/src/orbit/execution/requirements.py) can veto a premature completion when explicit steps lack receipts. These checks are conservative and cover a subset of language. The [routine navigation gate](engine/src/orbit/execution/navigation.py) can authorise a bounded repeat of a specific reviewed control only after independent verification of the related region.
 
+### Following a live document
+
+After an isolated read, the task can retain one filtered question to resolve a dependent follow-up. The [topic](engine/src/orbit/planner/dialogue.py) is bound to task ID, origin, document generation and privacy scope. It never supplies evidence for the answer. Each answer needs a fresh permitted view. The preview shows the prior subject when included. New grants, navigation, a transfer, editing protected data or a failed privacy check can invalidate it.
+
+For a short, user-initiated direction session, [the Swift controller](desktop/Sources/OrbitUI/ArrowControls.swift) binds the displayed page, active session, consent, policy, origin, generation and Ready version. It admits one complete direction at a time. [The service](engine/src/orbit/agent/service.py) issues a single-use gesture and [the renderer](engine/src/orbit/browser/page.js) checks the time still available. It targets the isolated document, never the macOS keyboard. The engine independently reobserves the response and stops on an unconfirmed write. A visible stroked chevron that turns synchronously to the requested direction on the same node can confirm an input if its orientation and fingerprint still match after dispatch. This only verifies the control response. A separate test oracle measures a score or a game outcome.
+
+The [trial drivers](docs/TRIAL_VIDEO.md) live outside the shipping runtime. Test-only programs choose legal moves or generate synthetic commands for timing measurements. The normal planner has no privileged access to the drivers, fixture data, browser internals or referee.
+
 ## Lifecycle and execution
 
 ```mermaid

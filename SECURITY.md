@@ -54,6 +54,12 @@ Outcomes distinguish verified effects, explicit failure and insufficient evidenc
 
 A browser effect is checked against a fresh filtered frame. The shared page function can retain a short-lived baseline of relevant outputs to check a delayed update without dispatching again. It rejects an arbitrary navigation as proof of a click. Ordinary link verification requires a single navigation to the locally resolved, permitted destination. Query strings, fragments and ambiguous history changes cannot supply this evidence. Concurrent human actions producing the same state may be indistinguishable. No server-side transaction guarantee follows from a local change.
 
+### Scoped direction controls
+
+The user may authorise up to 24 individual arrow gestures over two minutes on one writable, unmasked and isolated Ready document. A single final utterance or typed direction can consume one turn. The client disables this path during cloud dictation, review and stale or changed workspaces. The service requires the current Ready timestamp and an eligible view. Each gesture expires after two seconds, including time spent waiting for the renderer. No arbitrary key, modifier, key hold or physical input fallback is available. The renderer rejects editable focus, open dialogs and a changed document. Re-reading a delayed response never sends another key.
+
+Only grant direction control on a trusted page. Any site can attach a side effect to a key, claim to have handled it, or draw misleading feedback. Visual confirmation applies only to the response of a control. External transactions need separate evidence. Directions cannot be proposed through this grant by the planner or by page text. The private reaction test's generated inputs are confined to its developer harness.
+
 ## Interruptions and process lifetime
 
 - Double Escape in the app, the menu-bar command or the red stop control latches stop locally. Global monitoring needs Input Monitoring. Check this grant before depending on an emergency shortcut outside Orbit.

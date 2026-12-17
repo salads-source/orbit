@@ -20,6 +20,10 @@ A sequence opens each destination under its own scope. The per-site **Read the v
 
 An answer stays in Orbit. A Mail draft leaves Orbit only after a separate review. Mail can store and sync drafts. Orbit cannot control the receiving application's retention or recall transmitted data.
 
+### Continuing a question
+
+An explicitly dependent follow-up on a Ready isolated website can include one earlier question of at most 420 characters. The question must survive the current redaction rules unchanged and contain no protected placeholder. It appears in **What Orbit sees**. No previous answer, old page, image or growing transcript is carried through this feature. The context expires with its task, document or privacy scope.
+
 ### Scrolling
 
 On a permitted web page, a direct phrase like `Scroll up twice` requires local observation and verification. It invokes neither model role and performs no provider credential lookup. Speech input still uses the selected recognition service. Any scroll can load new content, reveal previously hidden material or trigger page scripts.
@@ -75,6 +79,12 @@ In an isolated, explicitly authorised HTTPS document, Orbit can render a validat
 - **Library → Files** uses a separate, single-phrase local dictation path. The file editor never starts cloud transcription or a planner request. Use this editor for file changes. Keep private paths out of the general command bar.
 - For a private field, choose a waiting editable task and permitted textbox. Enter a non-credential value locally and review the new action. The token is bound to task, target, origin, element, action and expiry. It is consumed locally. Do not put passwords or authentication material into this tool.
 - Use emergency stop, revoke the assignment or close Orbit to end observation. A request already received by an external provider cannot be recalled.
+
+### Direction controls and local measurements
+
+A temporary direction session can use local speech without enabling continuous listening for future tasks. It does not enable cloud dictation. A direction sends no planner request. Orbit checks a handled key against a filtered observation. It can also check a rendered SVG chevron locally. For example, an icon omitted from the accessibility tree can still be visible. No path, icon label, neighbour text or shape coordinates are added to the model preview by this check. Hidden, offscreen, covered and transparent indicators cannot serve as directional evidence.
+
+The explicit developer-only [recording tools](docs/TRIAL_VIDEO.md) retain isolated browser frames, including visible synthetic or public data. The movies reproduce those pixels. Normal task history deletion does not delete these separate files. They stay in the test directory and are excluded from the package and source archive. Use a local folder outside any synced Desktop for sensitive material, and keep tests entirely synthetic or public.
 
 ## Storage and erasure
 

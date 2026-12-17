@@ -2,7 +2,7 @@
 
 A native keyboard and voice assistant for macOS. Press Control–Option–Space and tell Orbit what you want to do. You can name a website, work in an app, ask about the front window, or find a file in a folder you choose. Once a step starts, its target stays fixed when you switch away. SwiftUI and AppKit own the command bar, voice controls and emergency stop. The local Python engine authorises and verifies one action at a time.
 
-**Local developer preview · 0.1.8.** Start with the offline fixture. Live changes normally require review. Browser interaction, masking, the Swift client and file recovery have automated fixture coverage. Using your own accounts, authorising native controls and contacting a model provider are separate decisions. See [test evidence and limitations](IMPLEMENTATION_STATUS.md) before enabling those features.
+**Local developer preview · 0.1.9.** Start with the offline fixture. Live changes normally require review. Browser interaction, masking, the Swift client and file recovery have automated fixture coverage. Using your own accounts, authorising native controls and contacting a model provider are separate decisions. See [test evidence and limitations](IMPLEMENTATION_STATUS.md) before enabling those features.
 
 <img src="docs/images/automatic.png" alt="Orbit’s floating bar with Automatic targeting, voice controls and Dry run" width="646">
 
@@ -45,6 +45,14 @@ The app spawns and supervises its own engine. Do not start a second engine on th
 5. For hands-free input, enable **Send confident final transcripts automatically** in Voice. Ordinary speech can still be misheard. Check the selected destination and every prompt. Say `stop listening` to end capture. Double Escape stops work even during processing, with Input Monitoring required outside Orbit.
 
 Set **Settings → General → New agent mode** to **Background** for new commands that should act immediately after applicable reviews. **Start with floating command bar** controls startup. You can always keep the default **Dry run**. [The desktop guide](docs/DESKTOP.md) explains the supported English destination phrases and exceptions.
+
+### Try a hands-free direction
+
+Select **Autonomous** and **Automatic**. Open the Automatic menu and turn on **Show new isolated browser windows** before the task starts. Under **Chrome**, leave **Keep new websites ready for follow-ups** on. Type `Open https://www.2048.org/` and wait for **Ready**. This opens an isolated single-player page without assigning a Chrome tab. Expand the current task if needed.
+
+Choose **Arrows… → Enable and listen for 2 minutes**, then say “move left” or “down” one command at a time. Wait for the page to respond before speaking again. **Enable arrows** also works with typed directions. Use **Turn off** to finish. [Voice setup and limits](docs/VOICE.md#directions-on-a-live-page) cover microphone consent, expired controls and pages that ignore keys.
+
+See the [measured interaction trials](BENCHMARKS.md) for live sites, a ten-minute Chrome session, local workflows and games. Local recordings, if present, open with `open recordings/index.html`. The [recording guide](docs/TRIAL_VIDEO.md) explains which actions came from a model, a synthetic speaker or a test driver. Videos are excluded from source and release archives.
 
 ### Work across apps and files
 
@@ -91,7 +99,7 @@ For a simple browsing command, try `Click Next page until you see “Release not
 
 For a read-only trial with a configured model, try `Read this page and summarise it in one sentence. Do not click anything.` In **Agents → Activity**, look for **Model response** and **Read the result**. The read checks that the permitted source stayed the same. Review the answer against **What Orbit sees**. A remote model may charge for the request.
 
-**Orbit 0.1.8 ships extension 0.1.4.** If Chrome shows an older version, choose **Chrome → Update registration** in Orbit. Then click the reload arrow on the existing **Orbit · Assigned tabs** entry at `chrome://extensions` once and verify the version. No extension is required for fresh private websites.
+**Orbit 0.1.9 ships extension 0.1.5.** If Chrome shows an older version, choose **Chrome → Update registration** in Orbit. Then click the reload arrow on the existing **Orbit · Assigned tabs** entry at `chrome://extensions` once and verify the version. No extension is required for fresh private websites.
 
 [Browser setup, troubleshooting and demonstration recording](docs/BROWSER.md) cover host registration, temporary profiles, popup restrictions and real browser tests.
 
@@ -154,6 +162,9 @@ Choose **Settings → Voice** for Apple Speech, optional [local Whisper](docs/WH
 | `make fixture-desktop` | Build and run the self-contained native test fixture |
 | `make lint` / `make format` | Check or format Python, TypeScript and Swift |
 | `make benchmark` | Time local privacy filtering, isolated searches and parallel execution |
+| `make test-rally` | Exercise a private, two-browser reaction match with an independent referee |
+| `make rehearse-sustained` | Rehearse the six-command browser session with a local responder and shortened waits |
+| `make prune-test-builds` | Remove recognised, inactive Swift test build products after tests have stopped. Preview with `engine/.venv/bin/python -I scripts/prune_test_builds.py` |
 | `make clean` | Remove the generated app and extension output and clean Swift build products |
 
 Debug and release builds replace the same output. Quit Orbit before rebuilding. For a tested local archive run `make archive` last. The release uses the separate matching Playwright browser cache on this Mac. It contains no personal profile, API keys or speech model weights. Re-register the Chrome host after moving the app. This is a local ad-hoc build. Distribution to other Macs requires runtime and licence review, browser installation, Apple signing and notarisation. No signing account is needed to build locally.

@@ -1,0 +1,718 @@
+{
+  "date_local": "2026-12-17",
+  "controllers": "Local test drivers. Synthetic audio. No remote planner or microphone.",
+  "2048": {
+    "first_attempt": "Stopped before scoring due to unstable tile bounds",
+    "completed_trials": [
+      {
+        "moves": 12,
+        "from": "end of generated phrase",
+        "median_dispatch_ms": 217.5,
+        "median_verified_ms": 603.0,
+        "samples": [
+          {
+            "move": 1,
+            "key": "ArrowRight",
+            "recognition_ms": 186,
+            "dispatch_ms": 218,
+            "verified_ms": 601
+          },
+          {
+            "move": 2,
+            "key": "ArrowDown",
+            "recognition_ms": 202,
+            "dispatch_ms": 217,
+            "verified_ms": 612
+          },
+          {
+            "move": 3,
+            "key": "ArrowLeft",
+            "recognition_ms": 209,
+            "dispatch_ms": 236,
+            "verified_ms": 624
+          },
+          {
+            "move": 4,
+            "key": "ArrowUp",
+            "recognition_ms": 203,
+            "dispatch_ms": 231,
+            "verified_ms": 626
+          },
+          {
+            "move": 5,
+            "key": "ArrowRight",
+            "recognition_ms": 190,
+            "dispatch_ms": 216,
+            "verified_ms": 595
+          },
+          {
+            "move": 6,
+            "key": "ArrowDown",
+            "recognition_ms": 224,
+            "dispatch_ms": 261,
+            "verified_ms": 653
+          },
+          {
+            "move": 7,
+            "key": "ArrowLeft",
+            "recognition_ms": 211,
+            "dispatch_ms": 244,
+            "verified_ms": 635
+          },
+          {
+            "move": 8,
+            "key": "ArrowUp",
+            "recognition_ms": 178,
+            "dispatch_ms": 207,
+            "verified_ms": 593
+          },
+          {
+            "move": 9,
+            "key": "ArrowRight",
+            "recognition_ms": 190,
+            "dispatch_ms": 217,
+            "verified_ms": 601
+          },
+          {
+            "move": 10,
+            "key": "ArrowDown",
+            "recognition_ms": 172,
+            "dispatch_ms": 207,
+            "verified_ms": 585
+          },
+          {
+            "move": 11,
+            "key": "ArrowLeft",
+            "recognition_ms": 203,
+            "dispatch_ms": 228,
+            "verified_ms": 605
+          },
+          {
+            "move": 12,
+            "key": "ArrowUp",
+            "recognition_ms": 171,
+            "dispatch_ms": 196,
+            "verified_ms": 588
+          }
+        ]
+      },
+      {
+        "moves": 12,
+        "from": "end of generated phrase",
+        "median_dispatch_ms": 246.0,
+        "median_verified_ms": 633.5,
+        "samples": [
+          {
+            "move": 1,
+            "key": "ArrowRight",
+            "recognition_ms": 256,
+            "dispatch_ms": 281,
+            "verified_ms": 670
+          },
+          {
+            "move": 2,
+            "key": "ArrowDown",
+            "recognition_ms": 217,
+            "dispatch_ms": 251,
+            "verified_ms": 649
+          },
+          {
+            "move": 3,
+            "key": "ArrowLeft",
+            "recognition_ms": 221,
+            "dispatch_ms": 259,
+            "verified_ms": 650
+          },
+          {
+            "move": 4,
+            "key": "ArrowUp",
+            "recognition_ms": 210,
+            "dispatch_ms": 240,
+            "verified_ms": 618
+          },
+          {
+            "move": 5,
+            "key": "ArrowRight",
+            "recognition_ms": 192,
+            "dispatch_ms": 214,
+            "verified_ms": 594
+          },
+          {
+            "move": 6,
+            "key": "ArrowDown",
+            "recognition_ms": 193,
+            "dispatch_ms": 229,
+            "verified_ms": 610
+          },
+          {
+            "move": 7,
+            "key": "ArrowLeft",
+            "recognition_ms": 223,
+            "dispatch_ms": 253,
+            "verified_ms": 640
+          },
+          {
+            "move": 8,
+            "key": "ArrowUp",
+            "recognition_ms": 219,
+            "dispatch_ms": 269,
+            "verified_ms": 647
+          },
+          {
+            "move": 9,
+            "key": "ArrowRight",
+            "recognition_ms": 213,
+            "dispatch_ms": 241,
+            "verified_ms": 627
+          },
+          {
+            "move": 10,
+            "key": "ArrowDown",
+            "recognition_ms": 193,
+            "dispatch_ms": 223,
+            "verified_ms": 604
+          },
+          {
+            "move": 11,
+            "key": "ArrowLeft",
+            "recognition_ms": 229,
+            "dispatch_ms": 264,
+            "verified_ms": 647
+          },
+          {
+            "move": 12,
+            "key": "ArrowUp",
+            "recognition_ms": 175,
+            "dispatch_ms": 202,
+            "verified_ms": 581
+          }
+        ]
+      },
+      {
+        "moves": 12,
+        "from": "end of generated phrase",
+        "median_dispatch_ms": 205.5,
+        "median_verified_ms": 585.0,
+        "samples": [
+          {
+            "move": 1,
+            "key": "ArrowRight",
+            "recognition_ms": 174,
+            "dispatch_ms": 211,
+            "verified_ms": 596
+          },
+          {
+            "move": 2,
+            "key": "ArrowDown",
+            "recognition_ms": 172,
+            "dispatch_ms": 192,
+            "verified_ms": 573
+          },
+          {
+            "move": 3,
+            "key": "ArrowLeft",
+            "recognition_ms": 171,
+            "dispatch_ms": 203,
+            "verified_ms": 580
+          },
+          {
+            "move": 4,
+            "key": "ArrowUp",
+            "recognition_ms": 188,
+            "dispatch_ms": 213,
+            "verified_ms": 595
+          },
+          {
+            "move": 5,
+            "key": "ArrowRight",
+            "recognition_ms": 166,
+            "dispatch_ms": 191,
+            "verified_ms": 570
+          },
+          {
+            "move": 6,
+            "key": "ArrowDown",
+            "recognition_ms": 173,
+            "dispatch_ms": 194,
+            "verified_ms": 578
+          },
+          {
+            "move": 7,
+            "key": "ArrowLeft",
+            "recognition_ms": 190,
+            "dispatch_ms": 224,
+            "verified_ms": 611
+          },
+          {
+            "move": 8,
+            "key": "ArrowUp",
+            "recognition_ms": 175,
+            "dispatch_ms": 199,
+            "verified_ms": 576
+          },
+          {
+            "move": 9,
+            "key": "ArrowRight",
+            "recognition_ms": 173,
+            "dispatch_ms": 208,
+            "verified_ms": 589
+          },
+          {
+            "move": 10,
+            "key": "ArrowDown",
+            "recognition_ms": 178,
+            "dispatch_ms": 203,
+            "verified_ms": 581
+          },
+          {
+            "move": 11,
+            "key": "ArrowLeft",
+            "recognition_ms": 193,
+            "dispatch_ms": 222,
+            "verified_ms": 602
+          },
+          {
+            "move": 12,
+            "key": "ArrowUp",
+            "recognition_ms": 182,
+            "dispatch_ms": 209,
+            "verified_ms": 594
+          }
+        ]
+      }
+    ]
+  },
+  "reaction": {
+    "round_duration_ms": 1600,
+    "A": "Whisper from synthetic phrase",
+    "B": "direct",
+    "first": {
+      "scores": {
+        "A": 0,
+        "B": 10
+      },
+      "rounds": [
+        {
+          "round": 1,
+          "cue": "Move down",
+          "winner": "B",
+          "A": {
+            "key": "ArrowDown",
+            "ms": 1511,
+            "result": "late"
+          },
+          "B": {
+            "key": "ArrowDown",
+            "ms": 32,
+            "result": "hit"
+          }
+        },
+        {
+          "round": 2,
+          "cue": "Move down",
+          "winner": "B",
+          "A": {
+            "key": "ArrowDown",
+            "ms": 1492,
+            "result": "late"
+          },
+          "B": {
+            "key": "ArrowDown",
+            "ms": 57,
+            "result": "hit"
+          }
+        },
+        {
+          "round": 3,
+          "cue": "Move up",
+          "winner": "B",
+          "A": {
+            "key": "ArrowUp",
+            "ms": 1354,
+            "result": "late"
+          },
+          "B": {
+            "key": "ArrowUp",
+            "ms": 38,
+            "result": "hit"
+          }
+        },
+        {
+          "round": 4,
+          "cue": "Move left",
+          "winner": "B",
+          "A": {
+            "key": "ArrowLeft",
+            "ms": 1490,
+            "result": "late"
+          },
+          "B": {
+            "key": "ArrowLeft",
+            "ms": 31,
+            "result": "hit"
+          }
+        },
+        {
+          "round": 5,
+          "cue": "Move up",
+          "winner": "B",
+          "A": {
+            "key": "ArrowUp",
+            "ms": 1337,
+            "result": "late"
+          },
+          "B": {
+            "key": "ArrowUp",
+            "ms": 41,
+            "result": "hit"
+          }
+        },
+        {
+          "round": 6,
+          "cue": "Move right",
+          "winner": "B",
+          "A": {
+            "key": "ArrowRight",
+            "ms": 1403,
+            "result": "late"
+          },
+          "B": {
+            "key": "ArrowRight",
+            "ms": 37,
+            "result": "hit"
+          }
+        },
+        {
+          "round": 7,
+          "cue": "Move left",
+          "winner": "B",
+          "A": {
+            "key": "ArrowLeft",
+            "ms": 1523,
+            "result": "late"
+          },
+          "B": {
+            "key": "ArrowLeft",
+            "ms": 59,
+            "result": "hit"
+          }
+        },
+        {
+          "round": 8,
+          "cue": "Move down",
+          "winner": "B",
+          "A": {
+            "key": "ArrowDown",
+            "ms": 1575,
+            "result": "late"
+          },
+          "B": {
+            "key": "ArrowDown",
+            "ms": 28,
+            "result": "hit"
+          }
+        },
+        {
+          "round": 9,
+          "cue": "Move down",
+          "winner": "B",
+          "A": {
+            "key": null,
+            "ms": null,
+            "result": "miss"
+          },
+          "B": {
+            "key": "ArrowDown",
+            "ms": 39,
+            "result": "hit"
+          }
+        },
+        {
+          "round": 10,
+          "cue": "Move left",
+          "winner": "B",
+          "A": {
+            "key": null,
+            "ms": null,
+            "result": "miss"
+          },
+          "B": {
+            "key": "ArrowLeft",
+            "ms": 40,
+            "result": "hit"
+          }
+        }
+      ]
+    },
+    "audio_prepared_before_clock": {
+      "scores": {
+        "A": 0,
+        "B": 10
+      },
+      "rounds": [
+        {
+          "round": 1,
+          "cue": "Move down",
+          "winner": "B",
+          "A": {
+            "key": "ArrowDown",
+            "ms": 965,
+            "result": "late"
+          },
+          "B": {
+            "key": "ArrowDown",
+            "ms": 53,
+            "result": "hit"
+          }
+        },
+        {
+          "round": 2,
+          "cue": "Move down",
+          "winner": "B",
+          "A": {
+            "key": "ArrowDown",
+            "ms": 906,
+            "result": "late"
+          },
+          "B": {
+            "key": "ArrowDown",
+            "ms": 30,
+            "result": "hit"
+          }
+        },
+        {
+          "round": 3,
+          "cue": "Move right",
+          "winner": "B",
+          "A": {
+            "key": "ArrowRight",
+            "ms": 948,
+            "result": "late"
+          },
+          "B": {
+            "key": "ArrowRight",
+            "ms": 65,
+            "result": "hit"
+          }
+        },
+        {
+          "round": 4,
+          "cue": "Move down",
+          "winner": "B",
+          "A": {
+            "key": "ArrowDown",
+            "ms": 925,
+            "result": "late"
+          },
+          "B": {
+            "key": "ArrowDown",
+            "ms": 38,
+            "result": "hit"
+          }
+        },
+        {
+          "round": 5,
+          "cue": "Move right",
+          "winner": "B",
+          "A": {
+            "key": "ArrowRight",
+            "ms": 921,
+            "result": "late"
+          },
+          "B": {
+            "key": "ArrowRight",
+            "ms": 27,
+            "result": "hit"
+          }
+        },
+        {
+          "round": 6,
+          "cue": "Move left",
+          "winner": "B",
+          "A": {
+            "key": "ArrowLeft",
+            "ms": 953,
+            "result": "late"
+          },
+          "B": {
+            "key": "ArrowLeft",
+            "ms": 70,
+            "result": "hit"
+          }
+        },
+        {
+          "round": 7,
+          "cue": "Move right",
+          "winner": "B",
+          "A": {
+            "key": "ArrowRight",
+            "ms": 922,
+            "result": "late"
+          },
+          "B": {
+            "key": "ArrowRight",
+            "ms": 40,
+            "result": "hit"
+          }
+        },
+        {
+          "round": 8,
+          "cue": "Move down",
+          "winner": "B",
+          "A": {
+            "key": "ArrowDown",
+            "ms": 975,
+            "result": "late"
+          },
+          "B": {
+            "key": "ArrowDown",
+            "ms": 47,
+            "result": "hit"
+          }
+        },
+        {
+          "round": 9,
+          "cue": "Move left",
+          "winner": "B",
+          "A": {
+            "key": "ArrowLeft",
+            "ms": 959,
+            "result": "late"
+          },
+          "B": {
+            "key": "ArrowLeft",
+            "ms": 45,
+            "result": "hit"
+          }
+        },
+        {
+          "round": 10,
+          "cue": "Move down",
+          "winner": "B",
+          "A": {
+            "key": "ArrowDown",
+            "ms": 981,
+            "result": "late"
+          },
+          "B": {
+            "key": "ArrowDown",
+            "ms": 60,
+            "result": "hit"
+          }
+        }
+      ]
+    }
+  },
+  "timing_game": {
+    "site": "https://acelisweaven.github.io/arrow-hero/",
+    "initial_attempts": "Two opening keys without timely evidence. The verifier was changed to reobserve while unchanged, without retrying a key.",
+    "cases": [
+      {
+        "summary": {
+          "points": 13,
+          "keys": 3,
+          "blocked_writes": 0
+        },
+        "passed": true,
+        "actions": [
+          {
+            "input": 1,
+            "direction": "right",
+            "points": 0
+          },
+          {
+            "input": 2,
+            "direction": "left",
+            "points": 7
+          },
+          {
+            "input": 3,
+            "direction": "right",
+            "points": 9
+          }
+        ]
+      },
+      {
+        "summary": {
+          "points": 11,
+          "keys": 2,
+          "blocked_writes": 0
+        },
+        "passed": false,
+        "actions": [
+          {
+            "input": 1,
+            "direction": "right",
+            "points": 0
+          },
+          {
+            "input": 2,
+            "direction": "left",
+            "points": 9
+          }
+        ]
+      },
+      {
+        "summary": {
+          "points": 51,
+          "keys": 10,
+          "blocked_writes": 0
+        },
+        "passed": true,
+        "actions": [
+          {
+            "input": 1,
+            "direction": "right",
+            "points": 0
+          },
+          {
+            "input": 2,
+            "direction": "left",
+            "points": 7
+          },
+          {
+            "input": 3,
+            "direction": "right",
+            "points": 11
+          },
+          {
+            "input": 4,
+            "direction": "left",
+            "points": 13
+          },
+          {
+            "input": 5,
+            "direction": "right",
+            "points": 17
+          },
+          {
+            "input": 6,
+            "direction": "left",
+            "points": 19
+          },
+          {
+            "input": 7,
+            "direction": "right",
+            "points": 31
+          },
+          {
+            "input": 8,
+            "direction": "left",
+            "points": 36
+          },
+          {
+            "input": 9,
+            "direction": "right",
+            "points": 41
+          },
+          {
+            "input": 10,
+            "direction": "left",
+            "points": 46
+          }
+        ]
+      }
+    ],
+    "criteria": "First two required 10 points and at least 3 keys. Third required 10 points and at least 10 keys."
+  }
+}

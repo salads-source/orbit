@@ -1,5 +1,48 @@
 # Measured local performance
 
+## Orbit 0.1.9 · Interactive trials
+
+17 December 2026, Apple M5 Pro, 48 GiB, macOS 26.6.2 arm64, Python 3.12.14, Playwright 1.66.0. The [live results](benchmarks/results/v019-live.json) retain elapsed times, calls, outcomes and verified inputs, including failed trials. The [input measurements](benchmarks/results/v019-controls.json) cover voice and timing. The [local measurements](benchmarks/results/v019-macos-arm64.json) cover the offline engine.
+
+### What the model actually did
+
+The [Swift harness](desktop/Tests/OrbitOpenAICheck/InteractionTrial.swift) used Orbit's planner, grants and execution loop with filtered text. Public trials ran in disposable browsers without personal profiles. The harness supplied narrowly defined approvals and evaluated the resulting controls and text independently of the model's completion claim. It rejected unexpected proposals. Only the synthetic tasks had a local test server. Remote inference received no screenshots, recordings or microphone data.
+
+The final public session passed **6/6** across five sites. It took 60.414 s including setup, with 24 Luna calls and 15 verified inputs. The estimated cost was US$0.0140715.
+
+| Live site | Required outcome | Verified inputs |
+| --- | --- | ---: |
+| [TodoMVC](https://demo.playwright.dev/todomvc/) | Add two separate items with typing and Enter, then check both rows | 4 |
+| [Selenium](https://www.selenium.dev/selenium/web/web-form.html) | Fill a field and change a dropdown while leaving the form unsubmitted | 2 |
+| [Books to Scrape](https://books.toscrape.com/) | Navigate from the catalogue into Travel and open a book detail page | 2 |
+| [Project Gutenberg](https://www.gutenberg.org/) | Search for Treasure Island and answer the follow-up about the author from the results | 2 |
+| [Python documentation](https://docs.python.org/3/) | Follow two tutorial links and identify the language from the new view | 2 |
+| [Project Gutenberg](https://www.gutenberg.org/) | Open Main Categories, choose Adventure, type a query without submitting and report the sort order | 3 |
+
+Earlier public attempts included a withheld document after redaction, **4/5** and **4/6**. Fixes addressed a root link alias, delayed evidence and a short follow-up treated as a new action. The [replay guide](docs/TRIAL_VIDEO.md) pairs an inconclusive navigation with the later verified run. These are repeated development trials on evolving code and pages. The paid cases were not repeated after every packaging change.
+
+The first mixed workload passed **3/9** with gpt-5.4-mini. With subsequent engine fixes, gpt-6-luna at medium effort passed **7/9**. It stopped after saving the right proof and proposed an unexpected form action that was withheld. On fresh synthetic data it passed **4/5** and lost the flight game. The recorded private set then passed **5/5** with 18 inputs, including constrained selections, filing, checking a saved proof and making four turn-based game decisions. Engineering changes and the small sample preclude a model-only comparison. The separate [native trial](desktop/Tests/OrbitOpenAICheck/NativeTrial.swift) used three Luna calls to type and click via the inactive AppKit fixture's cooperative API. It does not measure third-party Accessibility support.
+
+### Session continuity and limits
+
+The [sustained trial](desktop/Tests/OrbitOpenAICheck/SustainedTrial.swift) kept one bound Chrome for Testing tab over 604 seconds with another window in use. Both models completed six commands at roughly two-minute intervals, each using nine test approvals and 15 calls. Luna consumed 24,393 tokens (estimated US$0.0038215). Mini consumed 25,019 (US$0.0288705). This demonstrates follow-ups after idle periods under supervision. It provides no success rate for unattended multi-hour work. Run `make rehearse-sustained` to exercise the wiring with shortened waits and a local responder.
+
+The original book retest was separate, with one verified read for an estimated US$0.00247575. For the additional US$1 trial allowance the conservative total was **US$0.8806745**, counting full reservations for interrupted and capped runs. This is a budget ledger. Actual charges require the provider invoice. The ordinary test targets never issue paid requests.
+
+### Input timing
+
+| Trial | Result | Who supplied the action |
+| --- | --- | --- |
+| Public 2048 | An initial run stopped on moving tiles. Three subsequent runs verified 12 moves each. The recorded run had median dispatch 217.5 ms and verification 603 ms after the phrase ended. | A test driver picked legal directions. Synthetic speech went through local Whisper. An independent checker validated the board after each move. |
+| Two private browser players | With 1.6 s per cue the first spoken player hit 8/10. After preparing speech files before the clock began, both hit 10/10. Median cue-to-input times were 46 ms direct and 950.5 ms spoken, including playback. Direct won 10–0. | Two test controllers with an independent [referee](benchmarks/rally/). No human opponents. |
+| Public Arrow Hero | Two early runs lacked timely evidence. After allowing rereads without duplicate input, runs scored 13 with three keys and 11 with two. The latter missed the three-key minimum. A longer run verified ten keys and scored 51. | A [test-only driver](engine/tests/rhythm_trial.py) selected directions from rendered frames locally. |
+
+The game checks measure input delivery, timing and verification. They do not establish autonomous real-time strategy, a physical microphone result, Flappy Bird support or online competitive play.
+
+### Local engine timing
+
+Run `make benchmark` for the [offline harness](benchmarks/run.py). After warm-up, median time to verified results was 501.194 ms for one isolated search (7 samples) and 760.295 ms for three concurrent searches together (4 batches). The 80-row privacy filter took 4.700 ms (50 samples) and the 1600 × 2400 masked image path took 44.665 ms (10 samples, known OCR boxes supplied). Document filtering took 8.576 ms and a split identifier case took 38.056 ms (11 samples each). With three waiting tasks, the in-process stop latch took 0.043 ms and full cleanup took 36.980 ms (5 samples). The latch measurement excludes hardware event delivery, the Swift client and IPC.
+
 ## Orbit 0.1.8 · External websites and file lookups
 
 Measured 17 December 2026 on an Apple M5 Pro with 48 GiB of memory, macOS 26.6.2 arm64, Python 3.12.14 and Playwright 1.66.0. Each website test starts a temporary engine and an isolated browser. The harness submits a typed request to the desktop's ordinary command handler. It uses Apple's local model, no signed-in profile and no provider key. Local test suites were running concurrently. These are development trials. They are too small to estimate the success rate of arbitrary tasks.
