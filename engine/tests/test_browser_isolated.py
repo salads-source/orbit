@@ -68,6 +68,36 @@ async def test_search_verify_stale_and_capture(desk: PlaywrightBackend) -> None:
     assert item(await desk.observe(), "region") == "Region: Asia"
 
 
+async def test_dropdown_uses_unique_label_and_respects_restricted_options(
+    desk: PlaywrightBackend,
+) -> None:
+    await desk.observe()
+    page = desk._page
+    assert page
+    await page.evaluate("""() => {
+        const field = document.querySelector('#region');
+        field.innerHTML = '<option value="start">Default</option>' +
+            '<option value="shared">Cedar</option>' +
+            '<option value="shared" label="Pine">Private inner text</option>' +
+            '<optgroup label="locked" disabled><option>Birch</option></optgroup>' +
+            '<option hidden>Oak</option><option aria-disabled="true">Ash</option>' +
+            '<option>Willow</option><option disabled>Willow</option>';
+        window.events = [];
+        for (const name of ['input','change']) {
+            field.addEventListener(name, () => window.events.push([name, field.selectedIndex]));
+        }
+    }""")
+    view = await desk.observe()
+    for blocked in ("shared", "Birch", "Oak", "Ash", "Willow", "Private inner text"):
+        assert (await act(desk, view, "select", "region", blocked)).verified == "FAILED"
+    assert await page.evaluate("window.events") == []
+    assert (await act(desk, view, "select", "region", "Pine")).verified == "VERIFIED"
+    assert await page.evaluate("window.events") == [["input", 2], ["change", 2]]
+    selected = await desk.observe()
+    assert item(selected, "region") == "Region: Pine"
+    assert "Private inner text" not in selected.model_dump_json()
+
+
 async def test_closed_or_cross_origin_never_falls_back(desk: PlaywrightBackend) -> None:
     start = await desk.observe()
     requests: list[tuple[Verb, str | None, str | None]] = [

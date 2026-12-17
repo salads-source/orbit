@@ -183,6 +183,14 @@ class Receipt(Strict):
     detail: str = Field(max_length=2048)
 
 
+class IndicatorReceipt(Receipt):
+    """Internal only. A visible directional indicator rechecked after input."""
+
+    generation: int = Field(ge=1)
+    fingerprint: Annotated[str, Field(pattern="^[0-9a-f]{32}$")]
+    key: Literal["ArrowLeft", "ArrowUp", "ArrowRight", "ArrowDown"]
+
+
 class BrowserReceipt(Receipt):
     """Transient evidence. Match it to a fresh filtered frame before journalling success."""
 
@@ -207,6 +215,15 @@ class ExecutionBackend(Protocol):
     def capabilities(self) -> frozenset[str]: ...
     async def execute(self, action: Action, generation: int, fingerprint: str) -> Receipt: ...
     async def close(self) -> None: ...
+
+
+@runtime_checkable
+class ArrowBackend(Protocol):
+    """Delivery of a locally authorised direction with a monotonic expiration."""
+
+    async def execute_arrow(
+        self, action: Action, generation: int, fingerprint: str, deadline: float
+    ) -> Receipt: ...
 
 
 @runtime_checkable

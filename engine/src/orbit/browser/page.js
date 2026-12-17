@@ -11,10 +11,20 @@ function orbitPage(command) {
     window !== window.top ||
     location.origin !== command.origin ||
     location.username ||
-    location.password ||
-    !document.body
+    location.password
   )
     return { code: "lost" };
+  // A newly committed document can still be parsing its head. Retry a
+  // read-only probe there, never a write or a document that finished empty.
+  if (!document.body)
+    return {
+      code:
+        document.readyState === "loading" &&
+        !command.action &&
+        !command.downloadURL
+          ? "stale"
+          : "lost",
+    };
 
   // A distinct popup-only action with user-supplied URL. Never expose the
   // downloads API or pass a browser userGesture override.
@@ -200,6 +210,50 @@ function orbitPage(command) {
       if (host.getRootNode().elementFromPoint(x, y) !== host) return false;
     const top = el.getRootNode().elementFromPoint(x, y);
     return !!top && el.contains(top);
+  }
+
+  // A wrapped inline link's bounding box can be centered between lines.
+  // Only accept a real gap between rows of one plain anchor. Never search
+  // for a free point around an obstruction, clip or nested control.
+  function wrappedLink(el, x, y) {
+    if (
+      !(el instanceof HTMLAnchorElement) ||
+      !el.hasAttribute("href") ||
+      el.getRootNode() !== document ||
+      el.childElementCount ||
+      el.isContentEditable ||
+      el.matches("[role]:not([role=link])") ||
+      !el.parentElement ||
+      el.parentElement.closest(widget + "," + editing) ||
+      document.elementFromPoint(x, y) !== el.parentElement ||
+      getComputedStyle(el).display !== "inline"
+    )
+      return;
+    const lines = el.getClientRects();
+    if (lines.length < 2 || lines.length > 16) return;
+    let depth = 0;
+    for (let node = el; node; node = node.parentElement)
+      if (++depth > 128 || ambiguousPaint(getComputedStyle(node))) return;
+    const clip = clipFor(el);
+    let bottom = 0;
+    for (const line of lines) {
+      if (
+        line.top < bottom ||
+        (y >= line.top && y <= line.bottom) ||
+        line.width < 3 ||
+        line.height < 3 ||
+        !within(line, clip) ||
+        !within(line, viewport)
+      )
+        return;
+      bottom = line.bottom;
+      // Require the anchor itself at the center and near all four edges
+      // of every line, even though dispatch uses the original DOM handle.
+      for (const px of [line.left + 1, line.x + line.width / 2, line.right - 1])
+        for (const py of [line.top + 1, line.y + line.height / 2, bottom - 1])
+          if (document.elementFromPoint(px, py) !== el) return;
+    }
+    if (y > lines[0].bottom && y < lines[lines.length - 1].top) return lines[0];
   }
 
   function serialOf(el) {
@@ -508,7 +562,7 @@ function orbitPage(command) {
       if (role === "checkbox" || role === "radio")
         value = el.checked ? "checked" : "unchecked";
       if (el instanceof HTMLSelectElement)
-        value = el.selectedOptions[0]?.text || "";
+        value = el.selectedOptions[0]?.label || "";
       return [label, compact(value)].filter(Boolean).join(": ");
     }
     if (label) return label;
@@ -1587,6 +1641,76 @@ function orbitPage(command) {
     pane?.clientWidth,
     pane && pane !== root ? pane.getBoundingClientRect().toJSON() : null,
   ]);
+  // Recognise a simple, visibly stroked chevron, without reading a label,
+  // CSS class, hidden state or application-specific metadata. Only the
+  // direction of a control which *responded* to our gesture can contribute
+  // to a subsequent local fingerprint. Animated decorations are irrelevant.
+  function chevron(path) {
+    // This is a visual check for a direct, unmasked user gesture. A page
+    // may omit a painted icon from its accessibility tree. Never expose
+    // the icon, its text, or its neighbours as semantic observation rows.
+    if (
+      !(path instanceof SVGPathElement) ||
+      !path.isConnected ||
+      path.closest(
+        "[hidden],[inert],defs,mask,symbol,pattern,clipPath,foreignObject,template," +
+          editing +
+          "," +
+          boundary,
+      ) ||
+      !path.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+    )
+      return null;
+    const box = path.getBoundingClientRect();
+    if (
+      Math.min(box.width, box.height) < 6 ||
+      Math.max(box.width, box.height) > 180 ||
+      !within(box, viewport) ||
+      !within(box, clipFor(path))
+    )
+      return null;
+    const style = getComputedStyle(path);
+    if (
+      style.fill !== "none" ||
+      !/^rgb\(/.test(style.stroke) ||
+      parseFloat(style.strokeWidth) < 1 ||
+      Number(style.strokeOpacity) < 0.9 ||
+      style.strokeDasharray !== "none" ||
+      path.getAttribute("d")?.length > 512
+    )
+      return null;
+    const matrix = path.getScreenCTM();
+    if (!matrix) return null;
+    let length;
+    try {
+      length = path.getTotalLength();
+    } catch {
+      return null;
+    }
+    if (!Number.isFinite(length) || length <= 0) return null;
+    const points = [0.08, 0.29, 0.5, 0.71, 0.92].map((part) =>
+      path.getPointAtLength(length * part).matrixTransform(matrix),
+    );
+    if (!points.every((p) => hit(path, p.x, p.y))) return null;
+    const [a, ab, tip, bc, c] = points;
+    // Two straight, similarly sized arms with a shared tip. Reject shallow
+    // bends, curves and diagonals rather than guessing at the direction.
+    const middle = (p, q, r) =>
+      Math.hypot(q.x - (p.x + r.x) / 2, q.y - (p.y + r.y) / 2) < 1.2;
+    if (!middle(a, ab, tip) || !middle(tip, bc, c)) return null;
+    const dx = tip.x - (a.x + c.x) / 2;
+    const dy = tip.y - (a.y + c.y) / 2;
+    const half = Math.hypot(c.x - a.x, c.y - a.y) / 2;
+    const depth = Math.hypot(dx, dy);
+    if (half < 4 || depth < half * 0.55 || depth > half * 1.6) return null;
+    if (Math.abs(dy) <= 1 && Math.abs(a.x - c.x) <= 1)
+      return dx > 0 ? "ArrowRight" : "ArrowLeft";
+    if (Math.abs(dx) <= 1 && Math.abs(a.y - c.y) <= 1)
+      return dy > 0 ? "ArrowDown" : "ArrowUp";
+    return null;
+  }
+  const indicator = state.indicator?.deref();
+  const direction = indicator ? chevron(indicator) : null;
   const fingerprint = digest(
     JSON.stringify([
       state.nonce,
@@ -1601,10 +1725,13 @@ function orbitPage(command) {
       scrollY,
       revision,
       elements,
+      direction,
     ]),
   );
   if (command.fingerprint && command.fingerprint !== fingerprint)
     return { code: "stale" };
+  if (command.indicatorProbe && !command.action)
+    return { fingerprint, direction };
   if (command.probe) {
     const pending = state.pending;
     // Navigation is verified separately by the controller against the actual
@@ -1622,7 +1749,9 @@ function orbitPage(command) {
       });
       if (change) {
         result.element = change.id;
-        result.sample = digest(change.id + change.value + change.box);
+        result.sample = digest(
+          change.id + change.value + change.box + change.reportNode,
+        );
       } else if (pending.removed && !controls.has(pending.removed)) {
         result.removed = pending.removed;
         result.sample = digest("removed:" + pending.removed);
@@ -1674,6 +1803,164 @@ function orbitPage(command) {
 
   // Validate and act synchronously in this single JS turn. No untrusted
   // selector or document script is ever evaluated from a model response.
+  function searchForm(form) {
+    // Only the private Playwright controller requests this evidence. Never
+    // construct FormData: that would dispatch a page-controlled formdata event.
+    if (!form || document.characterSet !== "UTF-8") return;
+    const attr = (key) => Element.prototype.getAttribute.call(form, key);
+    if (
+      attr("method")?.toLowerCase() !== "get" ||
+      !attr("action") ||
+      !scoped(attr("action")) ||
+      (attr("target") || baseTarget || "_self").toLowerCase() !== "_self" ||
+      (attr("enctype") || "application/x-www-form-urlencoded").toLowerCase() !==
+        "application/x-www-form-urlencoded" ||
+      (attr("accept-charset") || "utf-8").toLowerCase() !== "utf-8"
+    )
+      return;
+    const endpoint = new URL(attr("action"), document.baseURI).href;
+    if (/[?#]/.test(endpoint) || endpoint.length > 2048) return;
+    // form.elements omits image submitters. A second possible submission
+    // control makes the form ambiguous even when that control is hidden.
+    if (
+      Element.prototype.querySelector.call(form, 'input[type="image" i]') ||
+      Array.from(document.querySelectorAll('input[type="image" i][form]')).some(
+        (image) => image.form === form,
+      )
+    )
+      return;
+    // Read the native collection even if a named control shadows form.elements.
+    const controls = Reflect.get(HTMLFormElement.prototype, "elements", form);
+    if (controls.length > 6) return;
+    const fields = Array.from(controls).filter(
+      (node) => !(node instanceof HTMLFieldSetElement),
+    );
+    const [input, submit] = fields;
+    const safeName = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
+    if (
+      fields.length > 2 ||
+      !(input instanceof HTMLInputElement) ||
+      !safeName.test(input.name) ||
+      !(
+        input.type === "search" ||
+        (input.type === "text" &&
+          (input.getAttribute("role") === "searchbox" ||
+            input.closest('search,form[role="search"]') ||
+            /\bsearch\b/i.test(
+              input.placeholder || input.getAttribute("aria-label") || "",
+            )))
+      ) ||
+      input.hasAttribute("dirname") ||
+      input.readOnly ||
+      (submit &&
+        (!(
+          submit instanceof HTMLButtonElement ||
+          submit instanceof HTMLInputElement
+        ) ||
+          submit.type !== "submit" ||
+          (submit.name &&
+            (!(submit instanceof HTMLButtonElement) ||
+              submit.value !== "" ||
+              !safeName.test(submit.name) ||
+              submit.name === input.name))))
+    )
+      return;
+    const ids = [];
+    for (const field of fields) {
+      const row = rows.find(({ el }) => el === field);
+      if (
+        !row ||
+        row.hostPath.length ||
+        row.item.sensitive ||
+        row.item.write_restriction ||
+        incompleteBoxes.has(field) ||
+        field.closest("form") !== form ||
+        field.matches(
+          "[form],[formaction],[formmethod],[formtarget],[formenctype],[formnovalidate],:disabled,[aria-disabled=true i]",
+        )
+      )
+        return;
+      const box = row.item.bounds;
+      if (!hit(field, box.x + box.width / 2, box.y + box.height / 2)) return;
+      ids.push(row.item.id);
+    }
+    // The nonce binds the exact value and nodes without giving the controller
+    // the field contents. Only a previously verified type can issue a binding.
+    const binding = digest(
+      JSON.stringify([
+        state.nonce,
+        serialOf(form),
+        fields.map(serialOf),
+        endpoint,
+        input.name,
+        input.value,
+        submit?.name,
+        ids,
+      ]),
+    );
+    return {
+      binding,
+      endpoint,
+      name: input.name,
+      submit: submit?.name || "",
+      field: ids[0],
+      button: ids[1] || "",
+    };
+  }
+
+  function replacementHeading(scope, region, target) {
+    // A button can asynchronously exchange its entire panel for a nested
+    // report. Never admit independent subpanels while the controls survive,
+    // or infer an effect just from removal or a page-level announcement.
+    const old = scope.panel;
+    if (
+      !old ||
+      target?.isConnected ||
+      controls.has(old.button) ||
+      !region?.isConnected ||
+      region.parentElement !== old.parent.deref() ||
+      region.childElementCount !== 1 ||
+      old.children.some((ref) => ref.deref()?.isConnected)
+    )
+      return;
+    const report = region.firstElementChild;
+    if (
+      !report.matches("section,article") ||
+      report.matches("[role],[aria-live]") ||
+      report.closest(widget + "," + editing + ",[aria-busy=true i]") ||
+      report.childElementCount < 2 ||
+      report.childElementCount > 16
+    )
+      return;
+    // Only a fresh static report with a peer heading and visible paragraphs.
+    // The heading's own ID, never the parent, must survive privacy filtering.
+    const heading = report.firstElementChild;
+    for (const node of report.children) {
+      const row = rows.find((entry) => entry.el === node);
+      if (
+        node.tagName !== (node === heading ? old.tag : "P") ||
+        node.childElementCount ||
+        node.matches(
+          widget + "," + editing + ",[role],[aria-live],[aria-busy=true i]",
+        ) ||
+        !row ||
+        row.serial <= old.sequence ||
+        row.item.sensitive ||
+        !row.item.text ||
+        row.item.text !== directText(node) ||
+        (node === heading &&
+          digest(row.item.text.toLowerCase()) === old.caption) ||
+        incompleteBoxes.has(node) ||
+        !within(node.getBoundingClientRect(), viewport)
+      )
+        return;
+      const bounds = row.item.bounds;
+      if (!hit(node, bounds.x + bounds.width / 2, bounds.y + bounds.height / 2))
+        return;
+    }
+    return heading;
+  }
+
   function resultRows(scope) {
     const target = scope.target.deref();
     const region = scope.region?.deref();
@@ -1686,6 +1973,7 @@ function orbitPage(command) {
     )
       return null;
     const linked = scope.linked.map((ref) => ref.deref());
+    const replacement = replacementHeading(scope, region, target);
     const output = [];
     for (const { el: node, serial, item } of rows) {
       if (
@@ -1703,6 +1991,7 @@ function orbitPage(command) {
         !scope.explicit && node.matches("output,[role=status],[role=alert]");
       if (
         !direct &&
+        node !== replacement &&
         !(notice && (!scope.notices || scope.notices.has(serial))) &&
         !(scope.explicit
           ? linked.some((el) => el?.contains(node))
@@ -1728,6 +2017,7 @@ function orbitPage(command) {
         serial,
         value,
         notice,
+        reportNode: node === replacement ? serial : "",
         box: JSON.stringify(item.bounds),
       });
     }
@@ -1771,6 +2061,33 @@ function orbitPage(command) {
     pending.rows = new Map(initial.map((x) => [x.serial, x]));
     pending.values = new Set(initial.map((x) => x.value));
     pending.notices = new Set();
+    if (
+      action === "click" &&
+      el instanceof HTMLButtonElement &&
+      !form &&
+      !pending.explicit &&
+      tree === document &&
+      owner?.matches("section,article") &&
+      owner.parentElement &&
+      owner.childElementCount <= 32
+    ) {
+      const titles = rows.filter(
+        (row) =>
+          row.item.role === "heading" &&
+          row.item.text &&
+          row.el.closest(selector) === owner &&
+          pending.rows.has(row.serial),
+      );
+      if (titles.length === 1 && /^H[1-6]$/.test(titles[0].el.tagName))
+        pending.panel = {
+          tag: titles[0].el.tagName,
+          caption: digest(titles[0].item.text.toLowerCase()),
+          button: target.id,
+          sequence: state.sequence,
+          parent: new WeakRef(owner.parentElement),
+          children: Array.from(owner.children, (child) => new WeakRef(child)),
+        };
+    }
     // A geometry-only effect is meaningful only for an element whose style
     // or class the handler itself touched synchronously. Do not observe later
     // animation, or leave an observer active between CDP calls.
@@ -1857,6 +2174,68 @@ function orbitPage(command) {
     location.assign(url.href);
     return changed;
   }
+  // An explicit one-turn direction for an isolated document. Never redirect
+  // to the active field or the OS. No modifier, selection or default scroll.
+  if (action === "press" && target == null) {
+    const arrows = {
+      ArrowLeft: 37,
+      ArrowUp: 38,
+      ArrowRight: 39,
+      ArrowDown: 40,
+    };
+    if (
+      command.isolatedArrow !== true ||
+      !Object.hasOwn(arrows, value) ||
+      ![document.body, document.documentElement].includes(
+        document.activeElement,
+      ) ||
+      document.body.isContentEditable ||
+      document.designMode === "on" ||
+      document.querySelector(
+        "dialog[open],[role=dialog],[role=alertdialog],[aria-modal=true i]",
+      ) ||
+      expired()
+    )
+      return denied;
+    const send = (type) =>
+      document.dispatchEvent(
+        new KeyboardEvent(type, {
+          key: value,
+          code: value,
+          keyCode: arrows[value],
+          which: arrows[value],
+          composed: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    const before = [];
+    const paths = document.getElementsByTagNameNS(
+      "http://www.w3.org/2000/svg",
+      "path",
+    );
+    if (paths.length <= 96) {
+      for (const path of paths) {
+        const old = chevron(path);
+        if (old && old !== value) before.push(path);
+      }
+    }
+    if (expired()) return denied;
+    const handled = !send("keydown");
+    send("keyup");
+    if (handled && before.length) {
+      // Only synchronous changes to the same visible path count. Never
+      // match a later animation, a replacement node or an unchanged icon.
+      const matches = before.filter((path) => chevron(path) === value);
+      if (matches.length === 1) {
+        state.indicator = new WeakRef(matches[0]);
+        return { pageKey: true, changedIndicator: true };
+      }
+    }
+    // The browser consuming keydown is only one signal. The engine must
+    // independently establish a visible change on the same document.
+    return handled ? { pageKey: true } : { code: "uncertain" };
+  }
   if (!el) return denied;
   if (action === "highlight")
     return { highlight: elements.find((e) => e.id === target.id).bounds };
@@ -1879,9 +2258,14 @@ function orbitPage(command) {
     width: w,
     height: h,
   } = elements.find((e) => e.id === target.id).bounds;
-  const clientX = x + w / 2,
+  let clientX = x + w / 2,
     clientY = y + h / 2;
-  if (!hit(el, clientX, clientY)) return { code: "stale" };
+  if (!hit(el, clientX, clientY)) {
+    const line = action === "click" && wrappedLink(el, clientX, clientY);
+    if (!line) return { code: "stale" };
+    clientX = line.x + line.width / 2;
+    clientY = line.y + line.height / 2;
+  }
   const inner = el
     .getRootNode()
     .elementFromPoint(clientX, clientY)
@@ -1895,6 +2279,18 @@ function orbitPage(command) {
   if (writeRestriction(destination)) return denied;
   const labelled = el.closest("label")?.control;
   if (labelled && sensitive(labelled)) return denied;
+  if (typeof command.search === "string") {
+    const proof = searchForm(form);
+    if (
+      !proof ||
+      proof.binding !== command.search ||
+      !(
+        (action === "click" && target.id === proof.button) ||
+        (action === "press" && value === "Enter" && target.id === proof.field)
+      )
+    )
+      return denied;
+  }
 
   if (expired()) return { code: "lost" };
   switch (action) {
@@ -1934,6 +2330,10 @@ function orbitPage(command) {
       } else if (el.isContentEditable && !el.children.length) {
         el.textContent = value;
       } else return denied;
+      // Seal the typed field before page handlers can swap its form or
+      // destination. Keep the proof only on verified input.
+      const proof =
+        command.search === true && value.trim() ? searchForm(form) : null;
       el.dispatchEvent(
         new InputEvent("input", {
           bubbles: true,
@@ -1942,21 +2342,42 @@ function orbitPage(command) {
         }),
       );
       el.dispatchEvent(new Event("change", { bubbles: true }));
-      return (el.isContentEditable ? el.textContent : el.value) === value &&
-        el.isConnected
-        ? ok
-        : { code: "uncertain" };
+      if (
+        (el.isContentEditable ? el.textContent : el.value) !== value ||
+        !el.isConnected
+      )
+        return { code: "uncertain" };
+      if (proof?.field === target.id) return { ...ok, search: proof };
+      return ok;
     }
     case "select": {
-      if (!(el instanceof HTMLSelectElement)) return denied;
+      if (
+        !(el instanceof HTMLSelectElement) ||
+        el.multiple ||
+        typeof value !== "string"
+      )
+        return denied;
+      // A value is not a unique option identifier. Match before filtering
+      // disabled options so an ambiguous request never picks the other row.
       const options = [...el.options].filter(
-        (o) => !o.disabled && (o.value === value || o.text === value),
+        (o) => o.value === value || o.label === value,
       );
       if (options.length !== 1) return denied;
-      el.value = options[0].value;
+      const chosen = options[0];
+      if (
+        chosen.closest(
+          ":disabled,[hidden],[aria-hidden=true i],[aria-disabled=true i]",
+        )
+      )
+        return denied;
+      el.selectedIndex = chosen.index;
       el.dispatchEvent(new Event("input", { bubbles: true }));
       el.dispatchEvent(new Event("change", { bubbles: true }));
-      return options[0].selected && el.isConnected ? ok : { code: "uncertain" };
+      return el.isConnected &&
+        el.selectedOptions[0] === chosen &&
+        (chosen.value === value || chosen.label === value)
+        ? ok
+        : { code: "uncertain" };
     }
     case "press": {
       if (value === "Enter" && form && el instanceof HTMLInputElement)

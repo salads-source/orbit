@@ -6,9 +6,11 @@ import asyncio
 import time
 from collections.abc import Callable
 from contextlib import suppress
+from dataclasses import dataclass
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote_plus, urlsplit
 from uuid import uuid4
 
 from playwright.async_api import (
@@ -29,7 +31,15 @@ from playwright.async_api import (
 )
 from pydantic import AnyHttpUrl
 
-from orbit.contracts import Action, BrowserReceipt, RawView, Receipt, Stale, TargetLost
+from orbit.contracts import (
+    Action,
+    BrowserReceipt,
+    IndicatorReceipt,
+    RawView,
+    Receipt,
+    Stale,
+    TargetLost,
+)
 
 from .wire import CAPABILITIES, DEMO, web_origin, www_alias
 
@@ -43,6 +53,65 @@ _FILES = {
 }
 _JSON = dict[str, Any]
 _REDIRECTS = frozenset({301, 302, 303, 307, 308})
+_EFFECT_SECONDS = 3.2
+_NAVIGATION_SECONDS = 9.5
+
+
+def _digest(url: str) -> bytes:
+    return sha256(url.encode()).digest()
+
+
+@dataclass(slots=True)
+class _Navigation:
+    """Ephemeral main-frame evidence scoped to one link or direct navigation."""
+
+    generation: int
+    reason: str
+    requested: bytes | None = None
+    loaded: bool = False
+    rejected: bool = False
+
+
+@dataclass(slots=True)
+class _Search:
+    """Single-use evidence from an explicitly typed field. No URL or query retained."""
+
+    generation: int
+    binding: str
+    field: str
+    button: str
+    enter: bytes
+    click: bytes
+    expected: bytes = b""
+    requested: bool = False
+    routed: bool = False
+    loaded: bool = False
+
+    @classmethod
+    def typed(cls, generation: int, value: str, proof: _JSON) -> _Search:
+        # HTML's UTF-8 form encoding differs from quote_plus for star and tilde.
+        encoded = quote_plus(value, safe="*").replace("~", "%7E")
+        url = proof["endpoint"] + "?" + proof["name"] + "=" + encoded
+        suffix = "&" + proof["submit"] + "=" if proof["submit"] else ""
+        return cls(
+            generation,
+            proof["binding"],
+            proof["field"],
+            proof["button"],
+            _digest(url),
+            _digest(url + suffix),
+        )
+
+    def begin(self, action: Action, generation: int) -> bool:
+        if not action.target or generation != self.generation:
+            return False
+        if action.action == "click" and action.target.id == self.button:
+            self.expected = self.click
+        elif (
+            action.action == "press" and action.value == "Enter" and action.target.id == self.field
+        ):
+            self.expected = self.enter
+        return bool(self.expected)
 
 
 class PlaywrightBackend:
@@ -77,9 +146,13 @@ class PlaywrightBackend:
         self._cdp: CDPSession | None = None
         self._execution_context = 0
         self._generation = 0
-        self._document: tuple[str, str] | None = None
+        self._document: tuple[str, bytes] | None = None
+        self._navigation: _Navigation | None = None
+        self._typed: _Search | None = None
+        self._submission: _Search | None = None
         self._navigations = 0
         self._sampled_navigations = 0
+        self._loaded_navigation = -1
         self._world = "orbit-" + uuid4().hex
         self._signal = "orbit_" + uuid4().hex
         self._lock = asyncio.Lock()
@@ -120,6 +193,18 @@ class PlaywrightBackend:
             if request.is_navigation_request() and not embedded:
                 self._invalidate("Navigation left the authorised website.")
             await route.abort()
+        elif (search := self._submission) and request.is_navigation_request() and not embedded:
+            if (
+                not search.requested
+                or search.routed
+                or request.method != "GET"
+                or _digest(request.url) != search.expected
+            ):
+                self._invalidate("The search request changed before navigation.")
+                await route.abort()
+                return
+            search.routed = True
+            await route.continue_()
         elif self._demo:
             name = urlsplit(request.url).path.removeprefix("/") or "index.html"
             if name not in _FILES:
@@ -157,6 +242,62 @@ class PlaywrightBackend:
             self._initial_alias = None
             if not self._allowed(frame.url):
                 self._invalidate("Navigation left the authorised website.")
+
+    def _loaded(self, page: Page) -> None:
+        if page == self._page:
+            self._loaded_navigation = self._navigations
+
+    def _requested(self, packet: _JSON) -> None:
+        if packet.get("frameId") != self._opening_frame:
+            return
+        url = packet.get("url")
+        if navigation := self._navigation:
+            if (
+                navigation.requested
+                or packet.get("reason") != navigation.reason
+                or packet.get("disposition") != "currentTab"
+                or not isinstance(url, str)
+                or not self._allowed(url)
+            ):
+                navigation.rejected = True
+            else:
+                navigation.requested = _digest(url)
+            return
+        search = self._submission
+        if not search:
+            return
+        if (
+            search.requested
+            or packet.get("reason") != "formSubmissionGet"
+            or packet.get("disposition") != "currentTab"
+            or not isinstance(url, str)
+            or _digest(url) != search.expected
+        ):
+            self._invalidate("The authorised search destination changed.")
+            return
+        search.requested = True
+
+    def _document_response(self, response: Response) -> None:
+        navigation = self._navigation
+        if not navigation or not response.request.is_navigation_request():
+            return
+        try:
+            if not self._page or response.frame != self._page.main_frame:
+                return
+        except Error:
+            navigation.rejected = True
+            return
+        if (
+            navigation.loaded
+            or not response.ok
+            or response.status in (204, 205)
+            or response.request.method != "GET"
+            or response.request.redirected_from is not None
+            or _digest(response.url) != navigation.requested
+        ):
+            navigation.rejected = True
+            return
+        navigation.loaded = True
 
     def _allow_response(self, packet: _JSON) -> bool:
         """Chromium follows 3xx responses without a second Playwright route callback."""
@@ -229,6 +370,22 @@ class PlaywrightBackend:
         # A real response (including a redirect) or ambiguous frame identity
         # must never get this exception. We still fail the network request.
         frame = packet.get("frameId")
+        search = self._submission
+        if search and frame == self._opening_frame and packet.get("resourceType") == "Document":
+            # A redirect may never pass through the route callback a second time.
+            # Require this precise GET to have a successful direct response.
+            allow = (
+                allow
+                and search.routed
+                and not search.loaded
+                and not packet.get("redirectedRequestId")
+                and packet["request"].get("method") == "GET"
+                and _digest(packet["request"]["url"]) == search.expected
+                and 200 <= packet["responseStatusCode"] < 300
+            )
+            search.loaded = allow
+            if not allow:
+                self._invalidate("The search was redirected or did not load successfully.")
         failed_embed = (
             bool(self._opening_frame)
             and isinstance(frame, str)
@@ -288,6 +445,8 @@ class PlaywrightBackend:
             page.on("dialog", self._dialog)
             page.on("download", self._download)
             page.on("framenavigated", self._navigated)
+            page.on("response", self._document_response)
+            page.on("load", self._loaded)
             page.on("close", lambda _: self._invalidate("The browser page closed."))
             page.on("crash", lambda _: self._invalidate("The browser page stopped."))
             self._browser.on(
@@ -300,9 +459,10 @@ class PlaywrightBackend:
                 "Runtime.addBinding", {"name": self._signal, "executionContextName": self._world}
             )
             await cdp.send("Page.enable")
+            frame = (await cdp.send("Page.getFrameTree"))["frameTree"]["frame"]
+            self._opening_frame = frame["id"]
+            cdp.on("Page.frameRequestedNavigation", self._requested)
             if not self._demo:
-                frame = (await cdp.send("Page.getFrameTree"))["frameTree"]["frame"]
-                self._opening_frame = frame["id"]
                 cdp.on("Fetch.requestPaused", self._paused_response)
                 await cdp.send(
                     "Fetch.enable",
@@ -351,7 +511,9 @@ class PlaywrightBackend:
         page.on("requestfinished", end)
         page.on("requestfailed", end)
         try:
-            response = await page.goto(self._url, wait_until="domcontentloaded")
+            # Allow a cold, script-heavy initial document more time than a
+            # normal interaction. Do not retry navigation or relax the scope.
+            response = await page.goto(self._url, wait_until="domcontentloaded", timeout=15_000)
             self._initial_alias = None
             deadline = time.monotonic() + 1.25
             while not self._lost and not self._closed and (left := deadline - time.monotonic()) > 0:
@@ -384,8 +546,20 @@ class PlaywrightBackend:
         if not self._allowed(frame["url"]) or frame.get("unreachableUrl"):
             self._invalidate("The browser left the original website.")
             self._check()
-        key = frame["loaderId"], frame["url"] + frame.get("urlFragment", "")
+        key = frame["loaderId"], _digest(frame["url"] + frame.get("urlFragment", ""))
         changes = self._navigations - self._sampled_navigations
+        request = self._navigation or self._submission
+        if (
+            self._document
+            and request
+            and request.requested
+            and self._generation == request.generation
+            and changes <= 1
+            and (key[0] != self._document[0]) != bool(changes)
+        ):
+            # The CDP loader and Playwright commit event can race. Defer the
+            # generation update until they agree. Never merge multiple events.
+            raise Stale("Waiting for a matching document commit.")
         if changes or key != self._document:
             self._generation += max(changes, 1)
             self._document = key
@@ -401,6 +575,8 @@ class PlaywrightBackend:
         inspect_ax: bool = False,
         ax_roles: dict[str, str] | None = None,
         probe: str | None = None,
+        arrow_deadline: float | None = None,
+        indicator_probe: bool = False,
     ) -> _JSON:
         frame_id = await self._frame()
         if generation is not None and self._generation != generation:
@@ -411,16 +587,30 @@ class PlaywrightBackend:
         if self._sampled_navigations != self._navigations:
             raise Stale("Document navigation invalidated this plan.")
         self._execution_context = context["executionContextId"]
+        # Carry only the remaining time to the renderer. Waiting for the
+        # target lock or a CDP context cannot refresh a gesture's lifetime.
+        lifetime = 1000
+        if arrow_deadline is not None:
+            lifetime = min(lifetime, int((arrow_deadline - time.monotonic()) * 1000))
+            if lifetime <= 0:
+                return {"code": "denied"}
         value = {
             "origin": self._origin,
             "fixture": self._demo,
             "signal": self._signal,
             "action": action.model_dump() if action else None,
             "fingerprint": fingerprint,
-            "deadline": int(time.time() * 1000) + 1000,
+            "deadline": int(time.time() * 1000) + lifetime,
+            "isolatedArrow": arrow_deadline is not None,
+            "indicatorProbe": indicator_probe,
             "inspectAX": inspect_ax,
             "axRoles": ax_roles,
             "probe": probe,
+            "search": (
+                self._submission.binding
+                if action and self._submission
+                else bool(action and action.action == "type" and not self._demo)
+            ),
         }
         try:
             reply = await self._call(
@@ -540,12 +730,57 @@ class PlaywrightBackend:
     async def observe(self) -> RawView:
         async with self._lock:
             await self._open()
-            for _ in range(8):
+            for attempt in range(8):
                 try:
+                    # A page can legitimately redraw faster than a screenshot
+                    # round trip. On the last attempt take a fresh DOM read in
+                    # one turn, withholding unpaired pixels and AX annotations.
+                    if attempt == 7:
+                        return await self._observe(False, inspect_ax=False)
                     return await self._observe(self.capture_image)
                 except Stale:
                     await asyncio.sleep(0.06)
             raise Stale("Waiting for the page to settle.")
+
+    async def execute_arrow(
+        self, action: Action, generation: int, fingerprint: str, deadline: float
+    ) -> Receipt:
+        async with self._lock:
+            self._check()
+            if (
+                self.target != "web"
+                or self._demo
+                or not self._cdp
+                or action.action != "press"
+                or action.target is not None
+                or action.value not in {"ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"}
+                or not 0 < deadline - time.monotonic() <= 2.0
+            ):
+                return Receipt(verified="FAILED", detail="No current direction for this page.")
+            self._typed = None
+            raw = await self._page_command(action, generation, fingerprint, arrow_deadline=deadline)
+            if raw.get("pageKey") is True:
+                # An independent filtered read must still show a change on
+                # this document. Never repeat the key if evidence is missing.
+                await asyncio.sleep(0.18)
+                if raw.get("changedIndicator") is True:
+                    proof = await self._page_command(generation=generation, indicator_probe=True)
+                    if (
+                        proof.get("direction") == action.value
+                        and proof.get("fingerprint") != fingerprint
+                    ):
+                        return IndicatorReceipt(
+                            verified="VERIFIED",
+                            detail="The visible direction indicator changed to match the key.",
+                            generation=generation,
+                            fingerprint=proof["fingerprint"],
+                            key=proof["direction"],
+                        )
+                    return Receipt(verified="INCONCLUSIVE", detail="The direction did not persist.")
+                return Receipt(verified="VERIFIED", detail="Page handled the arrow key.")
+            if raw.get("code") == "denied":
+                return Receipt(verified="FAILED", detail="The page cannot accept this direction.")
+            return Receipt(verified="INCONCLUSIVE", detail="The page did not confirm key handling.")
 
     async def execute(self, action: Action, generation: int, fingerprint: str) -> Receipt:
         async with self._lock:
@@ -558,46 +793,66 @@ class PlaywrightBackend:
                 return Receipt(
                     verified="FAILED", detail="Unsupported browser operation or destination."
                 )
-            raw = await self._page_command(action, generation, fingerprint)
-            if raw.get("code") == "denied":
-                return Receipt(
-                    verified="FAILED", detail="Browser control or destination is restricted."
+            prior, self._typed = self._typed, None
+            if prior and prior.begin(action, generation):
+                self._submission = prior
+            elif action.action in {"click", "navigate"}:
+                # Subscribe before dispatch: a fast response can precede the
+                # return of Runtime.callFunctionOn.
+                self._navigation = _Navigation(
+                    generation, "anchorClick" if action.action == "click" else "scriptInitiated"
                 )
-            if raw.get("highlight"):
-                await self._call("DOM.enable")
-                await self._call("Overlay.enable")
-                await self._call(
-                    "Overlay.highlightRect",
-                    {
-                        **raw["highlight"],
-                        "color": {"r": 49, "g": 122, "b": 220, "a": 0.18},
-                        "outlineColor": {"r": 49, "g": 122, "b": 220, "a": 1},
-                    },
-                )
-                try:
-                    await asyncio.sleep(0.65)
-                finally:
-                    await self._call("Overlay.hideHighlight")
-                if self._sampled_navigations == self._navigations:
-                    return Receipt(verified="VERIFIED", detail="Highlighted the assigned element.")
-            if raw.get("verified") and self._sampled_navigations == self._navigations:
-                return Receipt(
-                    verified="VERIFIED", detail="Browser state matched the requested operation."
-                )
-            if raw.get("accepted"):
-                result = await self._verify_effect(action, generation, raw)
-                if result:
-                    return result
-            return Receipt(
-                verified="INCONCLUSIVE",
-                detail="Browser effect is uncertain. Inspect before retrying.",
-            )
+            try:
+                return await self._dispatch(action, generation, fingerprint)
+            finally:
+                self._submission = None
+                self._navigation = None
 
-    def _destination(self, action: Action, effect: _JSON) -> str | None:
+    async def _dispatch(self, action: Action, generation: int, fingerprint: str) -> Receipt:
+        raw = await self._page_command(action, generation, fingerprint)
+        if raw.get("code") == "denied":
+            return Receipt(
+                verified="FAILED", detail="Browser control or destination is restricted."
+            )
+        if raw.get("highlight"):
+            await self._call("DOM.enable")
+            await self._call("Overlay.enable")
+            await self._call(
+                "Overlay.highlightRect",
+                {
+                    **raw["highlight"],
+                    "color": {"r": 49, "g": 122, "b": 220, "a": 0.18},
+                    "outlineColor": {"r": 49, "g": 122, "b": 220, "a": 1},
+                },
+            )
+            try:
+                await asyncio.sleep(0.65)
+            finally:
+                await self._call("Overlay.hideHighlight")
+            if self._sampled_navigations == self._navigations:
+                return Receipt(verified="VERIFIED", detail="Highlighted the assigned element.")
+        if raw.get("verified") and self._sampled_navigations == self._navigations:
+            if action.action == "type" and action.value and raw.get("search"):
+                self._typed = _Search.typed(generation, action.value, raw["search"])
+            return Receipt(
+                verified="VERIFIED", detail="Browser state matched the requested operation."
+            )
+        if raw.get("accepted"):
+            result = await self._verify_effect(action, generation, raw)
+            if result:
+                return result
+        return Receipt(
+            verified="INCONCLUSIVE",
+            detail="Browser effect is uncertain. Inspect before retrying.",
+        )
+
+    def _destination(self, action: Action, effect: _JSON) -> bytes | None:
         """A pre-dispatch destination is local evidence, never part of a receipt."""
         try:
             if action.action == "navigate" and action.value:
-                return str(AnyHttpUrl(action.value))
+                return _digest(str(AnyHttpUrl(action.value)))
+            if self._submission:
+                return self._submission.expected
             link = effect.get("navigation")
             if (
                 action.action == "click"
@@ -607,7 +862,7 @@ class PlaywrightBackend:
                 and self._allowed(link)
                 and str(AnyHttpUrl(link)) == link
             ):
-                return link
+                return _digest(link)
         except ValueError:
             pass
         return None
@@ -621,10 +876,30 @@ class PlaywrightBackend:
         if action.action != "navigate" and not ticket:
             return None
         destination = self._destination(action, effect)
+        navigation = self._navigation
+        request = navigation or self._submission
+        started = asyncio.get_running_loop().time()
+        extended = False
+        previous: str | None = None
+        attempt = 0
         try:
-            async with asyncio.timeout(3.2):
-                for attempt in range(18):
+            async with asyncio.timeout_at(started + _EFFECT_SECONDS) as budget:
+                while True:
                     await asyncio.sleep(min(0.07 + 0.04 * attempt, 0.23))
+                    attempt += 1
+                    self._check()
+                    if navigation and (
+                        navigation.rejected
+                        or (navigation.requested and navigation.requested != destination)
+                    ):
+                        return None
+                    pending = bool(request and request.requested)
+                    if destination and pending and not extended:
+                        # Extend once, from dispatch time, only for a real,
+                        # matching document request. No renderer-controlled
+                        # activity can reset this deadline or replay the write.
+                        budget.reschedule(started + _NAVIGATION_SECONDS)
+                        extended = True
                     try:
                         # Check the frame before inspecting a replacement page.
                         # A generation bump by itself never proves a click.
@@ -635,17 +910,37 @@ class PlaywrightBackend:
                             or not destination
                             or not self._document
                             or self._document[1] != destination
+                            or not pending
                         ):
                             return None
+                        if (pending or self._submission) and not navigated:
+                            continue
+                        if navigated and (
+                            self._loaded_navigation != self._sampled_navigations
+                            or not request
+                            or not request.loaded
+                        ):
+                            continue
                         sample = await self._page_command(
                             generation=self._generation, probe=ticket or "navigation"
                         )
                     except Stale:
+                        previous = None
                         continue
                     if self._sampled_navigations != self._navigations:
                         continue
+                    if navigation and (
+                        navigation.rejected or (navigation.requested and not navigated)
+                    ):
+                        continue
                     control = sample.get("element") or sample.get("removed")
                     if navigated:
+                        # DOMContentLoaded can precede stylesheets. Require
+                        # two matching post-load reads, so a delayed layout
+                        # change cannot immediately invalidate this receipt.
+                        if previous != sample["fingerprint"]:
+                            previous = sample["fingerprint"]
+                            continue
                         control = None
                     elif not control or not ticket:
                         continue
@@ -663,8 +958,15 @@ class PlaywrightBackend:
 
     async def close(self) -> None:
         self._closed = True
-        if self._cdp and not self._demo:
-            self._cdp.remove_listener("Fetch.requestPaused", self._paused_response)
+        self._typed = self._submission = None
+        self._navigation = None
+        if self._page:
+            self._page.remove_listener("response", self._document_response)
+            self._page.remove_listener("load", self._loaded)
+        if self._cdp:
+            self._cdp.remove_listener("Page.frameRequestedNavigation", self._requested)
+            if not self._demo:
+                self._cdp.remove_listener("Fetch.requestPaused", self._paused_response)
         context, self._context = self._context, None
         browser, self._browser = self._browser, None
         driver, self._playwright = self._playwright, None

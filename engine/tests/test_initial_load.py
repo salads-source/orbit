@@ -34,6 +34,7 @@ class Synthetic:
 
     async def goto(self, url: str, **kwargs: Any) -> None:
         assert kwargs["wait_until"] == "domcontentloaded"
+        assert kwargs["timeout"] == 15_000
         self.fire("request", self.pending)
         self.fire("request", Exchange("image"))
         self.visited.set()
