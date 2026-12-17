@@ -37,7 +37,17 @@ LOCAL = {
     "10-rehearsal.mp4": "rehearsals",
 }
 VOICE = "05-2048-voice.mp4"
-KINDS = {"model", "mixed", "hybrid", "tracking", "speech", "script", "local", "manual"}
+KINDS = {
+    "model",
+    "restricted",
+    "mixed",
+    "hybrid",
+    "tracking",
+    "speech",
+    "script",
+    "local",
+    "manual",
+}
 SOURCES = {
     "model",
     "ordered_model",
@@ -60,28 +70,28 @@ SHELF = "The test allowed two specific links and one field edit. It blocked sear
 NOTES = {
     "01-gutenberg-search.mp4": (
         "4c55534380bb",
-        "model",
+        "restricted",
         "Luna located the search controls and read the first result.",
         "The test supplied the title, approved only the exact search and asked for the author.",
         "The results opened for “Treasure Island”. Luna identified Robert Louis Stevenson.",
     ),
     "02-todo.mp4": (
         "e2bb3c700eb3",
-        "model",
+        "restricted",
         "Luna found the input and proposed each entry and Enter key.",
         "The test supplied both task names and approved only those four actions in order.",
         "Both tasks appeared in the requested order and stayed active.",
     ),
     "03-selenium-form.mp4": (
         "65cb1e3b2b47",
-        "model",
+        "restricted",
         "Luna chose the matching controls and the order of edits.",
         "The test allowed only the specified text and menu option. It blocked submission.",
         "The form showed “Atlas 589” and “Two” and stayed open.",
     ),
     "04-travel-catalogue.mp4": (
         "ee9662d460a6",
-        "model",
+        "restricted",
         "Luna matched the requested category and book to the links on each page.",
         "The test named both destinations and approved only those links in order.",
         "The Travel category led to the product page for “See America”.",
@@ -131,22 +141,22 @@ NOTES = {
     ),
     "11-shelf-unconfirmed.mp4": (
         "c569a32fc6e2",
-        "model",
+        "restricted",
         "Luna selected the two category links named in the task.",
         SHELF,
-        "Orbit sent the Adventure click but could not verify the navigation. It stopped before typing. "
+        "Orbit attempted the Adventure click but could not verify the navigation. It stopped before typing. "
         "Clip 13 shows a separate successful run.",
     ),
     "12-documentation.mp4": (
         "b5262547db0f",
-        "model",
+        "restricted",
         "Luna matched the chapter links and read the language menu.",
         "The test allowed the two named links in order and asked which language was selected.",
         "The first chapter opened. Luna identified English as the selected language.",
     ),
     "13-shelf-verified.mp4": (
         "fb47dfd23cb9",
-        "model",
+        "restricted",
         "Luna chose the requested links and search field, then read the selected sort order.",
         SHELF + " It then asked for the sort order.",
         "This rerun reached Adventure, left “Treasure Island” in the field and confirmed Popularity.",
@@ -178,14 +188,14 @@ NOTES = {
     ),
     "17-visit-order.mp4": (
         "6bf23fe5c4db",
-        "model",
+        "restricted",
         "Luna selected two rooms from three labels already listed in ascending order.",
         ROOMS,
         "Rooms 122 and 847 appeared in order as active tasks.",
     ),
     "18-font-change.mp4": (
         "3e3d0f6295f8",
-        "model",
+        "restricted",
         "Luna proposed the checkbox click. Orbit detected a change before it could act.",
         "The test approved that first proposal. A separate check reproduced a late font change "
         "that moved the controls.",
@@ -194,7 +204,7 @@ NOTES = {
     ),
     "19-book-clue.mp4": (
         "0fdbdbfa75d9",
-        "model",
+        "restricted",
         "Luna proposed the matching title from the first row after receiving a repeated-word clue.",
         MYSTERY,
         "The details page showed “In a Dark, Dark Wood”. Luna reported 18 copies available.",
@@ -209,7 +219,7 @@ NOTES = {
     ),
     "21-native-pickup.mp4": (
         "55ae53fd400e",
-        "model",
+        "restricted",
         "Luna proposed the correct time at Park from five slots.",
         "The test required one exact code, then Show times, then a slot. A wrong slot was allowed. "
         "It used offscreen AppKit controls directly, without cross-app Accessibility.",
@@ -217,14 +227,14 @@ NOTES = {
     ),
     "22-ordered-tasks.mp4": (
         "ef2956b8d8d3",
-        "model",
+        "restricted",
         "Luna proposed the two lowest of three shuffled room numbers in ascending order.",
         ROOMS,
         "Rooms 730 and 797 appeared in order as active tasks.",
     ),
     "23-dynamic-form.mp4": (
         "982b9f1e8f9e",
-        "model",
+        "restricted",
         "Luna proposed each form edit and read the new button label.",
         "The test required the checkbox, Enable and the specified text in order. "
         "It then asked which label replaced Enable.",
@@ -232,7 +242,7 @@ NOTES = {
     ),
     "24-book-and-stock.mp4": (
         "562b63237569",
-        "model",
+        "restricted",
         "Luna repeated the title search from clip 19 on a fresh page.",
         MYSTERY,
         "The same book opened. Luna again reported 18 copies available.",
@@ -259,7 +269,7 @@ def reviewed(name: str, trial: dict) -> dict | None:
     digest, kind, decision, limits, result = NOTES[name]
     if summary_id(trial) != digest:
         return None
-    if kind in {"model", "hybrid"}:
+    if kind in {"model", "restricted", "hybrid"}:
         limits += " Luna received filtered text only."
     return dict(kind=kind, decision=decision, limits=limits, result=result)
 
@@ -334,6 +344,11 @@ def main() -> None:
     parser.add_argument(
         "--output", type=Path, default=OUTPUT, help="Directory containing MP4 files"
     )
+    parser.add_argument(
+        "--refresh-reviewed",
+        action="store_true",
+        help="Refresh notes only on audited takes whose summaries and input logs still match",
+    )
     args = parser.parse_args()
     page = args.output / "index.html"
     catalogue = {}
@@ -367,7 +382,9 @@ def main() -> None:
             parser.error("Each recording must be a local MP4 basename in the output folder")
         if type(trial.get("passed")) is not bool:
             parser.error("Each recording requires a boolean test verdict")
-        if "evidence" in trial:
+        if args.refresh_reviewed and (note := reviewed(name, trial)):
+            trial["evidence"] = note
+        elif "evidence" in trial:
             trial["evidence"] = evidence(trial["evidence"])
         elif note := reviewed(name, trial):
             trial["evidence"] = note

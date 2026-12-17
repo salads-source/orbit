@@ -253,7 +253,7 @@ struct Replay {
             detail = "Recorded page frames   ·   Generated speech   ·   Test driver chose the directions"
         } else if !events.isEmpty && events.allSatisfy({ $0.verb == .press }) {
             detail =
-                "Recorded page frames   ·   Verified key dispatches   ·   See gallery for decision source"
+                "Recorded page frames   ·   Key attempts   ·   See gallery for decision source"
         } else {
             detail =
                 "Recorded page frames   ·   Dispatch targets outlined   ·   Approvals by the test harness"

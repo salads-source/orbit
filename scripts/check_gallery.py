@@ -60,6 +60,15 @@ def check(page: Page) -> None:
         if trial.get("evidence"):
             assert page.locator("#decision").text_content() == trial["evidence"]["decision"]
             assert page.locator("#method").text_content() == trial["evidence"]["limits"]
+            if trial["evidence"]["kind"] == "restricted":
+                assert page.locator("#source").text_content() == "Constrained model proposals"
+        scope = page.locator("#scope").inner_text().lower()
+        if not trial["steps"]:
+            assert "no input" in scope
+        elif not any("source" in step for step in trial["steps"]):
+            assert "as a whole" in scope
+        else:
+            assert "individual sources" in scope
         duration = clip.evaluate("el => el.duration")
         assert abs(duration - trial["duration"]) < 0.15, name
         for step, item in enumerate(trial["steps"]):
@@ -102,6 +111,19 @@ def check(page: Page) -> None:
                 width,
                 category,
             )
+            controller = page.locator("#controller")
+            for source in {t["evidence"]["kind"] for t in catalogue.values() if "evidence" in t}:
+                count = sum(
+                    predicate(t) and t.get("evidence", {}).get("kind") == source
+                    for t in catalogue.values()
+                )
+                if not count:
+                    assert controller.locator(f'option[value="{source}"]').is_disabled()
+                    continue
+                controller.select_option(source)
+                assert page.locator("#list button:visible").count() == count
+                assert page.locator("#list button[aria-current]:visible").count() == 1
+            controller.select_option("any")
     assert not errors, errors
     print(
         f"{len(catalogue)} media files decoded, {seeks} timestamps checked, four widths, no external requests."

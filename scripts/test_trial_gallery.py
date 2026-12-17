@@ -85,3 +85,11 @@ class TrialEvidence(unittest.TestCase):
         for _, kind, decision, limits, result in gallery.NOTES.values():
             self.assertIn(kind, gallery.KINDS)
             self.assertTrue(decision and limits and result)
+
+    def test_controlled_model_proposals_are_distinct_from_outcome_tests(self):
+        audited = {int(name[:2]): note[1] for name, note in gallery.NOTES.items()}
+        self.assertEqual({i for i, kind in audited.items() if kind == "model"}, set(range(6, 11)))
+        self.assertEqual(
+            {i for i, kind in audited.items() if kind == "restricted"},
+            {1, 2, 3, 4, 11, 12, 13, 17, 18, 19, 21, 22, 23, 24},
+        )

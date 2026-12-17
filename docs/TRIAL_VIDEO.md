@@ -4,6 +4,19 @@ On the development Mac, run `open recordings/index.html` from the repository. Th
 
 ## What counts as model choice?
 
+Use **All decision sources** in the gallery to separate the first 26 attempts.
+
+| Label | Clips | Who chose the inputs |
+| --- | --- | --- |
+| Model choices | 06–10 | Luna could make wrong choices on the seeded local exercises. The grader checked the resulting records. The archive tag in 07 was fixed and 08 included a separate scripted question. |
+| Constrained model proposals | 01–04, 11–13, 17–19, 21–24 | Luna proposed actions. A test controller restricted acceptable targets, values or order. In 21 only the final slot had multiple permitted answers. |
+| Model for first key only | 20, 25 | One call to decide the opening direction. No key ran in 20. Local tracking handled the other nine keys in 25. |
+| Script + generated speech | 05, 14 | Test code chose what to say. Local Whisper transcribed it. |
+| Test script | 15, 26 | Game-specific test code or a sequence of user requests and local responses controlled the test. |
+| Local tracking | 16 | Fixed opening key followed by Orbit’s local tracker. |
+
+These 26 recordings contain 109 input attempts and 13 verified checkpoints. None of these rows originally logged the source of the proposal. Attribution for those clips comes from the controller code, per-clip logs and usage reports. Input timestamps are recorded at dispatch and cannot independently establish that the receiving app accepted a change.
+
 A paid call proves that the model was invoked. It says little about how much freedom it had. The strongest evidence comes from a single high-level goal where several controls can be used in different orders, wrong choices can actually run in a safe fixture, and an independent check grades the resulting state. In the public trials, test code vetoed proposals outside a narrow list of permitted controls. It never replaced a rejected model choice with the expected one. This is a narrower test of action selection.
 
 When the engine records the source of a proposal, new recordings can display it on that step. Older runs rely on the harness, journal and usage evidence at clip level. The 16 and 25 opening labels were corrected from that evidence. The captions for 20 and 25 were corrected to match the actual prompt. No page images, directions, timestamps or pass/fail outcomes changed. The old caption incorrectly described checking a score after every round.
@@ -109,7 +122,7 @@ Put the finished MP4 in `recordings/`, give it a new basename and use the take t
 }
 ```
 
-Use `model` for model decisions, `hybrid` for a model start followed by local control, `tracking` for a local tracker, `speech` for generated speech, `script` for a test script, `local` for other local automation or `manual` for a human operator. The index labels a new recording with no review as **Source unknown**. The `passed` boolean in the take determines its verdict independently of the note.
+Use `model` for model choices graded by outcome, `restricted` for model proposals limited to expected steps or answers, `mixed` for a scripted workflow with some model decisions, `hybrid` for a model start followed by local control, `tracking` for a local tracker, `speech` for generated speech, `script` for a test script, `local` for other local automation or `manual` for a human operator. The index labels a new recording with no review as **Source unknown**. The `passed` boolean in the take determines its verdict independently of the note. Use `--refresh-reviewed` to reapply the audited captions to the original recordings. The name and summary digest must match.
 
 ```sh
 engine/.venv/bin/python -I -B scripts/trial_gallery.py --add "26-example.mp4=$TAKE_DIRECTORY"

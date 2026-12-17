@@ -445,9 +445,29 @@
         color: white;
         box-shadow: 0 1px 3px #0003;
       }
+      #controller {
+        display: block;
+        width: 100%;
+        max-width: 100%;
+        min-width: 0;
+        margin: 0 0 16px;
+        padding: 6px 8px;
+        font: inherit;
+        font-size: 13px;
+        border: 1px solid #39414c;
+        border-radius: 8px;
+        background: #151a20;
+        color: #dde6ee;
+        color-scheme: dark;
+      }
+      #scope {
+        margin-top: 8px;
+        font-size: 13px;
+        color: var(--hint);
+      }
       #list {
         overflow-y: auto;
-        max-height: calc(100vh - 210px);
+        max-height: calc(100vh - 259px);
         min-height: 230px;
         scroll-padding: 6px;
         scrollbar-color: #48515b transparent;
@@ -813,6 +833,7 @@
             <p id="goal"></p>
             <h3>Test setup and limits</h3>
             <p id="method"></p>
+            <p id="scope"></p>
             <a id="file" target="_blank" rel="noopener">
               Open MP4
               <svg aria-hidden="true"><use href="#external" /></svg>
@@ -864,6 +885,9 @@
             Failed
           </button>
         </div>
+        <select id="controller" aria-label="Filter by who chose the input">
+          <option value="any">All decision sources</option>
+        </select>
         <ol id="list"></ol>
         <div class="shortcuts">
           <span>
@@ -907,15 +931,26 @@
         close: "Close",
       };
       const sources = {
-        model: "Model decisions",
+        model: "Model choices",
+        restricted: "Constrained model proposals",
         mixed: "Model + local controls",
-        hybrid: "Model start",
+        hybrid: "Model for first key only",
         tracking: "Local tracking",
-        speech: "Generated speech",
+        speech: "Script + generated speech",
         script: "Test script",
         local: "Local automation",
         manual: "Human input",
       };
+      const controller = $("controller");
+      const sourceName = (t) =>
+        t.evidence?.kind === "hybrid" && !t.steps.length
+          ? "Model start attempted"
+          : (sources[t.evidence?.kind] ?? "Source unknown");
+      for (const [value, label] of Object.entries(sources)) {
+        if (files.some((key) => data[key].evidence?.kind === value)) {
+          controller.add(new Option(label, value));
+        }
+      }
       const proposal = {
         model: "Model planner",
         ordered_model: "Model within a requested step",
@@ -1001,14 +1036,28 @@
         $("next").disabled = visible.indexOf(active) === visible.length - 1;
         if (active) intoList(entries.get(active));
       }
+      let category = "all";
       function filter(kind) {
-        visible = files.filter((key) => matches(key, kind));
+        category = kind;
+        const subset = files.filter((key) => matches(key, kind));
+        for (const item of controller.options) {
+          item.disabled =
+            item.value !== "any" &&
+            !subset.some((key) => data[key].evidence?.kind === item.value);
+        }
+        if (controller.selectedOptions[0]?.disabled) controller.value = "any";
+        visible = subset.filter(
+          (key) =>
+            controller.value === "any" ||
+            data[key].evidence?.kind === controller.value,
+        );
         filters.forEach((item) =>
           item.setAttribute("aria-pressed", String(item.dataset.show === kind)),
         );
         if (visible.length && !visible.includes(active)) select(visible[0]);
         else syncList();
       }
+      controller.onchange = () => filter(category);
       for (const item of filters) {
         const kind = item.dataset.show;
         item.disabled = !files.some((key) => matches(key, kind));
@@ -1028,7 +1077,7 @@
         b.querySelector("small").textContent =
           (trial.passed ? "" : "Failed · ") +
           source(trial) +
-          (trial.evidence ? " · " + sources[trial.evidence.kind] : "");
+          (trial.evidence ? " · " + sourceName(trial) : "");
         b.querySelector(".length span").textContent = clock(
           Math.round(trial.duration),
         );
@@ -1039,7 +1088,7 @@
             trial.title,
             source(trial),
             trial.passed ? "Passed" : "Failed",
-            sources[trial.evidence?.kind] ?? "Source unknown",
+            sourceName(trial),
             clock(Math.round(trial.duration)),
           ].join(", "),
         );
@@ -1085,7 +1134,10 @@
       function select(key) {
         if (key === active) return;
         active = key;
-        if (!visible.includes(key)) filter("all");
+        if (!visible.includes(key)) {
+          controller.value = "any";
+          filter("all");
+        }
         const t = data[key];
         if (selectedHash() !== key) {
           const fragment = "#" + key.slice(0, -4);
@@ -1106,7 +1158,17 @@
           : "Test goal";
         $("goal").textContent = t.goal;
         const note = t.evidence;
-        $("source").textContent = sources[note?.kind] ?? "Source unknown";
+        $("source").textContent = sourceName(t);
+        const logged = t.steps.filter((step) => proposal[step.source]).length;
+        $("scope").textContent = !t.steps.length
+          ? "The log contains no input events."
+          : !logged
+            ? "Source information covers this recording as a whole. The original log did not record a source for each step."
+            : "Individual sources recorded for " +
+              logged +
+              " of " +
+              t.steps.length +
+              " steps.";
         $("decision").textContent =
           note?.decision ??
           "This recording does not identify who chose each action.";
@@ -1127,7 +1189,7 @@
         if (t.passed) $("player").after($("result"));
         else $("player").before($("result"));
         $("stepsTitle").textContent =
-          (t.commandSession ? "Verified checkpoints" : "Dispatched actions") +
+          (t.commandSession ? "Verified checkpoints" : "Input attempts") +
           " · " +
           t.steps.length;
         $("stepsHelp").textContent = t.commandSession
@@ -1135,7 +1197,7 @@
             ? "Choose a checkpoint to see the recorded result."
             : "No result was verified."
           : t.steps.length
-            ? "Choose an action to jump to its dispatch frame."
+            ? "Jump to a recorded attempt. The test result tells you what was confirmed."
             : "No actions were dispatched.";
         $("steps").replaceChildren();
         for (const step of t.steps) {
@@ -1261,7 +1323,7 @@
           return;
         if (event.key === "[" || event.key === "]")
           navigate(event.key === "]" ? 1 : -1);
-        else if (event.target.matches("input,button,a")) return;
+        else if (event.target.matches("input,button,a,select")) return;
         else if (event.code === "Space") toggle();
         else if (event.key === "ArrowLeft" || event.key === "ArrowRight")
           seek(clip.currentTime + (event.key === "ArrowLeft" ? -5 : 5));
