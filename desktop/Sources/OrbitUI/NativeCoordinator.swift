@@ -114,7 +114,18 @@ import OrbitPrivacy
                         studio.localRoles[id]?.contains(input.role) == true,
                         !policy.shareImage, request.action == nil, request.image == nil
                     else { throw IPCError.badFrame }
-                    let result = try await OnDeviceModel.generate(input)
+                    let result: LocalReply
+                    do {
+                        result = try await OnDeviceModel.generate(input)
+                    } catch {
+                        guard !Task.isCancelled, !studio.emergency, client.available,
+                            studio.localRoles[id]?.contains(input.role) == true,
+                            studio.runPolicy[id] == policy,
+                            let failure = LocalInferenceFailure(error)
+                        else { throw error }
+                        try await client.nativeResult(request, failure)
+                        return
+                    }
                     try Task.checkCancellation()
                     guard !studio.emergency, client.available,
                         studio.localRoles[id]?.contains(input.role) == true,

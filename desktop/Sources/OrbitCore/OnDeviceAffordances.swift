@@ -39,7 +39,7 @@ extension LocalInput {
         guard role == .planner, actions.contains("finish"), let verb = lastVerifiedVerb else {
             return false
         }
-        return ["click", "type", "select"].contains(verb) && searchPair == nil
+        return ["click", "type", "select", "press"].contains(verb) && searchPair == nil
     }
 
     var canChooseLandmark: Bool {

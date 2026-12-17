@@ -69,7 +69,13 @@
                             && studio.snapshot.browserStatus?.openSites == true)
                 }
                 XCTAssertEqual(studio.snapshot.browserStatus?.profiles, 1)
-                XCTAssertEqual(studio.snapshot.browserStatus?.extensionVersion, "0.1.3")
+                struct Manifest: Decodable { let version: String }
+                let manifest = try JSONDecoder().decode(
+                    Manifest.self,
+                    from: Data(
+                        contentsOf: studio.config.projectRoot.appending(path: "extension/manifest.json"))
+                )
+                XCTAssertEqual(studio.snapshot.browserStatus?.extensionVersion, manifest.version)
                 XCTAssertEqual(studio.snapshot.browserStatus?.current, true)
                 let url = try String(contentsOf: ready, encoding: .utf8)
                 let origin = try XCTUnwrap(Studio.webOrigin(url))

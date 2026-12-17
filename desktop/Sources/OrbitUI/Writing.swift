@@ -40,7 +40,18 @@ extension Studio {
             try instruction.requireSafe()
             let request = try await protectText(instruction.masked)
             var evidence = ""
-            if let excerpt = try selectedEvidence(review) {
+            let included = review.included
+            let selected = try selectedEvidence(review)
+            // Keep trusted receipt boundaries separate from the filtered
+            // text. A source cannot claim to be a second reviewed result.
+            var clipping = review.evidence.map { [$0.truncated] } ?? []
+            for source in review.sources where included.contains(source.id) {
+                guard let task = reviewedResult(source) else {
+                    throw UserIssue("A source changed. Review the selection again.")
+                }
+                clipping.append(task.partialExcerpt)
+            }
+            if let excerpt = selected {
                 review.dataLabels.formUnion(excerpt.labels)
                 let source = RoutingText(excerpt.excerpt, purpose: .evidence)
                 try source.requireSafe()
@@ -49,6 +60,9 @@ extension Studio {
                 review.dataLabels.formUnion(checked.labels)
             }
             try await validateEvidence(review)
+            guard review.included == included, try selectedEvidence(review) == selected else {
+                throw UserIssue("The selected evidence changed. Review the sources again.")
+            }
             guard review.current(self), !Task.isCancelled,
                 review.answering == (operation == .answer)
             else { return }
@@ -61,14 +75,16 @@ extension Studio {
             }
             if !onDevice && review.planner != .apple {
                 try offerProvider(
-                    review, operation: operation, instruction: request.text, evidence: evidence)
+                    review, operation: operation, instruction: request.text, evidence: evidence,
+                    clipping: clipping)
                 return
             }
             _ = try review.budget.remainingSeconds()
             let text: (value: String, tokens: Int)
             if operation == .answer {
                 text = try await LocalPlanner.answer(
-                    request: request.text, evidence: evidence, maxTokens: review.budget.limits.maxTokens)
+                    request: request.text, evidence: evidence, clipping: clipping,
+                    maxTokens: review.budget.limits.maxTokens)
             } else {
                 text = try await LocalPlanner.compose(
                     request: request.text, evidence: evidence, maxTokens: review.budget.limits.maxTokens)
@@ -77,6 +93,9 @@ extension Studio {
             try review.chargeLocalModel(tokens: text.tokens)
             let filtered = try await protectText(text.value)
             try await validateEvidence(review)
+            guard review.included == included, try selectedEvidence(review) == selected else {
+                throw UserIssue("The selected evidence changed. Review the sources again.")
+            }
             guard review.current(self), !Task.isCancelled else { return }
             review.dataLabels.formUnion(filtered.labels)
             try review.showResponse(filtered.text, provider: .apple)

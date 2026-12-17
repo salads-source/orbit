@@ -26,6 +26,7 @@ from orbit.contracts import (
     Target,
     TargetLost,
 )
+from orbit.execution.answer_evidence import supported_lookup
 from orbit.execution.navigation import MAX_REPEATS, NavigationStep
 from orbit.execution.permission import (
     Denied,
@@ -293,7 +294,7 @@ class Runner:
             # transition to publish an answer based on the transient view B.
             if latest.signature != frame.signature:
                 raise Stale("The target changed while checking the proposed result.")
-            self.finish(t, latest, f"Model response · {note}" if note else result)
+            self.finish(t, latest, result, answer=note or None)
             return
         if preview:
             if restriction:
@@ -467,8 +468,26 @@ class Runner:
         )
 
     @staticmethod
-    def finish(t: Task, current: Frame, summary: str) -> None:
+    def finish(t: Task, current: Frame, summary: str, *, answer: str | None = None) -> None:
         outcome = t.verifier.completion(current, t.last_verified, t.last_action)
+        if answer:
+            if (
+                outcome == "VERIFIED"
+                and not t.replay
+                and not supported_lookup(
+                    t.goal, answer, (row["text"] for row in current.view["elements"])
+                )
+            ):
+                t.stats["unsupported_answers"] = t.stats.get("unsupported_answers", 0) + 1
+                t.needs_instruction = True
+                t.rechecking = False
+                t.move(
+                    State.WAITING_FOR_USER,
+                    "I couldn’t verify that answer in the visible text. "
+                    "Bring the relevant section into view or give a follow-up.",
+                )
+                return
+            summary = f"Model response · {answer}"
         if (
             # FAILED (missing result text) can enter a read-only recheck later.
             # That path must be subject to the same effect requirement.
@@ -865,7 +884,7 @@ class Runner:
             elif read_answer is not None:
                 t.grant.check()
                 t.stats["local_answer_reads"] = t.stats.get("local_answer_reads", 0) + 1
-                self.finish(t, post, f"Model response · {t.filter.redact(read_answer)}")
+                self.finish(t, post, "", answer=t.filter.redact(read_answer))
             elif not t.replay and command(t.goal, a.observation_id, t.spec.target):
                 if a.action == "read":
                     # Only the previewed, revalidated semantic channel is eligible.

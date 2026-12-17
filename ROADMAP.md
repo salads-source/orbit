@@ -11,6 +11,8 @@ Implementation evidence and remaining acceptance checks are in [IMPLEMENTATION_S
 
 ## More capable workspaces
 
+- Evaluate longer tasks across independent applications. Measure the number of human approvals, unsupported requests and duplicate actions alongside verified results. Keep fresh task families separate from reruns with shuffled values.
+- Investigate the intermittent on-device pause during table lookups with the new failure categories. Keep the original failed trial in the benchmark. Require independent evidence before trusting a computed answer.
 - Extend explicit destination parsing beyond English and handle richer follow-ups. Test uncertain spoken destinations with a range of accents before changing the current review rules.
 - Extend the [semantic controls](docs/VISUAL-WEB.md) and local board fixture to spatial reasoning on unseen interfaces. Test arbitrary canvases separately. Keep competitive online play outside the benchmark.
 

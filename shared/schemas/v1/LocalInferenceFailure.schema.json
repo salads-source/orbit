@@ -1,0 +1,25 @@
+{
+  "additionalProperties": false,
+  "description": "One category with no native error text, tool call or arbitrary fields.",
+  "properties": {
+    "failure": {
+      "enum": [
+        "context",
+        "busy",
+        "declined",
+        "unsupported",
+        "language",
+        "incomplete",
+        "timeout",
+        "unavailable"
+      ],
+      "title": "Failure",
+      "type": "string"
+    }
+  },
+  "required": [
+    "failure"
+  ],
+  "title": "LocalInferenceFailure",
+  "type": "object"
+}

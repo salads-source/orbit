@@ -111,6 +111,78 @@ async def dispatch(
     )
 
 
+async def test_targeted_key_reports_both_modern_and_legacy_properties_once(
+    desk: PlaywrightBackend,
+) -> None:
+    await desk.observe()
+    assert desk._page
+    await desk._page.set_content(
+        STYLE
+        + """
+        <section><input placeholder="Filter"><output id="notice">Ready</output></section>
+        <script>
+        let presses = 0;
+        document.querySelector('input').onkeydown = ev => {
+          presses++;
+          if (ev.key === "Enter" && ev.code === "Enter" && !ev.isTrusted &&
+              ev.which === 13 && ev.keyCode === 13) {
+            document.querySelector('output').textContent = "Loaded row " + presses;
+          }
+        };
+        </script>"""
+    )
+    view = await desk.observe()
+    field = named(view, "Filter", "textbox")
+    receipt = await dispatch(desk, view, field, "press", "Enter")
+    assert receipt.verified == "VERIFIED"
+    assert any(item.text == "Loaded row 1" for item in (await desk.observe()).elements)
+
+
+async def test_formatted_lines_are_filtered_separately_and_never_clickable(
+    desk: PlaywrightBackend,
+) -> None:
+    await desk.observe()
+    assert desk._page
+    await desk._page.set_content(
+        STYLE
+        + """<pre>Studio notes
+Edition <a href="/view">Seven</a>      March 2021
+Office 1234-5678
+<span hidden>hidden draft</span>
+Evening session
+<a href="/reference">https://example.invalid/ignored</a></pre>"""
+    )
+    view = await desk.observe()
+    assert view.image is None
+    date = named(view, "March 2021", "text")
+    assert date.id.startswith("volatile_pre_") and date.bounds
+    assert all("hidden draft" not in item.text for item in view.elements)
+    assert (await dispatch(desk, view, date)).verified == "FAILED"
+    assert (await desk.observe()).fingerprint == view.fingerprint
+    clean = PrivacyFilter(Policy()).sanitize(view, "read")
+    labels = {row["text"] for row in clean["elements"]}
+    assert {"Studio notes", "Seven", "March 2021", "Evening session"} <= labels
+    assert "1234-5678" not in str(clean)
+    assert "example.invalid" not in str(clean)
+    masked = PrivacyFilter(Policy(masks=[date.bounds])).sanitize(view, "masked")
+    assert "March 2021" not in str(masked) and "Evening session" in str(masked)
+    with pytest.raises(PrivacyBlocked):
+        PrivacyFilter(Policy(hidden_ids=[date.id])).sanitize(view, "volatile")
+
+
+@pytest.mark.parametrize("style", ["height:20px;overflow:hidden", "position:absolute;top:790px"])
+async def test_clipped_document_does_not_expose_text_off_screen(
+    desk: PlaywrightBackend, style: str
+) -> None:
+    await desk.observe()
+    assert desk._page
+    await desk._page.set_content(
+        STYLE + f'<div style="{style}"><pre>Start\nHidden under clip</pre></div>'
+    )
+    view = await desk.observe()
+    assert all("Hidden under clip" not in item.text for item in view.elements)
+
+
 async def use_diagram(browser: Browser) -> None:
     initial = await browser.observe()
     zoom = named(initial, "Zoom in", "button")

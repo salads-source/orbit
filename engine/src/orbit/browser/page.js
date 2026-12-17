@@ -341,6 +341,36 @@ function orbitPage(command) {
   }
   function roleOf(el) {
     const explicit = el.getAttribute("role");
+    // Calendar semantics are limited to a visible, non-editable date.
+    // A page's ARIA role alone never supplies these semantics. Do not
+    // copy the machine-readable value into the observation.
+    if (
+      el instanceof HTMLTimeElement &&
+      (!explicit || explicit === "time") &&
+      !el.childElementCount &&
+      !el.isContentEditable &&
+      !el.closest(
+        "form,a,button,[tabindex],[onclick],[aria-label],[aria-labelledby],[title],[contenteditable]",
+      ) &&
+      /^(?:19|20)\d{2}-\d{2}-\d{2}$/.test(el.dateTime)
+    ) {
+      const date = new Date(el.dateTime + "T00:00:00Z");
+      const printed = compact(el.textContent);
+      if (
+        Number.isFinite(date.valueOf()) &&
+        date.toISOString().slice(0, 10) === el.dateTime &&
+        (printed === el.dateTime ||
+          printed ===
+            date.toLocaleDateString("en-GB", {
+              timeZone: "UTC",
+              year: "numeric",
+              month: "long",
+              day: "numeric",
+            }))
+      )
+        return "time";
+    }
+    if (explicit === "time") return "text";
     if (el instanceof SVGElement) {
       if (svgRoles.has(explicit)) return explicit;
       return el.matches("text,tspan") ? "text" : "image";
@@ -456,6 +486,10 @@ function orbitPage(command) {
   }
   function labelOf(el, role, protect) {
     if (protect) return "";
+    // A tooltip may contain an absolute timestamp even when the page
+    // only prints a relative age. Report just what is actually printed.
+    if (el instanceof HTMLTimeElement && !el.isContentEditable)
+      return directText(el);
     const label = compact(
       el.getAttribute("aria-label") ||
         el.getAttribute("alt") ||
@@ -483,6 +517,7 @@ function orbitPage(command) {
   function inside(el, child) {
     if (
       !el.contains(child) ||
+      child.closest("pre") ||
       !visible(child) ||
       sensitive(child) ||
       child.closest(editing) ||
@@ -778,6 +813,153 @@ function orbitPage(command) {
   let framed = false;
   let walked = 0;
   let components = 0;
+  // A single preformatted block can contain an entire page. Keep the
+  // geometry of each visible line rather than giving every line one box.
+  // These volatile fragments never enter the actionable controls map.
+  const textGroups = [];
+  let lineBudget = 160;
+  // A range can have a nonzero layout box even while CSS hides its ink.
+  // Nonrectangular clipping and compositing cannot be audited as text boxes.
+  function ambiguousPaint(style) {
+    return (
+      style.clip !== "auto" ||
+      style.clipPath !== "none" ||
+      style.maskImage !== "none" ||
+      style.filter !== "none" ||
+      style.mixBlendMode !== "normal" ||
+      style.transform !== "none"
+    );
+  }
+  const transparent = (color) => /(?:^rgba\(.*?, | \/ )0\)$/.test(color);
+  function documentLines(el, clip) {
+    // Never approve a visible prefix while leaking a clipped or scrolled
+    // suffix. clipFor(el) accounts for ancestors, not this box's own edges.
+    const rect = el.getBoundingClientRect();
+    if (
+      !lineBudget ||
+      !within(rect, clip) ||
+      el.scrollWidth > el.clientWidth ||
+      el.scrollHeight > el.clientHeight ||
+      el.scrollLeft ||
+      el.scrollTop
+    )
+      return;
+    let backdrop,
+      ancestors = 0;
+    for (let parent = el.parentElement; parent; parent = parent.parentElement) {
+      if (++ancestors > 128) return;
+      const style = getComputedStyle(parent);
+      if (ambiguousPaint(style)) return;
+      if (!backdrop && !transparent(style.backgroundColor))
+        backdrop = style.backgroundColor;
+    }
+    const pieces = [];
+    const range = document.createRange();
+    let remaining = 16384,
+      visited = 0;
+    const group = referenceDigest(state.nonce + ":pre:" + serialOf(el));
+    function append(owner, child) {
+      if ((remaining -= child.length) < 0) return false;
+      for (const match of child.data.matchAll(/[^\r\n]+/g)) {
+        const value = match[0].trim();
+        if (!value) continue;
+        // Keep each block within the local cross-fragment matcher limit.
+        if (value.length > 450 || pieces.length >= 64 || !lineBudget)
+          return false;
+        lineBudget--;
+        const start = match.index + match[0].indexOf(value);
+        range.setStart(child, start);
+        range.setEnd(child, start + value.length);
+        const boxes = range.getClientRects();
+        // Require the text's own topmost inline box, not just a hit
+        // somewhere in the block (e.g. a different overlaid span).
+        const box = boxes[0];
+        if (
+          boxes.length !== 1 ||
+          box.width <= 0 ||
+          box.height <= 0 ||
+          !within(box, rect)
+        )
+          return false;
+        // Hit testing rounds subpixels at adjacent inline boundaries.
+        const inset = Math.min(2, box.width / 2);
+        if (
+          ![inset, box.width / 2, box.width - inset].every(
+            (dx) =>
+              document.elementFromPoint(box.x + dx, box.y + box.height / 2) ===
+              owner,
+          )
+        )
+          return false;
+        const x = Math.floor(box.left),
+          y = Math.floor(box.top);
+        pieces.push({
+          id: "volatile_pre_" + group + "_" + pieces.length,
+          role: "text",
+          text: compact(value),
+          sensitive: false,
+          bounds: {
+            x,
+            y,
+            width: Math.ceil(box.right) - x,
+            height: Math.ceil(box.bottom) - y,
+          },
+        });
+      }
+      return true;
+    }
+    // Walk inline formatting and link *words* in DOM order. Expose no
+    // href, title, accessible alias or independently actionable descendant.
+    // A split credential must reach the same local matcher in one group.
+    function collect(node, depth, background) {
+      const style = getComputedStyle(node);
+      if (!transparent(style.backgroundColor))
+        background = style.backgroundColor;
+      if (
+        depth > 8 ||
+        node.shadowRoot ||
+        node.assignedSlot ||
+        !visible(node) ||
+        sensitive(node) ||
+        style.whiteSpace !== "pre" ||
+        style.writingMode !== "horizontal-tb" ||
+        ambiguousPaint(style) ||
+        transparent(style.webkitTextFillColor) ||
+        style.webkitTextFillColor === background ||
+        ["::before", "::after"].some(
+          (pseudo) =>
+            !["none", "normal", '""'].includes(
+              getComputedStyle(node, pseudo).content,
+            ),
+        ) ||
+        (node !== el &&
+          (style.display !== "inline" ||
+            style.position !== "static" ||
+            node.matches("[role],[tabindex],[onclick],[contenteditable]")))
+      )
+        return false;
+      for (const child of node.childNodes) {
+        if (++visited > 256 || ++walked > 12000) return false;
+        if (child.nodeType === Node.COMMENT_NODE) continue;
+        if (child.nodeType === Node.TEXT_NODE) {
+          if (!append(node, child)) return false;
+          continue;
+        }
+        if (
+          !(child instanceof HTMLElement) ||
+          !child.matches(
+            "span,a,strong,b,em,i,u,s,small,mark,abbr,time,code,samp,kbd,var,br",
+          )
+        )
+          return false;
+        if (getComputedStyle(child).display === "none") continue;
+        if (!collect(child, depth + 1, background)) return false;
+      }
+      return true;
+    }
+    if (collect(el, 0, backdrop) && pieces.length)
+      textGroups.push({ at: rows.length, pieces });
+  }
   function* scan(root, depth = 0) {
     // The body and every reachable open root share a single traversal
     // budget. Never walk both light children and their projected copies.
@@ -787,7 +969,12 @@ function orbitPage(command) {
         framed = true;
         return;
       }
-      if (el.shadowRoot) {
+      if (el instanceof HTMLPreElement) {
+        // Reserve the complete subtree even when capture later fails.
+        // Its links/labels cannot reappear through the ordinary scan.
+        framed = true;
+        if (!command.learning) yield el;
+      } else if (el.shadowRoot) {
         if (depth >= 6 || ++components > 64 || !safeHost(el)) framed = true;
         else yield* scan(el.shadowRoot, depth + 1);
       } else if (el instanceof HTMLSlotElement || el.matches(embedded)) {
@@ -898,6 +1085,20 @@ function orbitPage(command) {
       if (!sensitive(el)) continue;
     }
     const protect = sensitive(el);
+    if (el instanceof HTMLPreElement) {
+      if (
+        !protect &&
+        role === "text" &&
+        !el.isContentEditable &&
+        !hosts.length &&
+        !el.closest(
+          widget +
+            ",[role]:not([role=main],[role=article],[role=document]),[aria-label],[aria-labelledby],[title],table",
+        )
+      )
+        documentLines(el, clip);
+      continue;
+    }
     // Recording never samples field contents, page labels or keyboard data.
     const text =
       command.learning || nestedClip ? "" : labelOf(el, role, protect);
@@ -1325,6 +1526,10 @@ function orbitPage(command) {
     return output;
   }
   const elements = tableOrder().map((row) => row.item);
+  for (const { at, pieces } of textGroups.reverse()) {
+    if (elements.length + pieces.length <= 280)
+      elements.splice(at, 0, ...pieces);
+  }
   // Scrolling has no element target. The document always takes precedence,
   // even at its edge. A fixed shell may have a single main viewport instead.
   // Do not guess between widgets, editors, embedded scopes or split panes.
@@ -1753,31 +1958,36 @@ function orbitPage(command) {
       el.dispatchEvent(new Event("change", { bubbles: true }));
       return options[0].selected && el.isConnected ? ok : { code: "uncertain" };
     }
-    case "press":
+    case "press": {
       if (value === "Enter" && form && el instanceof HTMLInputElement)
         return dispatchOnce(() => form.requestSubmit());
-      if (
-        ![
-          "Enter",
-          "Escape",
-          "ArrowDown",
-          "ArrowUp",
-          "ArrowLeft",
-          "ArrowRight",
-        ].includes(value)
-      )
-        return denied;
+      const keys = {
+        Enter: 13,
+        Escape: 27,
+        ArrowLeft: 37,
+        ArrowUp: 38,
+        ArrowRight: 39,
+        ArrowDown: 40,
+      };
+      if (!Object.hasOwn(keys, value)) return denied;
+      // Older input handlers read which/keyCode. Supply these on the same
+      // synthetic event. Never replay it or send a physical fallback key.
       return dispatchOnce(() => {
         for (const type of ["keydown", "keyup"]) {
           el.dispatchEvent(
             new KeyboardEvent(type, {
               key: value,
+              code: value,
+              keyCode: keys[value],
+              which: keys[value],
+              composed: true,
               bubbles: true,
               cancelable: true,
             }),
           );
         }
       });
+    }
     default:
       return denied;
   }

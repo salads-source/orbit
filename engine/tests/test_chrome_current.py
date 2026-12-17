@@ -183,6 +183,7 @@ async def check_current_tab(root: Path, runtime: Path, python: str | Path) -> No
 
 
 async def test_setup_status_includes_opt_ins_but_no_sites_or_profile_id(tmp_path: Path) -> None:
+    manifest = json.loads((ROOT / "extension/manifest.json").read_text())
     async with fresh(tmp_path) as (client, desk):
         await desk.popup.locator("#connect").click()
         await desk.popup.wait_for_selector("#disconnect:visible")
@@ -197,7 +198,7 @@ async def test_setup_status_includes_opt_ins_but_no_sites_or_profile_id(tmp_path
                 await desk.popup.locator("#" + field).click()
             expected = {
                 "profiles": 1,
-                "extension_version": "0.1.3",
+                "extension_version": manifest["version"],
                 "current": current_flag,
                 "open_sites": sites_flag,
             }

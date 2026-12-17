@@ -48,15 +48,21 @@ struct ProtectedText: Decodable, Sendable {
     /// after recognizing a file or cross-app task.
     func consultTools(_ instruction: String, preview: Bool) -> Bool {
         do {
+            let sources = try TaskOutline.explicitMixedQuestion(instruction)
             let search =
-                try LocalFileQuery.parse(instruction) ?? TaskOutline.explicitFileQuestion(instruction)
+                sources == nil
+                ? try LocalFileQuery.parse(instruction) ?? TaskOutline.explicitFileQuestion(instruction)
+                : nil
             let compose = TaskOutline.requestsDraft(instruction)
-            let answer = !compose && TaskOutline.requestsAnswer(instruction)
-            let mixed = TaskOutline.benefitsFromPlan(instruction)
-            if let search,
-                !mixed
-                    || ((compose || answer) && !TaskOutline.needsDestinations(instruction)
-                        && RoutingText(instruction).addresses.isEmpty)
+            let answer = !compose && (sources != nil || TaskOutline.requestsAnswer(instruction))
+            let fileRequest = search.map { _ in RoutingText(instruction) }
+            // An unsafe second reference is not the same as a file-only
+            // request. Do not silently drop it while choosing the shortcut.
+            if answer || compose { try fileRequest?.requireSafe() }
+            let separateSite = fileRequest?.addresses.isEmpty == false
+            let mixed = separateSite || answer || TaskOutline.benefitsFromPlan(instruction)
+            if let search, !separateSite,
+                !mixed || ((compose || answer) && !TaskOutline.needsDestinations(instruction))
             {
                 if preview || mode == .dryRun {
                     previewingWebsite = true
@@ -83,7 +89,7 @@ struct ProtectedText: Decodable, Sendable {
                     "Review a plan before opening any destination. No model was contacted and no window was read."
                 return true
             }
-            if answer, let reading = try TaskOutline.explicitWebsiteQuestion(instruction) {
+            if answer, let reading = try sources ?? TaskOutline.explicitWebsiteQuestion(instruction) {
                 // The user supplied the full list. Show the actual order and
                 // permissions without asking a model to restate the addresses.
                 try RoutingText(instruction).requireSafe()

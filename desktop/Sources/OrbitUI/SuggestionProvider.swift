@@ -19,6 +19,8 @@ struct SuggestionReview {
     let selectedSources: Set<String>
     let fileStamp: String?
     let requestOnly: Bool
+    // Kept on this Mac. The provider receives only the exact text reviewed.
+    let grounding: AnswerGrounding?
     var destination: String { profile.destination(provider) }
     var remote: Bool { !profile.isLocal(provider) }
 }
@@ -46,7 +48,7 @@ private struct SuggestionResult: Decodable, Sendable {
 extension Studio {
     func offerProvider(
         _ review: LocalInquiry, operation: SuggestionKind, instruction: String, evidence: String = "",
-        aliases: [String: String] = [:]
+        aliases: [String: String] = [:], clipping: [Bool] = []
     ) throws {
         guard review.current(self), !review.unusable, review.pending == nil,
             review.answering == (operation == .answer),
@@ -68,11 +70,16 @@ extension Studio {
                 "These data categories aren’t allowed for this planner. Check Library or use an on-device model."
             )
         }
+        let grounding =
+            operation == .answer
+            ? try AnswerGrounding(request: instruction, evidence: evidence, clipping: clipping)
+            : nil
         review.pending = SuggestionReview(
             operation: operation, instruction: instruction, evidence: evidence, aliases: aliases,
             provider: review.planner, profile: profile, labels: review.dataLabels.sorted(),
             revision: credentials.revision, selectedSources: review.included,
-            fileStamp: review.selection?.stamp, requestOnly: review.requestOnly)
+            fileStamp: review.selection?.stamp, requestOnly: review.requestOnly,
+            grounding: grounding)
         review.phase = .provider
     }
 
@@ -163,7 +170,8 @@ extension Studio {
                 try await validateEvidence(review)
                 guard valid() else { throw UserIssue("The planner or grant changed. Start again.") }
                 review.dataLabels.formUnion(filtered.labels)
-                try review.showResponse(filtered.text, provider: offered.provider)
+                let result = try offered.grounding?.checked(filtered.text) ?? filtered.text
+                try review.showResponse(result, provider: offered.provider)
             }
             review.unusable = false
         }

@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT / "engine/src"))
 from orbit.contracts import Action, RawView, Receipt  # noqa: E402
 from orbit.ipc.control import Hello, Request  # noqa: E402
 from orbit.ipc.methods import METHODS  # noqa: E402
-from orbit.providers.apple import LocalInput, LocalReply  # noqa: E402
+from orbit.providers.apple import LocalInferenceFailure, LocalInput, LocalReply  # noqa: E402
 
 
 def main() -> None:
@@ -28,6 +28,7 @@ def main() -> None:
             Hello,
             LocalInput,
             LocalReply,
+            LocalInferenceFailure,
             *METHODS.values(),
         ]
     }

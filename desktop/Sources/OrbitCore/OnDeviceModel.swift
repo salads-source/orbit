@@ -72,8 +72,10 @@ public enum OnDeviceModel {
         guard !query.instruction.isEmpty, query.controls.count <= 128, query.history.count <= 6,
             query.controls.enumerated().allSatisfy({ $0.element.number == $0.offset + 1 }),
             !query.actions.isEmpty,
+            !query.actions.contains("press")
+                || (query.role == .planner && ["chrome", "playwright"].contains(query.source)),
             Set(query.actions).isSubset(of: [
-                "click", "type", "select", "scroll", "read", "extract", "highlight", "wait",
+                "click", "type", "select", "press", "scroll", "read", "extract", "highlight", "wait",
                 "ask_user", "finish",
             ])
         else { throw UserIssue("The local model needs a smaller valid set of controls.") }
@@ -117,18 +119,35 @@ public enum OnDeviceModel {
 
         // Constrain selection to meaningful verb/control pairs. Only trusted role
         // names and local ordinals are included in the schema, never website text.
-        private static func choices(_ query: LocalInput) -> [Choice] {
+        private static func choices(_ query: LocalInput, reading: ScrollReading?, enter: BrowserEnter?)
+            -> [Choice]
+        {
             var available: [Choice] = []
             func add(_ verb: String, _ number: Int, _ name: String, argument: String? = nil) {
                 if query.actions.contains(verb) {
                     available.append(Choice(verb: verb, number: number, name: name, argument: argument))
                 }
             }
+            if let enter {
+                add("ask_user", 0, "ask for clarification")
+                switch enter {
+                case .type(let n, _): add("type", n, "type in textbox #\(n)")
+                case .press(let n):
+                    add("press", n, "press Enter in textbox #\(n)", argument: "Enter")
+                case .review: add("finish", 0, "finish the verified keypress")
+                case .clarify: break
+                }
+                return available
+            }
+            if let reading {
+                for verb in reading.operations { add(verb, 0, verb) }
+                return available
+            }
             if query.landmark == nil || !query.matchingControls.isEmpty {
                 add("finish", 0, "answer from visible evidence or finish completed task")
             }
             add("ask_user", 0, "ask for clarification")
-            if query.corroboratedTextRow != nil { return available }
+            if query.corroboratedOutcomeRow != nil { return available }
             if query.role == .planner, query.requestsSearch,
                 let search = query.searchPair
             {
@@ -152,7 +171,9 @@ public enum OnDeviceModel {
             for item in query.controls {
                 let n = item.number
                 switch item.role.lowercased() {
-                case "textbox", "searchbox", "input", "textarea", "axtextfield", "axtextarea":
+                case _
+                where item.isBrowserTextField
+                    || ["axtextfield", "axtextarea"].contains(item.role.lowercased()):
                     if !query.alreadyEntered(item) { add("type", n, "type in textbox #\(n)") }
                 case "combobox", "listbox", "axpopupbutton":
                     add("select", n, "select option in #\(n)")
@@ -180,14 +201,29 @@ public enum OnDeviceModel {
 
         private static func schema(
             _ query: LocalInput, _ options: [Choice], selection: [Int],
-            lookup: TableLookup?
+            lookup: TableLookup?, reading: ScrollReading?, enter: BrowserEnter?
         ) throws
             -> GenerationSchema
         {
             typealias Shape = DynamicGenerationSchema
             let root: Shape
             let rows = query.outcomeRows(operations: Set(options.map(\.verb)))
-            if !rows.isEmpty {
+            if let reading {
+                root = Shape(
+                    name: "Browse",
+                    properties: [
+                        .init(
+                            name: "quote",
+                            description:
+                                "Copy the exact requested value from the visible text, or leave empty if not visible.",
+                            schema: Shape(type: String.self)),
+                        .init(
+                            name: "operation",
+                            description:
+                                "Scroll if missing, read when visible, finish after reading, or ask_user if unsure.",
+                            schema: Shape(name: "Operation", anyOf: reading.operations)),
+                    ])
+            } else if !rows.isEmpty {
                 root = Shape(
                     name: "Outcome",
                     properties: [
@@ -214,7 +250,7 @@ public enum OnDeviceModel {
                     ])
             } else if let lookup {
                 root = lookup.schema
-            } else if query.answeringFromRead {
+            } else if query.answeringFromRead && enter == nil {
                 root = Shape(
                     name: "Answer",
                     properties: [
@@ -228,21 +264,21 @@ public enum OnDeviceModel {
                 // a new movement. Don't ask for text to insert on a read-only page.
                 var fields: [DynamicGenerationSchema.Property] = []
                 let operations = options.map(\.name)
-                if query.reviewingChange {
+                if (enter == nil && query.reviewingChange) || enter == .review {
                     fields.append(
                         .init(
                             name: "evidence",
                             description:
                                 "Quote the visible result of the last verified change, or leave empty if absent.",
                             schema: Shape(type: String.self)))
-                } else if query.canChooseLandmark {
+                } else if enter == nil, query.canChooseLandmark {
                     fields.append(
                         .init(
                             name: "landmark",
                             description:
                                 "For scrolling to a named item, copy just its exact name from the user's task. Otherwise leave empty.",
                             schema: Shape(type: String.self)))
-                } else if query.landmark != nil && !query.matchingControls.isEmpty {
+                } else if enter == nil, query.landmark != nil, !query.matchingControls.isEmpty {
                     fields.append(
                         .init(
                             name: "evidence",
@@ -262,9 +298,13 @@ public enum OnDeviceModel {
                     .init(
                         name: "operation",
                         description:
-                            query.reviewingChange
-                            ? "Finish if the result satisfies the task. Otherwise choose only the next remaining step."
-                            : "Answer now if the requested information is visible. Scroll only if it is still out of view. Type first for text entry.",
+                            enter == .review
+                            ? "Report the completed keypress if verified. The previous field may have cleared or disappeared."
+                            : enter != nil
+                                ? "Choose the requested step only if the visible field and prior actions match. Otherwise ask."
+                                : query.reviewingChange
+                                    ? "Finish if the result satisfies the task. Otherwise choose only the next remaining step."
+                                    : "Answer now if the requested information is visible. Scroll only if it is still out of view. Type first for text entry.",
                         schema: Shape(name: "Operation", anyOf: operations)))
                 fields.append(
                     .init(
@@ -296,18 +336,30 @@ public enum OnDeviceModel {
         // and no conversation transcript is retained across requests.
         private static func infer(_ query: LocalInput) async throws -> LocalReply {
             let model = SystemLanguageModel.default
-            let candidates = choices(query)
+            let enter = BrowserEnter(query)
+            let reading = enter == nil ? ScrollReading(query) : nil
+            let candidates = choices(query, reading: reading, enter: enter)
             guard !candidates.isEmpty else { throw UserIssue("No local operations are available.") }
             let clickRows = candidates.filter { $0.verb == "click" }.map(\.number)
             let selection =
                 query.isChoiceRequest && query.distinctLabels(clickRows)
                     && !candidates.contains { ["type", "select"].contains($0.verb) } ? clickRows : []
             let prompt = try query.prompt(options: selection)
-            let lookup = TableLookup(query)
+            let lookup = enter == nil ? TableLookup(query) : nil
             let operations = Set(candidates.map(\.verb))
             let rows = query.outcomeRows(operations: operations)
             let guidance: String
-            if !rows.isEmpty {
+            if let enter, rows.isEmpty {
+                guidance = enter.instructions
+            } else if let reading {
+                guidance = reading.instructions
+            } else if !rows.isEmpty, query.verifiedSelectionRow != nil {
+                guidance = """
+                    Review the verified selection. Which changed menu row now shows exactly \
+                    the option requested by the user? If that does not satisfy the whole \
+                    task, or anything is uncertain, choose unclear. Never perform an action.
+                    """
+            } else if !rows.isEmpty {
                 guidance = """
                     Check the result of the verified actions. Which changed status row shows \
                     that the user's entire request is now satisfied? Consider the current \
@@ -338,7 +390,8 @@ public enum OnDeviceModel {
                     ? planner : "Advise about intent and risk. Actions which change data require review."
             }
             let instructions = Instructions(policy + "\n" + guidance)
-            let shape = try schema(query, candidates, selection: selection, lookup: lookup)
+            let shape = try schema(
+                query, candidates, selection: selection, lookup: lookup, reading: reading, enter: enter)
             let inputSize = try await model.tokenCount(for: prompt)
             let ruleSize = try await model.tokenCount(for: instructions)
             let shapeSize = try await model.tokenCount(for: shape)
@@ -375,7 +428,11 @@ public enum OnDeviceModel {
             let output = try await model.tokenCount(for: session.transcript.suffix(1))
             var step: LocalReply.Step?
             var decision: LocalReply.Decision?
-            if !rows.isEmpty {
+            if let reading {
+                step = try reading.step(
+                    operation: complete.value(forProperty: "operation"),
+                    quote: complete.value(forProperty: "quote"))
+            } else if !rows.isEmpty {
                 step = try query.outcomeStep(
                     row: complete.value(forProperty: "supportingRow"), operations: operations)
             } else if !selection.isEmpty {
@@ -406,7 +463,7 @@ public enum OnDeviceModel {
                         message:
                             "The visible table doesn’t give one clear match. Which row should I use?")
                 }
-            } else if query.answeringFromRead {
+            } else if query.answeringFromRead && enter == nil {
                 step = try .init(
                     verb: "finish", element: 0, entry: "",
                     message: complete.value(forProperty: "message"))
@@ -419,6 +476,9 @@ public enum OnDeviceModel {
                     ? try complete.value(String.self, forProperty: "entry") : ""
                 if query.requestsSearch && choice.verb == "type" && !query.includesLiteral(entry) {
                     throw UserIssue("The proposed search term is missing from your instruction.")
+                }
+                if case .type(_, let literal) = enter, choice.verb == "type", literal != entry {
+                    throw UserIssue("The proposed text differs from the requested value.")
                 }
                 step = try .init(
                     verb: choice.verb, element: choice.number, entry: choice.argument ?? entry,

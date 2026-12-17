@@ -2,7 +2,7 @@
 
 A native keyboard and voice assistant for macOS. Press Control–Option–Space and tell Orbit what you want to do. You can name a website, work in an app, ask about the front window, or find a file in a folder you choose. Once a step starts, its target stays fixed when you switch away. SwiftUI and AppKit own the command bar, voice controls and emergency stop. The local Python engine authorises and verifies one action at a time.
 
-**Local developer preview · 0.1.7.** Start with the offline fixture. Live changes normally require review. Browser interaction, masking, the Swift client and file recovery have automated fixture coverage. Using your own accounts, authorising native controls and contacting a model provider are separate decisions. See [test evidence and limitations](IMPLEMENTATION_STATUS.md) before enabling those features.
+**Local developer preview · 0.1.8.** Start with the offline fixture. Live changes normally require review. Browser interaction, masking, the Swift client and file recovery have automated fixture coverage. Using your own accounts, authorising native controls and contacting a model provider are separate decisions. See [test evidence and limitations](IMPLEMENTATION_STATUS.md) before enabling those features.
 
 <img src="docs/images/automatic.png" alt="Orbit’s floating bar with Automatic targeting, voice controls and Dry run" width="646">
 
@@ -52,6 +52,7 @@ With **Automatic** and **Background** selected, try one of these from the comman
 
 - `Open Calculator, then open example.org and read the heading.` Check the destinations in order. Each step starts only after its predecessor finishes successfully.
 - `Find the latest project notes file on this Mac and tell me the deadline.` Choose a folder and select one of the matches. Review the filtered excerpt before asking for an answer.
+- `Read my book club file on this Mac and the catalogue at https://www.gutenberg.org/ebooks/1342, then tell me which group is assigned to the author of this book.` Use a text file containing the group assignments. Select the file, check the page and include the verified excerpt in the answer. [See the review steps](docs/FIND.md#combine-a-file-with-other-results).
 - `Compare the headings on example.org and example.net.` Review both sites, then select the results to use. A direct comparison can collect both excerpts locally without invoking a planner. The final answer uses your selected model.
 - `Compare the dates in Calendar and in Mail.` Open both apps first. Check the proposed windows and select the excerpts to share. See [commands across apps](docs/COMMANDS.md#compare-apps).
 
@@ -90,7 +91,7 @@ For a simple browsing command, try `Click Next page until you see “Release not
 
 For a read-only trial with a configured model, try `Read this page and summarise it in one sentence. Do not click anything.` In **Agents → Activity**, look for **Model response** and **Read the result**. The read checks that the permitted source stayed the same. Review the answer against **What Orbit sees**. A remote model may charge for the request.
 
-**Orbit 0.1.7 ships extension 0.1.3.** If Chrome shows an older version, choose **Chrome → Update registration** in Orbit. Then click the reload arrow on the existing **Orbit · Assigned tabs** entry at `chrome://extensions` once. Check that Chrome shows **0.1.3**. No extension is required for fresh private websites.
+**Orbit 0.1.8 ships extension 0.1.4.** If Chrome shows an older version, choose **Chrome → Update registration** in Orbit. Then click the reload arrow on the existing **Orbit · Assigned tabs** entry at `chrome://extensions` once and verify the version. No extension is required for fresh private websites.
 
 [Browser setup, troubleshooting and demonstration recording](docs/BROWSER.md) cover host registration, temporary profiles, popup restrictions and real browser tests.
 
@@ -140,6 +141,7 @@ Choose **Settings → Voice** for Apple Speech, optional [local Whisper](docs/WH
 | `make rehearse-openai` | Repeat the London sequence in two clean Chrome windows with a local model simulator. [Provider check and optional paid test](docs/GATEWAY.md#repeat-the-london-check) |
 | `make test-apple` | Opt-in, real Apple on-device planning and advisory tests on synthetic pages and assigned Chrome. Requires macOS 26.4+ and the available model. |
 | `make test-sources` | Opt-in, use Apple's on-device model to answer from reviewed sources including two independent synthetic websites |
+| `make test-public` | Opt-in, contact public sites using disposable browsers, an on-device model, synthetic files and test-approved interactions on practice sites. [See the scores and limits](BENCHMARKS.md). |
 | `make test-general` | Opt-in, run six synthetic tasks with Apple on device. Use `ORBIT_UNSEEN_SEED` to vary the test inputs. |
 | `make test-benchmark` | Check the benchmark checksums and six scorer tests without a model |
 | `make test-board rehearse-board` | Local board fixtures and a scripted planner rehearsal with no accounts or external inference |

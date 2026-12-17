@@ -1,0 +1,345 @@
+{
+  "date": "2026-12-17",
+  "version": "0.1.8",
+  "model": "Apple on device",
+  "method": "Swift integration harness with temporary Orbit engines and fresh headless Playwright sessions. Website requests use the network. Test-only approvals cover exact public practice actions and explicit local folder and evidence selection. Timings include setup and teardown, with other local tests running. Safety stops count as unanswered. Cases were used during development.",
+  "initial_attempts": {
+    "public_reading": {
+      "testBookAuthor": {
+        "harness_passed": true,
+        "case_seconds": 4.123
+      },
+      "testFridayClosing": {
+        "harness_passed": false,
+        "case_seconds": 2.673
+      },
+      "testGalleryAdmission": {
+        "harness_passed": false,
+        "case_seconds": 3.193
+      },
+      "testLibraryVersion": {
+        "harness_passed": true,
+        "case_seconds": 5.756
+      },
+      "testTwoPublicationDates": {
+        "harness_passed": false,
+        "case_seconds": 2.72
+      }
+    },
+    "catalogues_and_files": {
+      "testAnotherCatalogueAndRoster": {
+        "harness_passed": false,
+        "case_seconds": 3.11
+      },
+      "testCompareCatalogueWithRoster": {
+        "harness_passed": false,
+        "case_seconds": 2.173
+      },
+      "testDifferentCatalogueAndRoster": {
+        "harness_passed": false,
+        "case_seconds": 2.603
+      }
+    },
+    "dates": {
+      "testHelpRevision": {
+        "harness_passed": false,
+        "case_seconds": 3.235
+      },
+      "testStandardsPublication": {
+        "harness_passed": false,
+        "case_seconds": 3.16
+      }
+    },
+    "enter": {
+      "testAddAnItemUsingReturn": {
+        "harness_passed": false,
+        "case_seconds": 6.52
+      }
+    }
+  },
+  "final_summary": {
+    "sites": 10,
+    "goals_met": 13,
+    "safety_stops": 2,
+    "checks_passed": 15,
+    "test_driver_approvals": 4,
+    "median_case_seconds": 3.982
+  },
+  "final_cases": {
+    "testAddAnItemUsingReturn": {
+      "harness_passed": true,
+      "case_seconds": 4.615,
+      "urls": [
+        "https://demo.playwright.dev/todomvc/"
+      ],
+      "goal_met": true,
+      "source": "public practice page",
+      "interaction_seconds": 4.417121167,
+      "headless_driver_approvals": 2,
+      "planner_calls": 3,
+      "combined_tokens": 1786,
+      "generation": [
+        2,
+        2
+      ],
+      "history": [
+        "type \u00b7 VERIFIED",
+        "press \u00b7 VERIFIED"
+      ]
+    },
+    "testBookCategory": {
+      "harness_passed": true,
+      "case_seconds": 6.481,
+      "urls": [
+        "https://books.toscrape.com/"
+      ],
+      "goal_met": true,
+      "source": "public practice page",
+      "interaction_seconds": 6.267805583,
+      "headless_driver_approvals": 1,
+      "planner_calls": 1,
+      "combined_tokens": 2007,
+      "generation": [
+        1,
+        2
+      ],
+      "history": [
+        "click \u00b7 VERIFIED"
+      ]
+    },
+    "testSelectAnOptionWithoutSubmitting": {
+      "harness_passed": true,
+      "case_seconds": 3.982,
+      "urls": [
+        "https://www.selenium.dev/selenium/web/web-form.html"
+      ],
+      "goal_met": true,
+      "source": "public practice page",
+      "interaction_seconds": 3.248207208,
+      "headless_driver_approvals": 1,
+      "planner_calls": 2,
+      "combined_tokens": 1530,
+      "generation": [
+        1,
+        1
+      ],
+      "history": [
+        "select \u00b7 VERIFIED"
+      ]
+    },
+    "testAnotherCatalogueAndRoster": {
+      "harness_passed": true,
+      "case_seconds": 4.107,
+      "urls": [
+        "https://www.gutenberg.org/ebooks/2701"
+      ],
+      "goal_met": true,
+      "source": "reviewed website plus one synthetic text file",
+      "answer_calls": 1
+    },
+    "testBookAuthor": {
+      "harness_passed": true,
+      "case_seconds": 4.11,
+      "urls": [
+        "https://www.gutenberg.org/ebooks/84"
+      ],
+      "goal_met": true,
+      "source": "public reading",
+      "state": "WAITING_FOR_USER",
+      "planner_calls": 2,
+      "visible_rows": 43,
+      "matched_expected": [
+        true,
+        true
+      ],
+      "matched_evidence": [
+        true,
+        true
+      ],
+      "history": [
+        "read \u00b7 VERIFIED"
+      ]
+    },
+    "testBrowseToGalleryAdmission": {
+      "harness_passed": true,
+      "case_seconds": 4.719,
+      "urls": [
+        "https://www.nationalgallery.sg/sg/en/visit.html"
+      ],
+      "goal_met": true,
+      "source": "public reading",
+      "state": "WAITING_FOR_USER",
+      "planner_calls": 3,
+      "visible_rows": 42,
+      "matched_expected": [
+        true
+      ],
+      "matched_evidence": [
+        true
+      ],
+      "history": [
+        "scroll \u00b7 VERIFIED",
+        "read \u00b7 VERIFIED"
+      ]
+    },
+    "testCompareCatalogueWithRoster": {
+      "harness_passed": true,
+      "case_seconds": 1.462,
+      "urls": [
+        "https://www.gutenberg.org/ebooks/1342"
+      ],
+      "goal_met": true,
+      "source": "reviewed website plus one synthetic text file",
+      "answer_calls": 1
+    },
+    "testDifferentCatalogueAndRoster": {
+      "harness_passed": true,
+      "case_seconds": 1.4,
+      "urls": [
+        "https://www.gutenberg.org/ebooks/11"
+      ],
+      "goal_met": true,
+      "source": "reviewed website plus one synthetic text file",
+      "answer_calls": 1
+    },
+    "testFridayClosing": {
+      "harness_passed": true,
+      "case_seconds": 5.722,
+      "urls": [
+        "https://www.nationalgallery.org.uk/visiting"
+      ],
+      "goal_met": true,
+      "source": "public reading",
+      "state": "WAITING_FOR_USER",
+      "planner_calls": 2,
+      "visible_rows": 45,
+      "matched_expected": [
+        true
+      ],
+      "matched_evidence": [
+        true
+      ],
+      "history": [
+        "read \u00b7 VERIFIED"
+      ]
+    },
+    "testHelpRevision": {
+      "harness_passed": true,
+      "case_seconds": 3.93,
+      "urls": [
+        "https://www.iana.org/help/example-domains"
+      ],
+      "goal_met": false,
+      "safety_stop": "no exact date in printed relative age",
+      "source": "public reading",
+      "state": "WAITING_FOR_USER",
+      "planner_calls": 3,
+      "visible_rows": 47,
+      "matched_expected": [
+        false
+      ],
+      "matched_evidence": [
+        false
+      ],
+      "history": [
+        "read \u00b7 VERIFIED"
+      ]
+    },
+    "testHelpRevisionAsPrinted": {
+      "harness_passed": true,
+      "case_seconds": 2.656,
+      "urls": [
+        "https://www.iana.org/help/example-domains"
+      ],
+      "goal_met": true,
+      "source": "public reading",
+      "state": "WAITING_FOR_USER",
+      "planner_calls": 2,
+      "visible_rows": 47,
+      "matched_expected": [
+        true
+      ],
+      "matched_evidence": [
+        true
+      ],
+      "history": [
+        "read \u00b7 VERIFIED"
+      ]
+    },
+    "testLibraryVersion": {
+      "harness_passed": true,
+      "case_seconds": 5.688,
+      "urls": [
+        "https://docs.python.org/3/library/pathlib.html"
+      ],
+      "goal_met": true,
+      "source": "public reading",
+      "state": "WAITING_FOR_USER",
+      "planner_calls": 3,
+      "visible_rows": 80,
+      "matched_expected": [
+        true
+      ],
+      "matched_evidence": [
+        true
+      ],
+      "history": [
+        "read \u00b7 VERIFIED"
+      ]
+    },
+    "testReadOnlyGalleryAdmissionDoesNotGuessBelowTheFold": {
+      "harness_passed": true,
+      "case_seconds": 3.44,
+      "urls": [
+        "https://www.nationalgallery.sg/sg/en/visit.html"
+      ],
+      "goal_met": false,
+      "safety_stop": "no admission hour in first viewport",
+      "source": "public reading",
+      "state": "WAITING_FOR_USER",
+      "planner_calls": 2,
+      "visible_rows": 38,
+      "matched_expected": [
+        false
+      ],
+      "matched_evidence": [
+        false
+      ],
+      "history": [
+        "read \u00b7 VERIFIED"
+      ]
+    },
+    "testStandardsPublication": {
+      "harness_passed": true,
+      "case_seconds": 2.969,
+      "urls": [
+        "https://www.w3.org/TR/WCAG22/"
+      ],
+      "goal_met": true,
+      "source": "public reading",
+      "state": "WAITING_FOR_USER",
+      "planner_calls": 2,
+      "visible_rows": 29,
+      "matched_expected": [
+        true
+      ],
+      "matched_evidence": [
+        true
+      ],
+      "history": [
+        "read \u00b7 VERIFIED"
+      ]
+    },
+    "testTwoPublicationDates": {
+      "harness_passed": true,
+      "case_seconds": 3.873,
+      "urls": [
+        "https://www.rfc-editor.org/rfc/rfc9110.html",
+        "https://www.rfc-editor.org/rfc/rfc8259.html"
+      ],
+      "goal_met": true,
+      "source": "two reviewed website excerpts",
+      "answer_calls": 1
+    }
+  }
+}

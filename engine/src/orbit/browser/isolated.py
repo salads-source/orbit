@@ -109,11 +109,15 @@ class PlaywrightBackend:
         request = route.request
         # A popup's first navigation precedes its "popup" event. It has no
         # response guard, so reject it here even when its first URL is local.
-        assigned = False
+        assigned = embedded = False
         with suppress(Error):
             assigned = self._page is not None and request.frame.page == self._page
+            embedded = assigned and request.frame.parent_frame is not None
         if self._lost or self._closed or not assigned or not self._allowed(request.url):
-            if request.is_navigation_request():
+            # An embedded third-party page has no grant. Abort it before it
+            # leaves the browser, without revoking the still-bound top page.
+            # Unknown owners, popups and top-level navigation still stop us.
+            if request.is_navigation_request() and not embedded:
                 self._invalidate("Navigation left the authorised website.")
             await route.abort()
         elif self._demo:
@@ -221,7 +225,19 @@ class PlaywrightBackend:
             allow = not self._lost and self._allow_response(packet)
         except ValueError:
             allow = False
-        if not allow and packet.get("resourceType") == "Document":
+        # CDP also reports the failed request we just aborted in _intercept.
+        # A real response (including a redirect) or ambiguous frame identity
+        # must never get this exception. We still fail the network request.
+        frame = packet.get("frameId")
+        failed_embed = (
+            bool(self._opening_frame)
+            and isinstance(frame, str)
+            and bool(frame)
+            and frame != self._opening_frame
+            and "responseStatusCode" not in packet
+            and packet.get("responseErrorReason") in ("Failed", "BlockedByClient", "Aborted")
+        )
+        if not allow and packet.get("resourceType") == "Document" and not failed_embed:
             self._invalidate("Navigation left the authorised website.")
         # No headers or raw request data escape this synchronous callback.
         task = asyncio.create_task(self._resolve_response(request_id, allow))
@@ -285,9 +301,8 @@ class PlaywrightBackend:
             )
             await cdp.send("Page.enable")
             if not self._demo:
-                if self._initial_alias:
-                    frame = (await cdp.send("Page.getFrameTree"))["frameTree"]["frame"]
-                    self._opening_frame = frame["id"]
+                frame = (await cdp.send("Page.getFrameTree"))["frameTree"]["frame"]
+                self._opening_frame = frame["id"]
                 cdp.on("Fetch.requestPaused", self._paused_response)
                 await cdp.send(
                     "Fetch.enable",

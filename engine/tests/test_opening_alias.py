@@ -322,6 +322,46 @@ async def test_post_redirect_never_forwards_form_data_off_site(sites: Sites) -> 
 
 
 @pytest.mark.integration
+async def test_direct_foreign_embed_is_blocked_without_losing_the_parent(sites: Sites) -> None:
+    origins, _, requested = sites
+    root, outside = origins[ROOT], origins[OTHER]
+    backend = PlaywrightBackend("web", root, True, capture_image=True)
+    lost = asyncio.Event()
+    backend.on_lost = lost.set
+    try:
+        before = await backend.observe()
+        assert before.image and before.origin == root
+        page = backend._page
+        assert page
+        async with page.expect_event(
+            "requestfailed", predicate=lambda r: r.url.startswith(outside)
+        ):
+            await page.evaluate(
+                """url => {
+                    const frame = document.createElement("iframe");
+                    frame.src = url;
+                    document.body.appendChild(frame);
+                }""",
+                outside + "/unauthorised",
+            )
+        after = await backend.observe()
+        assert after.origin == root and after.generation == before.generation
+        assert not after.image and not lost.is_set()
+        assert "Verified landing" in [item.text for item in after.elements]
+        assert outside not in after.model_dump_json()
+        assert requested == [root + "/"]
+        # The very same URL is still fatal when it replaces the assigned page.
+        with suppress(Error):
+            await page.goto(outside + "/unauthorised")
+        await asyncio.wait_for(lost.wait(), 3)
+        with pytest.raises(TargetLost):
+            await backend.observe()
+        assert requested == [root + "/"]
+    finally:
+        await backend.close()
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize("context", ["popup", "iframe"])
 async def test_separate_document_cannot_redirect_out_of_scope(sites: Sites, context: str) -> None:
     origins, redirects, requested = sites

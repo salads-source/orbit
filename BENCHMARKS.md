@@ -1,5 +1,66 @@
 # Measured local performance
 
+## Orbit 0.1.8 · External websites and file lookups
+
+Measured 17 December 2026 on an Apple M5 Pro with 48 GiB of memory, macOS 26.6.2 arm64, Python 3.12.14 and Playwright 1.66.0. Each website test starts a temporary engine and an isolated browser. The harness submits a typed request to the desktop's ordinary command handler. It uses Apple's local model, no signed-in profile and no provider key. Local test suites were running concurrently. These are development trials. They are too small to estimate the success rate of arbitrary tasks.
+
+### Live pages
+
+**13 of 15 requests produced the requested result across 10 public sites. Two requests stopped without an answer.** All 15 assertions passed, including the separate safety checks for unsupported answers. Median case time including setup and teardown was 3.982 seconds. [Raw measurements](benchmarks/results/v018-public.json) include URLs, original attempts, timings, call counts and verification outcomes.
+
+| Task | First result | Retest |
+| --- | --- | --- |
+| Project Gutenberg author and Python library version | Both correct | Both correct |
+| UK National Gallery closing time | Blocked when a third-party frame loaded | Answered from the permitted document, with the frame blocked |
+| Singapore gallery admission without scrolling | Wrong answer, relevant text below the viewport | Withheld the unsupported time |
+| Same question with scrolling allowed | Proposed an unrelated click, withheld | One verified scroll and one verified read, correct time |
+| Publication months from two RFCs | One date missing from the selected excerpts | Both dates present and answered correctly |
+| W3C publication date | A matching year in a URL caused over-redaction | Correct printed date |
+| IANA revision date | No verifiable exact day | Withheld the exact day. A separate request for the printed relative age succeeded. |
+| Three public book pages paired with temporary, shuffled group lists | 0/3 | 3/3 with source review and local record matching |
+| Practice sites for category navigation, dropdowns and a local task list | The category scorer mishandled punctuation. A select repeated. A typed item did not verify on Enter. | All three verified, with one approval each for navigation and selection and two for the task-list edit |
+
+The first five reading cases scored **2/5**. Later runs changed the implementation and added cases. The two questions that required unavailable evidence still count as unanswered. Reading the same page with scrolling permission or requesting the visible relative age is a different trial. The [interaction harness](desktop/Tests/OrbitUITests/PublicInteractionTests.swift) accepts only the exact practice-site actions, checks postconditions and never grants blanket approval. The [reading harness](desktop/Tests/OrbitUITests/PublicReadingTests.swift) also selects the synthetic file and the evidence that an app user would have to review. A result can be ready for a follow-up in the same workspace after a verified read.
+
+Run `make test-public` to contact those sites and exercise the local model on a supported Mac. To require actual answers on the two negative controls as well, run `ORBIT_REQUIRE_ANSWER=1 make test-public`. Expect failures where the relevant section remains inaccessible. Public sites, geography, timing and layouts can change. Record such changes separately from agent failures.
+
+### Paired answer comparison
+
+The same three filtered Project Gutenberg excerpts and synthetic assignment lists went to each provider. The synthetic associations and row order were shuffled. The question asked for the group assigned to the author visible on each page. The comparison supplied the text directly with no action tools. Each response had to name the expected group without another group or an uncertainty marker. Latency runs from an answer request to the parsed result and excludes Keychain and page loading. Model-specific formats and instructions differ. [Raw paired data](benchmarks/results/v018-models.json) includes the input fingerprints and each measured latency.
+
+| Provider | Correct | Median | Input tokens | Output tokens | Estimated cost |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| GPT-6 Luna | 3/3 | 1.136 s | 1,714 | 137 | US$0.0002399 |
+| GPT-6.1 Terra | 3/3 | 2.640 s | 1,714 | 98 | US$0.0022040 |
+| Apple on device, before evidence matching | 0/3 | 0.673 s | Combined usage only | — | No API fee |
+
+For the six paid calls the combined estimate was **US$0.0024439**, below the approved US$0.25 ceiling. This uses the reported token counts and standard per-million input and output prices for [Luna](https://developers.openai.com/api/docs/models/gpt-6-luna) and [Terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra). The number is an estimate before billing adjustments. The [test helper](desktop/Tests/OrbitOpenAICheck/CatalogueBudget.swift) caps calls, tokens and spend and does not log responses or credentials. There were no retries or image uploads. The included make targets never run the paid comparison.
+
+The separate **3/3** local result above uses new shuffled inputs and the app's improved evidence selection. A local check can focus a lookup on one matching record and reject a contradictory proposed answer. It does not establish which model can reliably complete a long sequence of computer actions.
+
+### Five fresh sets of browser tasks
+
+Orbit completed **29 of 30** generated cases on the first attempt with Apple on device. The [independent scorer](benchmarks/unseen/README.md) checked answers and final state, including the count of committed writes. The harness supplied 35 approvals across these 30 tasks. Median elapsed time was 3.406 seconds. The six task families were familiar, with fresh wording, layouts, choices and values. These results do not measure unattended operation or transfer to unseen task families.
+
+In the remaining case the app verified a read of a table and paused without answering a time and capacity question. It made no writes. The same lookup passed in seven of eight diagnostic reruns. The original provider error was too broad to establish a cause. Orbit now distinguishes local inference failures without storing private model error text. The [raw results](benchmarks/results/v018-apple.json) keep these repeats separate from the five new sets and from a known development seed that scored 6/6. Run `make test-general` on a Mac with the local model available.
+
+### Local runtime
+
+Measured with `make benchmark` while other build work was running. [Raw samples](benchmarks/results/v018-macos-arm64.json) include per-agent counters. The searches use the offline mock planner and real isolated browser contexts. These times exclude network model calls.
+
+| Operation | Runs | Median (ms) | Range (ms) |
+| --- | ---: | ---: | ---: |
+| Single fixture search | 7 | 479.256 | 471.507–630.887 |
+| Batch of three concurrent searches | 4 | 820.379 | 752.910–931.743 |
+| Semantic privacy filter | 50 | 5.213 | 5.071–7.090 |
+| Filter including image masking | 10 | 45.135 | 44.390–48.308 |
+| Filter 35 visible document lines | 11 | 9.016 | 8.826–9.823 |
+| Same size, synthetic identifier split across lines | 11 | 38.663 | 38.350–39.603 |
+| In-process emergency stop latch | 5 | 0.049 | 0.040–0.059 |
+| Stop including local cleanup | 5 | 34.521 | 34.112–35.368 |
+
+The stop measurements start inside the engine and exclude keyboard delivery and IPC. The document runs also verify which lines remained visible.
+
 ## Orbit 0.1.7 · General tasks and voice
 
 These measurements come from an Apple M5 Pro, 48 GiB RAM, macOS 26.6.2 arm64, CPython 3.12.14 and Playwright 1.66.0. Runs used disposable workspaces and synthetic data. They measure individual components and limited task families. Do not use them to predict success on personal accounts or arbitrary applications.
@@ -24,10 +85,20 @@ The 30-case run made 75 local model calls and used 35 test approvals. Ten tasks 
 
 [OpenAI gpt-5.4-mini](benchmarks/results/general-openai.json) passed **4/6**. [Apple on device](benchmarks/results/general-apple.json) passed **3/6**. Both used seed 976962235 on the earlier pinned implementation. The tasks share a fixed order, while the local server gives each session a different opaque ID. Both runs used headless isolated browser pages and test-only approval of eligible synthetic controls. The results are too small to rank providers.
 
-| Outcome | Apple | OpenAI |
-| --- | ---: | ---: |
-| Actions | 2/4 | 4/4 |
-| Read-only questions | 1/2 | 0/2 |
+The [task generator](benchmarks/unseen/cases.py) reproduces these instructions in order with seed `976962235`. The last column reuses them after fixes. It is excluded from the original comparison.
+
+| Task | OpenAI first run | Apple first run | Apple repeat |
+| --- | --- | --- | --- |
+| Read the tag inside the Marble bundle and file it on the right shelf | Passed | Passed | Passed |
+| Queue Arc Light and Tidal Pool in either order | Passed | Stopped for input after five changes | Passed |
+| Return only the Juniper sample's stock code | Paused, no answer verified | Passed | Passed |
+| Set the article text to 24 points | Passed | Stopped for input after two changes | Passed |
+| Give the code of the earliest available room with at least seven seats | Stopped for input before a verified read | Returned an incorrect answer | Passed |
+| Rename the notebook “Canyon Colours” and save it | Passed | Passed | Passed |
+| **Actions** | **4/4** | **2/4** | **4/4** |
+| **Read-only questions** | **0/2** | **1/2** | **2/2** |
+
+The room test shows why a task's Completed badge alone is insufficient. The original Apple run performed a verified read, but the separate scorer rejected the answer. For actions the scorer also checks the number of committed changes. Correcting a wrong click later can still fail a case.
 
 The first live attempt ended before saving its usage. The operator confirmed an upper bound of US$0.10. For the scored cases the updated test helper saved numerical usage at each step. Case 3 paused and cleared its preview, which halted the helper. That case counts as a failure and its precise cause is unknown. A second segment ran cases 4–6 only. The other read-only case stopped for user input with no verified read. There were no retries within a scored task. Changes between segments were confined to the developer test helper. The synthetic fixture, prompts, model adapter and scoring criteria were unchanged.
 

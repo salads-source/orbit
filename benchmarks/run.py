@@ -92,6 +92,45 @@ def privacy(*, image: bool = False) -> list[float]:
     return samples
 
 
+def document_privacy(*, split: bool) -> list[float]:
+    """Time the bounded document matcher, including reassembled private words."""
+    fragments = [
+        f"Section {i}: The harbour timetable includes two crossings in each direction."
+        for i in range(35)
+    ]
+    if split:
+        fragments[14:16] = ["S123", "4567A"]
+    view = RawView(
+        target="web",
+        generation=1,
+        fingerprint="synthetic",
+        source="playwright",
+        width=800,
+        height=800,
+        elements=[
+            Element(
+                id=f"volatile_pre_bcd_{index}",
+                role="text",
+                text=line,
+                bounds=Rect(x=5, y=20 * index, width=700, height=18),
+            )
+            for index, line in enumerate(fragments)
+        ],
+    )
+    guard = PrivacyFilter(Policy(), allowed_labels={"PUBLIC"})
+    expected = [line for i, line in enumerate(fragments) if not split or i not in (14, 15)]
+    samples = []
+    for i in range(12):
+        start = perf_counter()
+        safe = guard.sanitize(view, str(i))
+        duration = ms(start)
+        if [row["text"] for row in safe["elements"]] != expected:
+            raise RuntimeError("Unexpected document filtering result")
+        if i:
+            samples.append(duration)
+    return samples
+
+
 async def stop(app: Service) -> dict[str, float]:
     """Time the in-process latch separately from browser teardown."""
     listener = asyncio.Event()
@@ -164,6 +203,8 @@ async def measure() -> dict[str, Any]:
     }
     data["privacy_ms"] = privacy()
     data["image_privacy_ms"] = privacy(image=True)
+    data["document_ms"] = document_privacy(split=False)
+    data["split_document_ms"] = document_privacy(split=True)
     with tempfile.TemporaryDirectory(dir="/tmp") as temp:
         root = Path(temp)
         app = Service(root / "control", "", Store(root / "data.sqlite"))
@@ -183,7 +224,15 @@ def main() -> None:
     output = ROOT / "build/benchmarks.json"
     output.parent.mkdir(exist_ok=True)
     output.write_text(json.dumps(data, indent=2) + "\n")
-    for label in ("single", "parallel", "privacy_ms", "image_privacy_ms", "stop"):
+    for label in (
+        "single",
+        "parallel",
+        "privacy_ms",
+        "image_privacy_ms",
+        "document_ms",
+        "split_document_ms",
+        "stop",
+    ):
         values = (
             data[label]
             if label.endswith("_ms")

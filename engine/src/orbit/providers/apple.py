@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Awaitable, Callable
 from time import monotonic
 from typing import Any, Literal
@@ -12,15 +13,45 @@ from pydantic import Field, ValidationError
 from orbit.contracts import Action, Rect, Strict, Target, TargetLost, Verb
 from orbit.privacy import PrivacyBlocked, SanitizedObservation
 
-from .base import Capabilities, Decision, ProviderError, empty_metrics
+from .base import Capabilities, Decision, ErrorCode, ProviderError, empty_metrics
 from .grounding import Grounding, Landmark
 
 Role = Literal["planner", "decision"]
+
+_ENTER = re.compile(r"\b(?:press|hit) (?:the )?(?:enter|return)(?: key)?\b")
+_EXCLUDED = re.compile(
+    r"\b(?:not|never|without|avoid|don['’]t|unless|twice|again|repeat|instead|except|"
+    r"ignore|optionally|or|if|shift|ctrl|control|alt|cmd|command|meta)\b"
+)
+_TEXT_FIELDS = {"input", "textbox", "searchbox", "textarea"}
+
+
+def _requested_enter(instruction: str) -> bool:
+    """Narrow local choices. This never authorises a key or a form submission."""
+    goal = " ".join(instruction.casefold().split())
+    goal = re.sub(
+        r"""^((?:(?:can|could|would) you )?(?:please )?(?:type|enter) )"""
+        r"""(?:"[^"]+"|“[^”]+”|'[^']+')(?= (?:into|in) )""",
+        r"\1value",
+        goal,
+    )
+    if _EXCLUDED.search(goal) or re.search(r"[\"“”\x60']", goal):
+        return False
+    requests = list(_ENTER.finditer(goal))
+    if len(requests) != 1:
+        return False
+    start = goal[: requests[0].start()].rstrip()
+    return not start or bool(
+        re.search(r"(?:[,;.]|\b(?:then|and|please|can you|could you|would you))$", start)
+    )
+
+
 # Limit the local language model to the forms of interaction it can describe.
 SUPPORTED = frozenset(
     {
         "click",
         "type",
+        "press",
         "select",
         "scroll",
         "read",
@@ -69,6 +100,55 @@ class LocalReply(Strict):
     first_token_ms: float = Field(ge=0, le=60_000)
 
 
+class LocalInferenceFailure(Strict):
+    """One category with no native error text, tool call or arbitrary fields."""
+
+    failure: Literal[
+        "context",
+        "busy",
+        "declined",
+        "unsupported",
+        "language",
+        "incomplete",
+        "timeout",
+        "unavailable",
+    ]
+
+    def as_error(self) -> ProviderError:
+        reasons: dict[str, tuple[str, ErrorCode]] = {
+            "context": (
+                "The visible text exceeds the on-device context. Choose a smaller view.",
+                "unavailable",
+            ),
+            "busy": ("The on-device model is busy. Wait a moment before resuming.", "rate_limit"),
+            "declined": (
+                "Apple’s on-device model declined this request. Review the task.",
+                "unavailable",
+            ),
+            "unsupported": (
+                "The on-device model cannot use this response format.",
+                "invalid_response",
+            ),
+            "language": (
+                "The on-device model does not support this language or region.",
+                "unavailable",
+            ),
+            "incomplete": (
+                "The on-device model returned an incomplete response. No new action was sent.",
+                "invalid_response",
+            ),
+            "timeout": (
+                "The on-device model timed out. Review the target before resuming.",
+                "timeout",
+            ),
+            "unavailable": (
+                "The on-device model is unavailable. Check Apple Intelligence settings.",
+                "unavailable",
+            ),
+        }
+        return ProviderError(*reasons[self.failure])
+
+
 LocalChannel = Callable[[str, str, LocalInput], Awaitable[dict[str, Any]]]
 
 
@@ -85,6 +165,13 @@ def _prepare(
     if "image" in snapshot:
         raise PrivacyBlocked("The on-device model only accepts filtered text.")
     actions = [a for a in snapshot["available_actions"] if a in SUPPORTED]
+    if "press" in actions and not (
+        role == "planner"
+        and snapshot["source"] in {"chrome", "playwright"}
+        and _requested_enter(instruction)
+        and any(row["role"] in _TEXT_FIELDS for row in snapshot["elements"])
+    ):
+        actions.remove("press")
     if not any(" · VERIFIED" in item and not item.startswith("wait ·") for item in recent):
         actions = [a for a in actions if a != "finish"]
     controls = [
@@ -175,6 +262,10 @@ class AppleProvider:
             self.metrics["llm_calls"] += 1
             try:
                 raw = await self._channel(self._task, self._target, request)
+                if isinstance(raw, dict) and "failure" in raw:
+                    failure = LocalInferenceFailure.model_validate(raw)
+                    observation.assert_current()
+                    raise failure.as_error()
                 reply = LocalReply.model_validate(raw)
             finally:
                 self.metrics["model_ms"] += (monotonic() - started) * 1000
@@ -196,7 +287,16 @@ class AppleProvider:
                 raise ValueError("Unexpected output")
             target = Target(type="element", id=ids[step.element - 1]) if step.element else None
             value = None
-            if step.verb in {"type", "select", "scroll"}:
+            if step.verb == "press":
+                if (
+                    not step.element
+                    or step.entry != "Enter"
+                    or request.controls[step.element - 1].role not in _TEXT_FIELDS
+                    or any(item.startswith("press · VERIFIED") for item in request.history)
+                ):
+                    raise ValueError("Expected one explicit Enter on a visible browser field")
+                value = step.entry
+            elif step.verb in {"type", "select", "scroll"}:
                 if not step.entry:
                     raise ValueError("Missing value")
                 value = step.entry

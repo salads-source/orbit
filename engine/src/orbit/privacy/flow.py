@@ -31,6 +31,27 @@ _CREDENTIAL = re.compile(
     r"secret[ _-]?key|api[ _-]?key|access[ _-]?token|otp|bearer)\b",
     re.I,
 )
+_CONFIDENTIAL = re.compile(
+    r"\b(confidential|internal only|restricted|not for distribution)\b", re.I
+)
+
+
+def restricted_spans(clean: str, allowed: frozenset[Label]) -> list[tuple[int, int]]:
+    """Classify a normalised block without losing matches spanning two boxes."""
+    if len(clean) > 65536:
+        raise PrivacyBlocked("Too much text to classify")
+    spans = [m.span() for m in _CREDENTIAL.finditer(clean)]
+    if "CONFIDENTIAL" not in allowed:
+        spans.extend(m.span() for m in _CONFIDENTIAL.finditer(clean))
+    try:
+        for label, rule in _CLASSIFIERS:
+            if label == "CREDENTIAL" or label not in allowed:
+                spans.extend(m.span() for m in rule.finditer(clean, timeout=0.025))
+                if len(spans) > 8192:
+                    raise PrivacyBlocked("Too many classified fragments")
+    except (TimeoutError, RecursionError):
+        raise PrivacyBlocked("Could not classify sensitive data") from None
+    return spans
 
 
 def infer(text: str) -> frozenset[Label]:
@@ -41,7 +62,7 @@ def infer(text: str) -> frozenset[Label]:
     labels: set[Label] = {"PUBLIC"}
     if _CREDENTIAL.search(clean):
         labels.add("CREDENTIAL")
-    if re.search(r"\b(confidential|internal only|restricted|not for distribution)\b", clean, re.I):
+    if _CONFIDENTIAL.search(clean):
         labels.add("CONFIDENTIAL")
     try:
         for label, rule in _CLASSIFIERS:

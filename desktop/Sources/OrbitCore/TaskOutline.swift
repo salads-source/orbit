@@ -35,6 +35,10 @@ public struct TaskOutline: Equatable, Sendable {
     }
 
     public init(steps: [GoalStep], userText: String) throws {
+        try self.init(steps: steps, userText: userText, fileFilter: nil)
+    }
+
+    private init(steps: [GoalStep], userText: String, fileFilter: LocalFileQuery?) throws {
         guard !userText.isEmpty, userText.unicodeScalars.count <= 4096, (1...6).contains(steps.count),
             CommandIntent.control(userText) == nil
         else { throw Self.invalid }
@@ -65,7 +69,7 @@ public struct TaskOutline: Equatable, Sendable {
                     leading = try OrderedCommand(destinations: destinations)
                     destinations.removeAll()
                 }
-                let explicit = try LocalFileQuery.parse(userText)
+                let explicit = try fileFilter ?? LocalFileQuery.parse(userText)
                 if let explicit {
                     query = explicit
                 } else {
@@ -135,7 +139,7 @@ public struct TaskOutline: Equatable, Sendable {
         Set(text.split(whereSeparator: \.isWhitespace).compactMap(site))
     }
 
-    private static func site(_ token: Substring) -> String? {
+    static func site(_ token: Substring) -> String? {
         guard token.contains(".") else { return nil }
         return try? CommandIntent.website(unwrappedSiteToken(String(token)))
     }
@@ -186,6 +190,15 @@ public struct TaskOutline: Equatable, Sendable {
         guard let sites = directSites(userText) else { return nil }
         let steps = sites.map { GoalStep(tool: .website, target: $0) } + [GoalStep(tool: .answer)]
         return try TaskOutline(steps: steps, userText: userText)
+    }
+
+    static let sourceRead = "Read the visible text"
+
+    /// Keep the filename filter local. A website gets exactly the same
+    /// independent read whether it precedes or follows the folder choice.
+    public static func explicitMixedQuestion(_ userText: String) throws -> TaskOutline? {
+        guard let sources = MixedSourceQuestion(userText) else { return nil }
+        return try TaskOutline(steps: sources.steps, userText: userText, fileFilter: sources.filter)
     }
 
     private static func directSites(_ userText: String) -> [String]? {
@@ -265,12 +278,12 @@ public struct TaskOutline: Equatable, Sendable {
             guard !task.localizedCaseInsensitiveContains(".invalid") else { throw invalid }
             guard task.isEmpty || directRead(task) else { return steps }
             normalized.append(
-                .init(tool: .website, target: source.target, instruction: "Read the visible text"))
+                .init(tool: .website, target: source.target, instruction: sourceRead))
         }
         return normalized + [answer]
     }
 
-    private static func directRead(_ request: String) -> Bool {
+    static func directRead(_ request: String) -> Bool {
         guard request.unicodeScalars.count <= 4096 else { return false }
         let text = CommandIntent.requestBody(request)
         let read =
@@ -332,6 +345,7 @@ public struct TaskOutline: Equatable, Sendable {
         if sites.count >= 2 { return true }
         if (try? LocalFileQuery.parse(text)) != nil { return true }
         if mentionsFile(text) {
+            if !sites.isEmpty, MixedSourceQuestion(text) != nil { return true }
             if matches(#"\b(?:selected|chosen|local|my)\b[^,;.!?]{0,72}\b(?:files?|documents?)\b"#) {
                 return true
             }

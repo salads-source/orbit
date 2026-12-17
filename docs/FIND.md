@@ -21,6 +21,12 @@ Use **Check sources** to compare the response with the excerpt. A partial excerp
 
 ## Combine a file with other results
 
+For a question about one file and one to four named web addresses, you can type or dictate all sources in one request. Try “Read my booking file on this Mac and the timetable at example.org, then tell me which gate is assigned to my service.” Substitute an actual timetable address. The page must show the relevant text without extra interaction.
+
+Orbit recognises explicit source lists locally and shows them for review. It preserves their order, asks you to choose the folder and file, then lets you choose which page excerpts to include. The sites never receive your file. A remote answer provider can receive selected text only after review. If the phrasing is ambiguous, check the proposed plan or name each source separately.
+
+For two selected excerpts with repeated records and a shared identifier or name, Orbit can narrow local reasoning to the matching row. A conflicting match, missing complete row or model answer contradicting the matched value can stop the answer. This check covers a subset of lookups. Always inspect the original receipts, especially when an excerpt was shortened.
+
 A [reviewed plan](COMMANDS.md) may include one search before, between or after app and website steps. Orbit waits for you to choose a folder. Other tasks receive only their own instructions. The file excerpt is available solely to the final [answer or unsent draft](SUGGESTIONS.md).
 
 | What you want | What to choose |

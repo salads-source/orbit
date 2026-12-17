@@ -21,6 +21,10 @@ enum OrbitOpenAICheck {
     static func main() async {
         do {
             let args = Array(CommandLine.arguments.dropFirst())
+            if args == [CatalogueCheck.local] || args == [CatalogueCheck.paid] {
+                try await CatalogueCheck().run(live: args == [CatalogueCheck.paid])
+                return
+            }
             if args == [GeneralCheck.rehearsal] || args == [GeneralCheck.paid] {
                 try await GeneralCheck(live: args == [GeneralCheck.paid]).run()
                 return
@@ -44,6 +48,7 @@ enum OrbitOpenAICheck {
     }
 
     static func approvedProfile(for origin: String = site) async throws -> Provider {
+        let comparison = origin == CatalogueCheck.origin
         guard Brand.bundleIdentifier == "org.orbit.local",
             let bytes = UserDefaults.standard.persistentDomain(forName: Brand.bundleIdentifier)?[
                 "orbit.preferences.v1"] as? Data,
@@ -54,15 +59,15 @@ enum OrbitOpenAICheck {
             let saved = settings.profiles[.openai],
             saved.destination(.openai) == "https://api.openai.com/v1",
             saved.approvedEndpoint == saved.destination(.openai),
-            saved.model == "gpt-5.4-mini"
+            comparison || saved.model == "gpt-5.4-mini"
         else { throw Failure.settings }
-        // Only this model and its reviewed standard prices are covered by
-        // this test budget. Production models remain fully configurable.
+        // The catalogue comparison has separately priced fixed arms. Other
+        // experiments use the saved mini profile and its own approved rates.
         var profile = Profile()
-        profile.model = saved.model
+        profile.model = comparison ? "gpt-6-luna" : saved.model
         profile.approvedEndpoint = saved.approvedEndpoint
-        profile.inputUsdPerMillion = 0.75
-        profile.outputUsdPerMillion = 4.5
+        profile.inputUsdPerMillion = comparison ? 0.1 : 0.75
+        profile.outputUsdPerMillion = comparison ? 0.5 : 4.5
         let session = CredentialSession()
         defer { session.lock() }
         guard let key = try? await session.get(profile.account(.openai)) else {

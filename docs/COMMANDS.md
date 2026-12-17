@@ -19,7 +19,7 @@ In **Background**, ask a simple question naming **two to five different web addr
 3. Under **Choose results for the answer**, select the excerpts you want. Each page contributes at most 1,500 characters. The combined selection must fit in 4,096 characters including numbering and separators. If it is too long, Orbit asks you to select fewer results.
 4. Choose a model to answer your original question. The [answer review](SUGGESTIONS.md) lets you check the selected sources against the response.
 
-Conditions, clicks, mixed app and website tasks or requests to draft a message may need a proposed plan and separate model calls. A question about one open page follows the usual single-target route. For one local file, [choose a folder and preview the file](FIND.md).
+One file and up to four named websites can also be read in a [reviewed source list](FIND.md#combine-a-file-with-other-results). Conditions, clicks, mixed app and website tasks or requests to draft a message may need a proposed plan and separate model calls. A question about one open page follows the usual single-target route. For one local file, [choose a folder and preview the file](FIND.md).
 
 ## Compare apps
 

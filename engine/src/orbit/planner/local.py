@@ -69,11 +69,19 @@ _NO_INPUT = re.compile(
     r"\b(?:(?:do not|don't|never) (?:actually )?(?:click|interact|make changes)"
     r"|without (?:clicking|interacting|making changes))\b"
 )
+_HOURS = re.compile(
+    r"^(?:(?:please|can you|could you|would you) )*(?:what time|when) "
+    r"(?:do|does|did|will) (?:[\w'-]+ ){1,8}(?:open|close)\b"
+)
 
 
 def asks_about_view(goal: str) -> bool:
     """Only trust the original user instruction when selecting local read evidence."""
     text = normalise(unicodedata.normalize("NFKC", goal).replace("’", "'"))
+    # A verb in an opening-hours question describes a fact. Exclude only
+    # that verb so any other requested operation still requires a plan.
+    if hours := _HOURS.match(text):
+        text = hours[0].rsplit(" ", 1)[0] + " " + text[hours.end() :]
     return bool(_QUESTION.match(text)) and not _CHANGE.search(_NO_INPUT.sub("", text))
 
 

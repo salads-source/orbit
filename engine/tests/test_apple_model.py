@@ -29,6 +29,49 @@ async def observation():
 
 
 @pytest.mark.parametrize(
+    ("category", "code", "word"),
+    [
+        ("busy", "rate_limit", "busy"),
+        ("declined", "unavailable", "declined"),
+        ("context", "unavailable", "context"),
+        ("language", "unavailable", "language"),
+        ("timeout", "timeout", "timed out"),
+        ("unavailable", "unavailable", "Apple Intelligence"),
+        ("unsupported", "invalid_response", "format"),
+        ("incomplete", "invalid_response", "incomplete"),
+    ],
+)
+async def test_known_local_failures_are_distinct_and_do_not_retry(category, code, word):
+    async def local(*args):
+        return {"failure": category}
+
+    planner = AppleProvider(local, "test", "native:fixture")
+    with pytest.raises(ProviderError, match=word) as error:
+        await planner.plan("Save", await observation(), [])
+    assert error.value.code == code
+    assert planner.metrics["llm_calls"] == 1
+
+
+@pytest.mark.parametrize(
+    "packet",
+    [
+        {"failure": "PRIVATE_MARKER"},
+        {"failure": "busy", "message": "PRIVATE_MARKER"},
+        {**planned(), "failure": "busy"},
+    ],
+)
+async def test_failure_may_not_contain_untrusted_text_or_propose_an_action(packet):
+    async def local(*args):
+        return packet
+
+    planner = AppleProvider(local, "test", "native:fixture")
+    with pytest.raises(ProviderError, match="invalid choice") as error:
+        await planner.plan("Click", await observation(), [])
+    assert "PRIVATE_MARKER" not in str(error.value)
+    assert error.value.code == "invalid_response"
+
+
+@pytest.mark.parametrize(
     "settings",
     [
         {"endpoint": "http://127.0.0.1:1234"},

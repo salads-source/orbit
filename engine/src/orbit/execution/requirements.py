@@ -50,7 +50,9 @@ class _Effect:
         if action.action != self.verb:
             return False
         actual = action.value or ""
-        if self.value and (actual.casefold() if self.verb == "press" else actual) != self.value:
+        if self.verb == "press":
+            actual = _key_name(actual)
+        if self.value and actual != self.value:
             return False
         if exact:
             if self.verb in {"click", "double_click", "type"} and not self.control:
@@ -75,6 +77,11 @@ class _Effect:
             if candidates and (not action.target or action.target.id not in candidates):
                 return False
         return True
+
+
+def _key_name(value: str) -> str:
+    key = value.casefold()
+    return "enter" if key == "return" else key
 
 
 def _requirements(goal: str) -> list[_Effect]:
@@ -128,7 +135,7 @@ def _requirements(goal: str) -> list[_Effect]:
                 )
             )
         elif verb == "press" and re.fullmatch(r"[a-zA-Z0-9+_-]{1,32}", argument):
-            effects.append(_Effect("press", value=argument.casefold()))
+            effects.append(_Effect("press", value=_key_name(argument)))
         else:
             effects.append(_Effect(verb))
     return effects

@@ -6,7 +6,7 @@ extension LocalInput {
     /// action. The engine independently checks its receipts and the fresh view.
     func outcomeRows(operations: Set<String>) -> [Int] {
         guard operations == ["finish", "ask_user"] else { return [] }
-        if let row = corroboratedTextRow { return [row] }
+        if let row = corroboratedOutcomeRow { return [row] }
         let changed = Set(feedback)
         let rows = controls.filter { changed.contains($0.number) }
         guard rows.count <= 8,
@@ -26,7 +26,7 @@ extension LocalInput {
                 verb: "ask_user", element: 0, entry: "",
                 message: "I couldn’t confirm every requested change. What should I check next?")
         }
-        // Report exactly the supporting visible status, never invented prose.
+        // Report exactly the supporting visible text, never invented prose.
         return .init(verb: "finish", element: 0, entry: "", message: item.text)
     }
 
@@ -84,6 +84,51 @@ extension LocalInput {
             result != label
         else { return nil }
         return index
+    }
+
+    var corroboratedOutcomeRow: Int? {
+        corroboratedTextRow ?? verifiedSelectionRow
+    }
+
+    /// A request for one literal option can be reviewed after the engine
+    /// verifies that exact control changed. The ordinal alone cannot identify
+    /// a write, and a matching value on another field is never evidence.
+    var verifiedSelectionRow: Int? {
+        guard reviewingChange, lastVerifiedVerb == "select", actions.contains("ask_user"),
+            landmark == nil, let changes = changedControls, changes.count == 1,
+            let index = changes.first,
+            history.last?.hasPrefix(
+                "Last write verified on control \(index). Changed controls: \(index) = ") == true,
+            instruction.count <= 192
+        else { return nil }
+        let menus = controls.filter {
+            ["combobox", "axpopupbutton", "listbox"].contains($0.role.lowercased())
+        }
+        guard menus.count == 1, let menu = menus.first, menu.number == index,
+            menu.role.lowercased() != "listbox"
+        else { return nil }
+
+        // Match the whole user command, including the whole visible value.
+        // Leave repeated, conditional and multi-step requests to the normal
+        // planner, even if a page supplies those words in an option label.
+        let value = menu.text.trimmingCharacters(in: .whitespaces)
+        guard (1...96).contains(value.count),
+            value.range(of: #"^[\p{L}\p{N}][\p{L}\p{M}\p{N} '_’\-]*$"#, options: .regularExpression)
+                != nil,
+            value.range(
+                of:
+                    #"(?i)\b(?:and|or|then|also|if|unless|until|except|without|before|after|not|again|twice|times|repeat|each|every|both|all)\b"#,
+                options: .regularExpression) == nil
+        else { return nil }
+        let literal = NSRegularExpression.escapedPattern(for: value)
+        let pattern =
+            #"^(?:select|pick|choose)\s+(?:the\s+)?(?:option\s+)?"#
+            + "(?:\(literal)|\"\(literal)\"|“\(literal)”|'\(literal)')"
+            + #"(?:\s+(?:in|from|on)\s+(?:the\s+)?(?:drop[ -]?down(?: menu| list)?|menu|selector|combo[ -]?box|picker))?[.!?]?$"#
+        let request = CommandIntent.requestBody(
+            instruction.trimmingCharacters(in: .whitespacesAndNewlines))
+        return request.range(of: pattern, options: [.regularExpression, .caseInsensitive]) == nil
+            ? nil : index
     }
 
     func alreadyEntered(_ item: Control) -> Bool {

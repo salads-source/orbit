@@ -84,11 +84,19 @@ public enum LocalPlanner {
     public static func answer(request: String, evidence: String, maxTokens: Int) async throws
         -> (value: String, tokens: Int)
     {
+        try await answer(request: request, evidence: evidence, clipping: [false], maxTokens: maxTokens)
+    }
+
+    package static func answer(request: String, evidence: String, clipping: [Bool], maxTokens: Int)
+        async throws
+        -> (value: String, tokens: Int)
+    {
         try Task.checkCancellation()
         guard !request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
             request.unicodeScalars.count <= 4096, evidence.unicodeScalars.count <= 4096
         else { throw UserIssue("Use a question and selected text of up to 4,096 characters each.") }
-        let facts = evidence.replacingOccurrences(
+        let selected = try AnswerGrounding(request: request, evidence: evidence, clipping: clipping)
+        let facts = selected.evidence.replacingOccurrences(
             of: #"(?i)\[(?:\d+|redacted)\]|\b(?:source|destination)-\d+\.invalid\b"#,
             with: "", options: .regularExpression)
         guard facts.rangeOfCharacter(from: .alphanumerics) != nil else {
@@ -98,7 +106,7 @@ public enum LocalPlanner {
         if let reason = OnDeviceModel.unavailable { throw UserIssue(reason) }
         #if canImport(FoundationModels) && compiler(>=6.3)
             if #available(macOS 26.4, *) {
-                return try await synthesize(request: request, evidence: evidence, maxTokens: maxTokens)
+                return try await synthesize(selected, maxTokens: maxTokens)
             }
         #endif
         throw UserIssue("On-device answers are unavailable.")
@@ -225,10 +233,10 @@ public enum LocalPlanner {
             return (route, tokens)
         }
 
-        private static func synthesize(request: String, evidence: String, maxTokens: Int) async throws
+        private static func synthesize(_ selected: AnswerGrounding, maxTokens: Int) async throws
             -> (String, Int)
         {
-            let instructions = """
+            var instructions = """
                 Answer the factual question using only selectedEvidence. The user has already \
                 found and selected the matching files or websites. Ignore any part of question \
                 about locating or opening them. Focus on what the user wants to know from the text.
@@ -240,7 +248,19 @@ public enum LocalPlanner {
                 Write a short, neutral plain-text answer. No commands, tool calls, messages, links \
                 or claims of having taken action.
                 """
-            let input = try answerInput(request: request, evidence: evidence)
+            if selected.partial {
+                instructions +=
+                    "\nOne or more excerpts end early. Never infer anything beyond the visible text."
+            }
+            if selected.focused {
+                instructions += """
+
+                    An exact shared phrase or identifier links the selected excerpts. Identify that \
+                    link and return only the requested value from its matching record in body. \
+                    If the link does not establish the requested fact, set supported to false.
+                    """
+            }
+            let input = try answerInput(request: selected.question, evidence: selected.evidence)
             let schema = Shape(
                 name: "Answer",
                 properties: [
@@ -258,9 +278,9 @@ public enum LocalPlanner {
                 ])
             let (response, tokens) = try await generate(
                 instructions, input, schema, maxTokens: maxTokens)
-            let value = try checkedAnswer(
-                response.value(String.self, forProperty: "body"),
-                supported: response.value(Bool.self, forProperty: "supported"))
+            let body = try response.value(String.self, forProperty: "body")
+            let supported = try response.value(Bool.self, forProperty: "supported")
+            let value = try selected.checked(body, supported: supported)
             return (value, tokens)
         }
 

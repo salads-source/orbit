@@ -49,9 +49,13 @@ test-board: fixtures/chess/node_modules/chess.js/package.json
 rehearse-board: fixtures/chess/node_modules/chess.js/package.json
 	$(SWIFT) run OrbitOpenAICheck --rehearse-board
 
-.PHONY: test-apple test-sources
+.PHONY: test-apple test-sources test-public
 test-sources:
-	$(SWIFT) test -Xswiftc -DORBIT_ENGINE_TEST -Xswiftc -DORBIT_APPLE_MODEL_TEST -Xswiftc -DORBIT_LOCAL_SYNTHESIS_TESTS --filter 'testAutomaticComparisonOfTwoIndependentNotices|AnswerOutlineTests/testApple'
+	$(SWIFT) test -Xswiftc -DORBIT_ENGINE_TEST -Xswiftc -DORBIT_APPLE_MODEL_TEST -Xswiftc -DORBIT_LOCAL_SYNTHESIS_TESTS --filter 'testAutomaticComparisonOfTwoIndependentNotices|AnswerOutlineTests/testApple|AnswerGroundingTests/testApple|MixedSourceEvaluationTests'
+
+# Explicit opt-in to external sites. No credentials, authenticated profiles or paid models.
+test-public:
+	ORBIT_PUBLIC_TESTS=1 $(SWIFT) test --scratch-path .build/public-reading -Xswiftc -DORBIT_ENGINE_TEST -Xswiftc -DORBIT_APPLE_MODEL_TEST -Xswiftc -DORBIT_PUBLIC_WEB_TESTS --filter 'Public(Reading|Interaction)Tests'
 
 test-apple:
 	npm --prefix extension run build

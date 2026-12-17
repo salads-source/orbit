@@ -71,6 +71,10 @@ A plan may include a [folder search](docs/FIND.md) and a final [answer or draft]
 
 ### Which decisions use a model?
 
+An explicit list of one text file and up to four sites can take the [local source route](desktop/Sources/OrbitCore/MixedSourceQuestion.swift). The desktop validates the list and prompts for a file selection. Site reads are separate tasks. A final answer uses only selected receipts. [Evidence matching](desktop/Sources/OrbitCore/AnswerGrounding.swift) recognises a subset of two-source questions with a repeated record structure and a shared name or identifier. It can focus local inference and veto answers contradicted by a unique record. A missing match never grants additional browsing. The remote branch preserves the reviewed request and checks the returned text locally.
+
+For explicit literal requests the [answer check](engine/src/orbit/execution/answer_evidence.py) compares the model's proposal with text in the current, revalidated frame. It accepts equivalent complete calendar dates and unambiguous 12-hour or 24-hour times and rejects partial identifier matches. These checks do not establish the correctness of general explanations. A model reading a wrong line can still return a value that occurs elsewhere on the page.
+
 [Direct browser scrolling](engine/src/orbit/planner/scroll.py) has a closed vocabulary and a bounded count. The desktop recognises the whole instruction before any key lookup. The engine revalidates it, observes the selected page and verifies every movement. An invalid shortcut cannot fall back to remote planning.
 
 For a straightforward comparison of two to five exact website addresses, the client constructs a read-only outline locally and shows it for review. Each website contributes up to 1,500 filtered characters without vision or a model request. After collection the user chooses which excerpts to include. The bounded synthesis call receives the filtered question and selected evidence. Ambiguous goals can still use the ordinary proposal flow.

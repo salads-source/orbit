@@ -12,6 +12,7 @@ from urllib.parse import unquote, urlsplit
 
 from orbit.contracts import RawView, Verb
 
+from .calendar import printed_days
 from .flow import _TOKEN, FlowPolicy, Label, infer
 from .image import render, valid_region
 from .masking import correlate, safe_identity, safe_role
@@ -190,7 +191,17 @@ class PrivacyFilter:
                 raise PrivacyBlocked("A hidden element changed identity")
             private.append(item.bounds)
 
+        original = raw
+        raw, dates = printed_days(original, policy, origin, self._text)
         masked = correlate(raw, private, self._text, allowed_labels=self.allowed_labels)
+        # An alias or overlap can be discovered later in the same frame.
+        # Recheck the original spelling before exposing a projected date.
+        if dates and (
+            dates & masked.hidden
+            or any(self._text.remembered_spans(original.elements[i].text) for i in dates)
+        ):
+            raw = original
+            masked = correlate(raw, private, self._text, allowed_labels=self.allowed_labels)
         self.metrics["privacy_redactions"] += len(masked.hidden)
         visible: list[dict[str, Any]] = []
         used = 0

@@ -61,11 +61,22 @@ public struct CommandBar: View {
             MessageBar(studio: studio)
             if studio.microphoneActive || listening { VoiceStatus(studio: studio) }
             HStack(spacing: 12) {
-                TextField(prompt, text: $studio.draft, axis: .vertical)
+                TextField("", text: $studio.draft, axis: .vertical)
                     .lineLimit(1...3)
                     .textFieldStyle(.plain)
+                    .overlay(alignment: .leading) {
+                        if studio.draft.isEmpty {
+                            Text(prompt)
+                                .foregroundStyle(.primary.opacity(0.82))
+                                .lineLimit(1)
+                                .padding(.leading, 2)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
                     .font(.system(size: 18, weight: .regular))
                     .accessibilityLabel("Instruction")
+                    .accessibilityHint(prompt)
                     .help(
                         studio.inquiry == nil
                             ? "Return to send · Shift-Return for a new line"

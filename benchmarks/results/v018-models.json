@@ -1,0 +1,140 @@
+{
+  "date": "2026-12-17",
+  "release": "0.1.8 development",
+  "method": "Matched public excerpts and one shuffled synthetic assignment list. Answer synthesis only. No browser action tools. First Apple pass before local row matching. The two providers used different provider-specific instructions and schemas.",
+  "input_kind": "Public Project Gutenberg catalogue excerpts and synthetic rosters, filtered locally",
+  "approval_usd": 0.25,
+  "screenshots": 0,
+  "paid_calls": 6,
+  "rates_usd_per_million_tokens": {
+    "gpt-6-luna": {
+      "input": 0.1,
+      "output": 0.5
+    },
+    "gpt-6.1-terra": {
+      "input": 1,
+      "output": 5
+    }
+  },
+  "samples": [
+    {
+      "book": 1342,
+      "source": "https://www.gutenberg.org/ebooks/1342",
+      "filtered_bytes": 1423,
+      "evidence_sha256_prefix": "f71c057f87a7"
+    },
+    {
+      "book": 11,
+      "source": "https://www.gutenberg.org/ebooks/11",
+      "filtered_bytes": 1438,
+      "evidence_sha256_prefix": "09299bcc0434"
+    },
+    {
+      "book": 2701,
+      "source": "https://www.gutenberg.org/ebooks/2701",
+      "filtered_bytes": 1429,
+      "evidence_sha256_prefix": "991bd1738583"
+    }
+  ],
+  "trials": [
+    {
+      "book": 1342,
+      "model": "gpt-6-luna",
+      "matched": true,
+      "input_tokens": 570,
+      "output_tokens": 26,
+      "elapsed_seconds": 3.424573959,
+      "estimate_usd": 7e-05
+    },
+    {
+      "book": 1342,
+      "model": "gpt-6.1-terra",
+      "matched": true,
+      "input_tokens": 570,
+      "output_tokens": 30,
+      "elapsed_seconds": 2.018352,
+      "estimate_usd": 0.00072
+    },
+    {
+      "book": 11,
+      "model": "gpt-6.1-terra",
+      "matched": true,
+      "input_tokens": 560,
+      "output_tokens": 43,
+      "elapsed_seconds": 5.445944208,
+      "estimate_usd": 0.000775
+    },
+    {
+      "book": 11,
+      "model": "gpt-6-luna",
+      "matched": true,
+      "input_tokens": 560,
+      "output_tokens": 56,
+      "elapsed_seconds": 0.958515375,
+      "estimate_usd": 8.4e-05
+    },
+    {
+      "book": 2701,
+      "model": "gpt-6-luna",
+      "matched": true,
+      "input_tokens": 584,
+      "output_tokens": 55,
+      "elapsed_seconds": 1.136237708,
+      "estimate_usd": 8.59e-05
+    },
+    {
+      "book": 2701,
+      "model": "gpt-6.1-terra",
+      "matched": true,
+      "input_tokens": 584,
+      "output_tokens": 25,
+      "elapsed_seconds": 2.640493917,
+      "estimate_usd": 0.000709
+    },
+    {
+      "book": 1342,
+      "model": "Apple on device",
+      "matched": false,
+      "tokens": 678,
+      "elapsed_seconds": 1.056598041
+    },
+    {
+      "book": 11,
+      "model": "Apple on device",
+      "matched": false,
+      "tokens": 673,
+      "elapsed_seconds": 0.672975666
+    },
+    {
+      "book": 2701,
+      "model": "Apple on device",
+      "matched": false,
+      "tokens": 691,
+      "elapsed_seconds": 0.664627708
+    }
+  ],
+  "summary": {
+    "gpt-6-luna": {
+      "matched": 3,
+      "total": 3,
+      "median_seconds": 1.136237708,
+      "input_tokens": 1714,
+      "output_tokens": 137,
+      "estimate_usd": 0.0002399
+    },
+    "gpt-6.1-terra": {
+      "matched": 3,
+      "total": 3,
+      "median_seconds": 2.640493917,
+      "input_tokens": 1714,
+      "output_tokens": 98,
+      "estimate_usd": 0.002204
+    },
+    "Apple on device": {
+      "matched": 0,
+      "total": 3,
+      "median_seconds": 0.672975666
+    }
+  },
+  "estimated_combined_usd": 0.0024439
+}
