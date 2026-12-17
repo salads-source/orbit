@@ -21,6 +21,9 @@ struct AgentInspector: View {
                     Button("Show journal") {
                         studio.diagnosticsTab = 1; studio.open(.diagnostics)
                     }
+                    if let receipt = ActionReceipt(task) {
+                        Button("Export action sources…") { receipt.save(in: studio) }
+                    }
                     if task.canContinue {
                         Divider()
                         Menu("Priority") {
@@ -52,13 +55,8 @@ struct AgentInspector: View {
                 HStack(spacing: 5) {
                     Text(studio.targetName(task.target, task: task)).lineLimit(1)
                     Text("·")
-                    Text(
-                        task.cueWorkspace == true && task.provider == "mock"
-                            ? "Local direction tracking"
-                            : task.directScroll != nil || task.isLocalExcerpt
-                                ? "Local command"
-                                : ProviderKind(rawValue: task.provider)?.title ?? task.provider
-                    )
+                    Text(task.inspectorProvider)
+                        .help("Activity shows which actions used a planner or a local control.")
                 }.foregroundStyle(.secondary).font(.callout)
             }
             if task.requiresRestart == true {
@@ -154,13 +152,7 @@ private struct Activity: View {
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if !task.history.isEmpty {
-                Caption("Action history")
-                ForEach(Array(task.history.enumerated()), id: \.offset) { _, event in
-                    ActionLabel(event: event)
-                }
-            }
-            if let steps = task.decisions, !steps.isEmpty {
+            if let receipt = ActionReceipt(task) {
                 DisclosureGroup(isExpanded: $showingSources) {
                     VStack(alignment: .leading, spacing: 9) {
                         Text(
@@ -168,7 +160,7 @@ private struct Activity: View {
                         )
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                        ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
+                        ForEach(Array(receipt.steps.enumerated()), id: \.offset) { index, step in
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 Text("\(index + 1)").monospacedDigit().foregroundStyle(.secondary)
                                 Text(
@@ -195,16 +187,29 @@ private struct Activity: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .font(.callout).padding(.vertical, 6)
                 } label: {
-                    Text("Who chose each action?")
-                        .contentShape(Rectangle())
-                        .onTapGesture { showingSources.toggle() }
-                        .setupControl("inspector.sources", studio: studio)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Who chose each action?")
+                            .setupControl("inspector.sources", studio: studio)
+                        Text(receipt.summary)
+                            .font(.callout).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
+                            .setupControl("inspector.breakdown", studio: studio)
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture { showingSources.toggle() }
                 }
             } else if !task.history.isEmpty {
                 Text("This history doesn’t record who chose each action.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .setupControl("inspector.unattributed", studio: studio)
+            }
+            if !task.history.isEmpty {
+                Caption("Action history")
+                ForEach(Array(task.history.enumerated()), id: \.offset) { _, event in
+                    ActionLabel(event: event)
+                }
             }
             if task.mode == .dryRun {
                 Label("Dry run leaves the target unchanged.", systemImage: "shield")

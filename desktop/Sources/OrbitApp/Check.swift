@@ -568,6 +568,7 @@ import SwiftUI
         }
         studio.selected = task.id
         try await settle()
+        try checkVisibleRows(["inspector.breakdown"], in: windows.workspace)
         try press("inspector.sources", in: windows.workspace)
         try await settle()
         for theme in [Preferences.Appearance.light, .dark] {

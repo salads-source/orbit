@@ -98,6 +98,8 @@ The default private directory is `~/Library/Application Support/Orbit/`. It can 
 
 Task records include timestamps, state, target class and provider kind. Journal rows contain action metadata and dependency references. Workflow records retain the given name, exact origin, opaque element references, relative geometry, parameter names and version. Saved workflows do not contain field values. Names and origins can themselves be sensitive. Sample browser recordings are exported only when the user chooses to save a reviewed JSON file.
 
+An optional [action source export](docs/DESKTOP.md#reading-an-action-receipt) contains up to 40 recent verbs, proposal sources, review flags and outcomes. The sequence can reveal what kinds of actions were attempted. Choose a private destination. Clearing Orbit’s history does not remove an exported file.
+
 Use **Settings → Storage** to manage retention, clear eligible history and recovery copies, clear workflows or reset data. Remove planner keys through **Models** and a separate OpenAI speech key through **Voice**. Remove the native host from **Chrome** and the extension from Chrome itself when no longer needed. Explicit exports, local test artifacts, Keychain backups, browser site data and files already changed by an action may require separate cleanup. **Orbit Trash** remains inside the selected folder. See [file retention and recovery](docs/RECOVERY.md).
 
 Directory permissions and SQLite secure deletion are defence in depth. The database and private file snapshots have no independent encryption. Filesystem snapshots and backups can preserve older data. A compromised process running as your macOS user, a malicious application, or a website's own network activity is outside Orbit's managed information-flow boundary.

@@ -47,6 +47,8 @@ If a step already succeeded, a later mismatch requires a new instruction. Check 
 
 Press **Control–Option–Space → Live**. Switch off listening for keyboard-only work. Front-window preview, local images, public name lookup and sending filtered public text to the selected provider are independent choices. **Start Live when I open Orbit** remembers your local startup choices. You can turn it off from Settings. The normal single-command mode still starts in Dry run on a fresh install.
 
+Say the whole site name. A title such as `Parks and Recreation` can contain “and”. Orbit keeps both halves together and asks you to check an ambiguous name before a public lookup. When typing a title that sounds like two commands, use quotes, for example `Open the website “Pause and Play”, then read the heading`. Review the destination before continuing.
+
 | Request | Behavior during Live |
 | --- | --- |
 | `Open Calculator` followed by `Read the visible text` | Launch a stopped application after review or identify the running application's focused window. A confirmed window reference lasts up to two minutes. A follow-up starts its own normally permissioned task. A failed identity check cannot switch to another app. |
@@ -128,7 +130,9 @@ Repeated clicks have a separate, much narrower permission. On supported Next and
 
 The screenshots show actual synthetic file operations and an offline replay. In the UI check a test controller reviewed the file changes. A model label identifies the planner that proposed an action. The label alone cannot establish that a paid endpoint handled it.
 
-Open **Agents → Activity → Who chose each action?** for up to 40 checked actions from the current task and its follow-ups. The app distinguishes actions proposed by a model, model choices limited to the next requested step, direct local commands, setup and verification reads, visual tracking, the on-device planner, saved workflows and the offline mock. A review means that the specific proposal had its own approval. This report covers checked engine actions. For an interrupted dispatch use the journal. The transcript, credentials and typed values are absent from this metadata.
+Open **Agents → Activity**. The configured provider at the top can differ from the controller that supplied a particular action. **Who chose each action?** shows counts by source. Expand it for the most recent 40 checked actions in this workspace, including follow-ups. The app distinguishes model proposals, model choices limited to the next requested step, direct local commands, setup and verification reads, visual tracking, the on-device planner, saved workflows and the offline mock. A review means that the specific proposal had its own approval. The source counts include failed and inconclusive checks. A model call can also produce no checked action.
+
+Choose **Agent options (…) → Export action sources…** to keep a local copy before closing the app. Each JSON row contains the verb, proposal source, review flag and verification outcome. It omits task IDs, timestamps, model settings, goals, targets, credentials, observations and typed values. Older histories without source records do not offer export. For an interrupted dispatch check the journal. A receipt does not identify who supplied the original instruction or whether an external test controller limited the permitted actions.
 
 An action can be verified and the larger goal still be incomplete. A model calling a save successful after reading the screen produces no evidence of a save. For an important action, include a check you can independently verify and examine an uncertain result before trying again.
 
