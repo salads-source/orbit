@@ -71,6 +71,13 @@ struct ModelEditor: View {
                 Toggle("Stream responses", isOn: $studio.preferences.activeProfile.stream)
                 Toggle(
                     "Use provider structured output", isOn: $studio.preferences.activeProfile.structured)
+                if kind == .openai && profile.structured {
+                    Text(
+                        "OpenAI can stream read-only answers and decisions. When a task can make changes, Orbit requests each planned action in one complete reply."
+                    )
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
 
                 VendorOptions(studio: studio)
                 if !profile.isLocal(kind), !destination.isEmpty {

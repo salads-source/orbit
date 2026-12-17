@@ -23,6 +23,7 @@ async def browser_check(root: Path, runtime: Path, python: Path) -> None:
     from orbit.browser import BrowserHub
     from test_browser_extension import chrome
     from test_chrome_answers import check_first_turn_answer
+    from test_chrome_openai_search import check_openai_search
     from test_process import child
 
     async with asyncio.timeout(55), child(engine=runtime / "engine", python=python) as client:
@@ -85,10 +86,15 @@ async def browser_check(root: Path, runtime: Path, python: Path) -> None:
     for mode in ("background", "guide"):
         await check_first_turn_answer(root, mode, runtime, python, second_window=True)
         print(f"Packaged {mode} answer passed with one loopback Responses stream and no input")
+    await check_openai_search(root, runtime, python)
+    print("Packaged search passed using loopback OpenAI replies and two approved inputs")
 
 
-def verify(bundle: Path) -> None:
-    subprocess.run(["codesign", "--verify", "--deep", bundle], check=True)
+def verify(bundle: Path, *, from_archive: bool = False) -> None:
+    # File Provider may attach FinderInfo to the local checkout. The clean
+    # distribution must still pass strict verification after extraction.
+    options = ["--strict"] if from_archive else []
+    subprocess.run(["/usr/bin/codesign", "--verify", "--deep", *options, bundle], check=True)
     metadata = plistlib.loads((bundle / "Contents/Info.plist").read_bytes())
     if not metadata.get("OrbitBundledRuntime") or "OrbitProjectRoot" in metadata:
         raise RuntimeError("Run make package to create an embedded release first")
@@ -119,7 +125,7 @@ def main() -> None:
             (root / "Orbit.app").rename(app)
         else:
             subprocess.run(["/usr/bin/ditto", SOURCE, app], check=True)
-        verify(app)
+        verify(app, from_archive=args.archive)
         runtime = app / "Contents/Resources/OrbitRuntime"
         python = runtime / "engine/.venv/bin/python"
         environment = {
@@ -158,7 +164,7 @@ def main() -> None:
             cwd=root,
             timeout=150,
         )
-        verify(app)
+        verify(app, from_archive=args.archive)
         print(
             "Relocated release, extension export, bundled engine, native UI and signatures passed"
         )

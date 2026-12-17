@@ -184,12 +184,20 @@ class Gateway:
                 json=request.body,
             ) as response:
                 _status(response)
-                if self._config.stream:
+                if request.streaming:
                     async for event in events(response, ndjson=self._config.kind == "ollama"):
                         before = decoder.has_text
                         decoder.event(event)
                         if decoder.has_text and not before:
                             self.metrics["model_ttft_ms"] += (perf_counter() - start) * 1000
+                elif (
+                    response.headers.get("content-type", "").partition(";")[0].strip().lower()
+                    == "text/event-stream"
+                ):
+                    raise ProviderError(
+                        "The provider sent a stream instead of a single reply. No step ran.",
+                        "invalid_response",
+                    )
                 else:
                     decoder.body(await read_object(response))
             result = decoder.finish()

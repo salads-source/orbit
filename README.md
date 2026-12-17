@@ -56,11 +56,13 @@ The app spawns and supervises its own engine. Do not start a second engine on th
 
 For a read-only trial with a configured model, try `Read this page and summarise it in one sentence. Do not click anything.` In **Agents → Activity**, look for **Model response** and **Read the result**. The read checks that the permitted source stayed the same. Review the answer against **What Orbit sees**. A remote model may charge for the request.
 
-Orbit 0.1.3 uses the unchanged 0.1.1 extension. After restarting Orbit, assign the intended tab again. If you moved the app or an update changed the extension files, choose **Chrome → Update registration** and reload the existing **Orbit · Assigned tabs** entry in `chrome://extensions`. [Browser permissions and troubleshooting](docs/BROWSER.md).
+Orbit 0.1.4 uses the unchanged 0.1.1 extension. After restarting Orbit, assign the intended tab again. If you moved the app or an update changed the extension files, choose **Chrome → Update registration** and reload the existing **Orbit · Assigned tabs** entry in `chrome://extensions`. [Browser permissions and troubleshooting](docs/BROWSER.md).
 
 [Browser setup, troubleshooting and demonstration recording](docs/BROWSER.md) cover host registration, temporary profiles, popup restrictions and real browser tests.
 
 ### Models and voice
+
+**OpenAI** can stream read-only answers and decision assessments. With **Use provider structured output** enabled, Orbit requests one complete reply per planning step whenever the task can make changes. This works with **Stream responses** either on or off. Each proposed edit still needs local validation and approval. [How Orbit handles model replies](docs/GATEWAY.md#what-goes-into-a-request).
 
 **If macOS asks for your password on each task**, check the prompt names Orbit and the expected `org.orbit.local.providers` item. **Allow Once** covers one Keychain read. For a short session, turn on **Settings → Models → Reuse credentials for 10 minutes** before starting the first task. **Forget now** clears Orbit’s temporary copies. The option is off at launch. [Credential access and updates](docs/GATEWAY.md#macos-keychain-prompts) explains the system choices.
 
@@ -97,8 +99,8 @@ Choose **Settings → Voice** to configure on-device speech. The default voice s
 | `make whisper` | Build the optional pinned local transcription helper, then rebuild the app to include it |
 | `make package` | Compile a release app with a bundled Python engine and local ad-hoc signature at `build/Orbit.app` |
 | `make test-package-apple` | Opt-in after `make archive`. Run the extracted app with the real on-device model against the intercepted site. |
-| `make test-package` | Check the relocated app, signatures, extension export and a two-window read-only summary against a synthetic local Responses stream |
-| `make archive` | Build the release, extract and test `build/Orbit-macOS-arm64.zip`, then write and verify its SHA-256 checksum |
+| `make test-package` | Check the relocated app, signatures, extension export, streamed summaries and approved background search in two Chrome windows against synthetic local Responses endpoints |
+| `make archive` | Build the release, extract and strictly verify `build/Orbit-macOS-arm64.zip` before and after the package tests, then write and verify its SHA-256 checksum |
 | `make test` | Python unit tests, extension tests, Swift tests |
 | `make test-integration` | Real temporary browser and IPC fixtures, interrupted workers, Swift-to-engine integration |
 | `make test-apple` | Opt-in, real Apple on-device planning and advisory tests on synthetic pages and assigned Chrome. Requires macOS 26.4+ and the available model. |

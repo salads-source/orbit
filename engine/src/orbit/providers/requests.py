@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -69,6 +70,11 @@ class WireRequest:
     # Local binding for a text-only answer, never derived from model-supplied fields.
     answer_for: str | None = field(default=None, repr=False)
 
+    @property
+    def streaming(self) -> bool:
+        """Decode the format actually requested on this turn."""
+        return self.body["stream"] is True
+
 
 def _schema(model: type[Action] | type[Decision] | type[ViewAnswer]) -> Json:
     """Inline small references, require nullable properties, validate full constraints locally."""
@@ -89,7 +95,7 @@ def _schema(model: type[Action] | type[Decision] | type[ViewAnswer]) -> Json:
 
 
 def _openai_action_schema(schema: Json, view: Json) -> None:
-    """Only the opaque observation nonce and supported verbs vary with the view."""
+    """Restrict generated actions to capabilities and opaque references from this view."""
     fields = schema["properties"]
     fields["observation_id"]["enum"] = [view["observation_id"]]
     if verbs := view.get("available_actions"):
@@ -106,6 +112,13 @@ def _openai_action_schema(schema: Json, view: Json) -> None:
         "x": {"type": "null"},
         "y": {"type": "null"},
     }
+    # A long digest is easy to miscopy. Only offer opaque IDs already in the
+    # filtered browser view. Keep the full local check even for enormous pages
+    # where truncating an enum would silently make some controls inaccessible.
+    if view.get("source") in {"chrome", "playwright"}:
+        ids = [e["id"] for e in view["elements"]]
+        if 0 < len(ids) <= 250 and all(re.fullmatch(r"(?:e|tmp)_[0-9a-f]{32}", i) for i in ids):
+            target["properties"]["id"]["enum"] = ids
 
 
 def encode(
@@ -131,6 +144,7 @@ def encode(
     schema = _schema(output)
     name = output.__name__.lower()
     answer_for = None
+    stream = config.stream
     system = _COMMON + (_PLANNER if output is Action else _DECISION)
     if output is Action:
         question = asks_about_view(instruction) and any(
@@ -157,17 +171,28 @@ def encode(
             )
             if config.kind == "openai" and config.structured:
                 _openai_action_schema(schema, snapshot)
+                if not verbs or not verbs <= READ:
+                    # A write proposal is unusable before the complete response.
+                    # Choose one body up front, never replay a rejected stream.
+                    stream = False
+                    system += (
+                        " Return one final action only, with no progress messages. "
+                        "If a field and a button have the same label, use the field for type "
+                        "and the button for click. Use null for value on clicks. "
+                        "After a verified step check the current view before choosing another."
+                    )
     if not config.structured or config.kind == "ollama":
         system += " Required JSON schema: " + json.dumps(schema, separators=(",", ":"))
     secret = config.api_key.get_secret_value() if config.api_key else ""
     headers = {"Authorization": f"Bearer {secret}"} if secret else {}
-    body: Json = {"model": config.model, "stream": config.stream}
+    body: Json = {"model": config.model, "stream": stream}
     image_url = f"data:image/png;base64,{image}" if image else None
     options = config.options
     parts: list[Json]
 
     if config.kind == "openai":
         path = "/responses"
+        headers["Accept"] = "text/event-stream" if stream else "application/json"
         if isinstance(options, OpenAIOptions):
             body["reasoning"] = {"effort": options.effort}
         parts = [{"type": "input_text", "text": text}]
