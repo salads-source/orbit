@@ -19,19 +19,55 @@ test-engine:
 	cd engine && .venv/bin/python -m pytest -q -m 'not integration'
 
 test: test-engine test-benchmark
+	$(PY) -B -m unittest scripts.test_prune_test_builds
 	npm --prefix extension test
 	$(SWIFT) test
 
-test-integration: fixture-desktop
+test-integration: fixture-desktop test-rally
 	npm --prefix extension run build
+	$(PY) -I -B benchmarks/session/browser_check.py
+	$(PY) -I -B benchmarks/play/browser_check.py
 	cd engine && .venv/bin/python -m pytest -q -m integration
-	$(SWIFT) test -Xswiftc -DORBIT_ENGINE_TEST --filter 'Engine(Integration)?Tests|testCommandBarProgressFitsInBothAppearances'
+	$(SWIFT) test -Xswiftc -DORBIT_ENGINE_TEST --filter 'Engine(Integration)?Tests|testCommandBarProgressFitsInBothAppearances|ArrowControlsTests'
 
 # Keep the independently authored suite byte-for-byte intact, including during formatting.
+.PHONY: test-rally
+test-rally:
+	$(PY) -B -m unittest -v benchmarks.rally.test_server benchmarks.rally.test_browser
+
 .PHONY: test-benchmark test-general rehearse-general rehearse-board test-board
 test-benchmark:
 	cd benchmarks/unseen && shasum -a 256 -c SHA256SUMS
 	$(PY) -I -B benchmarks/unseen/test_suite.py
+	cd benchmarks/session && shasum -a 256 -c SHA256SUMS
+	$(PY) -I -B benchmarks/session/test_suite.py
+	cd benchmarks/play && shasum -a 256 -c SHA256SUMS
+	$(PY) -I -B benchmarks/play/test_game.py
+
+.PHONY: test-interactions test-sustained test-native-background check-interaction-pages rehearse-sustained check-native-session
+test-interactions: test-benchmark
+	$(SWIFT) test --scratch-path .build/interaction -Xswiftc -DORBIT_ENGINE_TEST -Xswiftc -DORBIT_APPLE_MODEL_TEST -Xswiftc -DORBIT_INTERACTION_TEST --filter InteractionSessionTests
+
+# Optional public page loading. The executable has a separate paid path that
+# no make target enables. No Keychain access in the preflight.
+check-interaction-pages: test-benchmark
+	$(SWIFT) run OrbitOpenAICheck --check-interaction-pages
+
+# Local rehearsal only. Neither target reads Keychain or calls an external model.
+rehearse-sustained:
+	npm --prefix extension run build
+	$(SWIFT) run OrbitOpenAICheck --rehearse-sustained-session
+
+check-native-session: fixture-desktop
+	$(SWIFT) run OrbitOpenAICheck --check-native-session
+
+test-native-background: fixture-desktop
+	$(SWIFT) test --scratch-path .build/fixture-ax -Xswiftc -DORBIT_NATIVE_FIXTURE_TEST --filter BackgroundFixtureTests
+
+test-sustained:
+	test -x build/whisper/whisper-cli || $(MAKE) whisper
+	npm --prefix extension run build
+	$(SWIFT) test --scratch-path .build/soak -Xswiftc -DORBIT_ENGINE_TEST -Xswiftc -DORBIT_APPLE_MODEL_TEST -Xswiftc -DORBIT_SESSION_SOAK --filter SustainedStudioTests
 
 test-general: test-benchmark
 	ORBIT_UNSEEN_SEED=$${ORBIT_UNSEEN_SEED:-976962235} $(SWIFT) test -Xswiftc -DORBIT_APPLE_MODEL_TEST -Xswiftc -DORBIT_UNSEEN --filter UnseenTests/testHeldOutDesktopTasks
@@ -90,6 +126,8 @@ lint:
 	npm --prefix extension run lint
 	cd desktop && xcrun swift-format lint --strict -r Sources Tests Package.swift
 	xcrun swift-format lint --strict -r fixtures/desktop desktop/scripts/icon.swift
+	xcrun swift-format lint --strict --configuration desktop/.swift-format scripts/*.swift
+	extension/node_modules/.bin/prettier --check scripts/trial_gallery.html
 
 format:
 	$(RUFF) check --fix $(PYDIRS)
@@ -97,6 +135,8 @@ format:
 	npm --prefix extension run format
 	cd desktop && xcrun swift-format format -i -r Sources Tests Package.swift
 	xcrun swift-format format -i -r fixtures/desktop desktop/scripts/icon.swift
+	xcrun swift-format format -i --configuration desktop/.swift-format scripts/*.swift
+	extension/node_modules/.bin/prettier --write scripts/trial_gallery.html
 
 schemas:
 	$(PY) -I scripts/schemas.py
@@ -111,6 +151,11 @@ benchmark:
 package:
 	npm --prefix extension run build
 	desktop/scripts/build-app.sh release
+
+.PHONY: prune-test-builds
+# Run when tests have stopped. Does not remove the app or the main Swift build.
+prune-test-builds:
+	$(PY) -I -B scripts/prune_test_builds.py --apply
 
 clean:
 	$(SWIFT) package clean
