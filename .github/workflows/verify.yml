@@ -20,6 +20,7 @@ jobs:
       - run: make lint
       - run: make test
       - run: make test-integration
+      - run: make test-live rehearse-everyday
       - run: make test-board rehearse-board rehearse-general rehearse-openai
       - run: make test-ui test-profiles
       - run: make package test-package

@@ -48,6 +48,16 @@ Whisper produces a final transcript after the phrase ends. Apple Speech supports
 
 ## Verification
 
+To exercise the whole Live session on generated speech, use the commands below from the checkout. They never capture the microphone. Missing weights for these opt-in checks are downloaded to a private temporary folder and removed at the end. Set `ORBIT_VOICE_JOURNEY_MODELS` to an existing model directory to prevent downloads. Tiny English and Base English are the default candidates. Small English requires an explicit choice.
+
+```sh
+ORBIT_VOICE_JOURNEY_MODEL=base.en make test-live-speech
+ORBIT_VOICE_JOURNEY_MODEL=small.en make test-live-speech-strict
+ORBIT_VOICE_JOURNEY_MODEL=base.en ORBIT_VOICE_JOURNEY_SECONDS=3600 make test-live-speech
+```
+
+Strict mode rejects a missing PDF name match and an incorrect dictated draft. The recovery check can accept exactly one independently verified suggested file via an explicit test review or use a new spoken request after an empty search. It never opens a suggestion automatically. After a failed session, remaining audio is decoded separately without issuing commands. See [measured results](../BENCHMARKS.md#spoken-desktop-session).
+
 The ordinary XCTest suite uses synthetic PCM, temporary test files and a deterministic local transfer fixture. It covers weight verification, private directory requirements, malicious redirects, cancellation, stale downloads, reset behavior, WAV encoding, child exit handling and process interruption. It uses no microphone or network.
 
 ```sh

@@ -22,6 +22,18 @@ The first attempt passed **3 of 6**. After changes the second passed **7 of 7** 
 
 The second run cost an estimated US$0.007425625 at the configured rates. The first office stage did not return usage. Its full US$0.035 allowance remains counted. The local ledger includes previous trials and reservations. The [machine-readable results](benchmarks/results/v0110-live.json) give the subtotal through these two runs. Local estimates cannot verify a billing statement.
 
+### Spoken desktop session
+
+The [generated speech harness](desktop/Tests/OrbitUITests/LiveSpeechJourneyTests.swift) exercised one Live session with a real local Whisper runtime, production routing, PDFKit, muted AVPlayer and temporary files. Test code spoke the commands and reviewed the file choice. The microphone was never opened. The 17 endpoint checks passed separately in each run. [Raw timing and match results](benchmarks/results/v0110-voice.json) include the failed run and each decode.
+
+| Run | Normalized matches | Median local decode | What happened |
+| --- | ---: | ---: | --- |
+| Base English, two 1,800 s pauses | 16/18 | 291 ms | Passed in 3,621.778 s with one restatement. The first PDF title failed to match. The repeated request required a new folder choice. |
+| Small English, strict mode | 15/17 | 919 ms | **Failed** after three decodes. Both English models heard “called” as “call”. The remaining 14 samples were transcribed only and did not drive the app. |
+| Base English, new suggestion review | 15/17 | 294 ms | Passed in 20.694 s with a test-approved similar filename and no restatement. It still misheard the phrase. |
+
+“Three” versus “3” counted as a mismatch even though both forms navigated to the same page in the completed sessions. The long run checked a single session across two idle intervals. It did not keep a cloud agent, microphone, app grant or task running for an hour. The successful sessions rejected a late spoken approval and ended without committing the draft. The controlled phrase set cannot establish accuracy on a person's live speech.
+
 ### Local measurements
 
 Run `make benchmark` for an engine warm-up, seven single-agent trials, four batches of three independent agents, privacy filtering and five stops. These used an offline mock with real local browser contexts and synthetic content. The per-request stop measure ends when dispatch is latched. It excludes cleanup and device response. Ranges and individual samples are in the linked JSON.
