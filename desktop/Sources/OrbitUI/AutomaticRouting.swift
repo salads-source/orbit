@@ -48,24 +48,63 @@ struct ResolvedCommand: Equatable, Sendable {
     var alreadyRunning: CommandApp?
     var remainingBudget: SequenceBudget?
 
+    /// Only a Live instruction in a single, text-only background window can
+    /// retain that grant. A launch by itself does not authorise reading it.
+    func canHoldWindow(_ request: Start, liveID: UUID?) -> Bool {
+        guard let native, liveID != nil, target == request.target,
+            target == "native:" + native.bundle, mode == .background, request.mode == mode,
+            goal != "Open application", request.goal == goal,
+            !request.policy.shareImage, request.policy.allowedTargets == [target],
+            request.policy.allowedOrigins.isEmpty, !request.policy.excludedTargets.contains(target),
+            !request.livePreview, !request.openOnly, !request.followCues,
+            request.directScroll == nil, !request.plannerScroll, !request.allowVisualInput,
+            request.verifyText == nil, binding == nil, continuation == nil,
+            remainingBudget == nil
+        else { return false }
+        return true
+    }
+
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
 }
 
 extension Studio {
     /// The visible Ready card is the only implicit conversation target.
     /// The caller must still check the original mode and permission snapshot.
+    var pinnedAutomaticWorkspace: Agent? {
+        canDispatch ? readyAutomaticWorkspace : nil
+    }
+
     var pinnedAutomaticWebsite: Agent? {
-        canDispatch ? readyAutomaticWebsite : nil
+        guard let task = pinnedAutomaticWorkspace,
+            task.target == "web" || task.target.hasPrefix("chrome:")
+        else { return nil }
+        return task
     }
 
     /// Dispatch itself sets launching, so the final recheck must also work
     /// while the engine request is in flight.
-    private var readyAutomaticWebsite: Agent? {
-        guard target == "automatic", followup == nil, connection == .online,
+    private var readyAutomaticWorkspace: Agent? {
+        guard target == "automatic", connection == .online,
             !emergency, !damagedPreferences, !snapshot.stopped,
             let task = commandAgent, task.id == readyWorkspace, automaticTasks[task.id] != nil,
             task.state == .waitingForUser, task.awaitingInstruction == true,
             task.canFollowUp, task.confirmation == nil
+        else { return nil }
+        if task.target.hasPrefix("native:") {
+            let bundle = String(task.target.dropFirst("native:".count))
+            guard live.active, live.owns(task.id), followup == nil || followup == task.id,
+                mode == .background, task.mode == mode, verifyText.isEmpty,
+                activeScopes[task.id] == task.target,
+                !preferences.shareImage, !preferences.excludedApps.contains(bundle),
+                bundle != Brand.bundleIdentifier,
+                let grant = runPolicy[task.id], !grant.shareImage,
+                grant.allowedTargets == [task.target], grant.allowedOrigins.isEmpty,
+                grant == policy(target: task.target, scope: task.target),
+                native.ownsWindow(task.id, target: task.target)
+            else { return nil }
+            return task
+        }
+        guard followup == nil, task.target == "web" || task.target.hasPrefix("chrome:")
         else { return nil }
         // An initial www redirect must have settled before a follow-up.
         guard let origin = maskScope(for: task), task.preview?["origin"]?.string == origin,
@@ -81,7 +120,7 @@ extension Studio {
 
     func readyTurnStillCurrent(_ route: ResolvedCommand?) -> Bool {
         guard let route, let expected = route.readyAt else { return true }
-        guard let task = readyAutomaticWebsite, task.id == route.continuation,
+        guard let task = readyAutomaticWorkspace, task.id == route.continuation,
             task.target == route.target, task.updatedAt == expected,
             activeScopes[task.id] == route.readyOrigin, currentTab(for: task) == route.binding,
             automaticTasks[task.id] == ContinuationAuthority(CommandScope(self))
@@ -116,7 +155,7 @@ extension Studio {
         {
             // Preserve the Ready fence even after idle expiry. A dependent
             // question cannot fall through to foreground or reopen a tab.
-            guard !preview, let pinned = pinnedAutomaticWebsite else {
+            guard !preview, let pinned = pinnedAutomaticWorkspace else {
                 if preview {
                     problem =
                         "Choose “What Orbit sees” for an existing task or select a specific target to preview."

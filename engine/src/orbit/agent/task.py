@@ -14,7 +14,7 @@ from orbit.execution.permission import PermissionEvaluator, Proposal
 from orbit.execution.provenance import RecordedStep
 from orbit.execution.requirements import RequiredEffects
 from orbit.execution.verification import ActionVerifier, WriteEvidence
-from orbit.observation.buffer import Buffer
+from orbit.observation.buffer import Buffer, Frame
 from orbit.observation.visual_wait import VisualWait
 from orbit.planner.arrows import ArrowTurn
 from orbit.planner.arrows import available as arrow_eligible
@@ -83,6 +83,9 @@ class Task(Lifecycle):
             else None
         )
         self.buffer = Buffer()
+        # A reference to the last verified, filtered frame. Never use this as a
+        # model input. A fresh AX sample must agree before continuing in place.
+        self.native_anchor: Frame | None = None
         self.visual_wait: VisualWait | None = None
         self.draft = Draft()
         self.replay: Replay | None = None
@@ -220,6 +223,7 @@ class Task(Lifecycle):
                 self.needs_instruction = True
         if state in TERMINAL or state == State.PAUSED:
             self.ready_topic = self.prior_question = None
+            self.native_anchor = None
             self.visual_wait = None
         if state in TERMINAL or state in {State.PAUSED, State.WAITING_FOR_USER}:
             if state == State.WAITING_FOR_USER and self.proposal:
@@ -273,6 +277,9 @@ class Task(Lifecycle):
         self.prior_question = prior
         self.goal = self.filter.redact(goal)
         self.context.clear()
+        if self.spec.native_ready:
+            self.buffer.clear()
+            self.vault.clear()
         self.progress.clear()
         self.effects.clear()
         self.replay = None
@@ -314,6 +321,11 @@ class Task(Lifecycle):
     def interrupt(self, state: State, reason: str) -> None:
         if self.state in TERMINAL:
             return
+        if self.native_anchor:
+            # A stopped or interrupted continuation can never be replayed by
+            # resume or inherit a different native window via re-assignment.
+            self.grant.revoked = True
+            self.needs_instruction = True
         if self.spec.follow_cues:
             # A pause may arrive between a cue and the next scheduled turn.
             # Never reuse the previous direction as a new goal on resume.

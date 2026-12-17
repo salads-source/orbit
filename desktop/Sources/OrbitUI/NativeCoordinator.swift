@@ -14,6 +14,7 @@ import OrbitPrivacy
     private let annotation = Annotation()
     private let ocr = LocalOCR()
     private var sessions: [String: NativeSession] = [:]
+    private var heldWindows = Set<String>()
     private var jobs: [String: Job] = [:]
     private var displays: [String: (DisplayCapture, NativeGate)] = [:]
 
@@ -33,6 +34,10 @@ import OrbitPrivacy
         _ id: String, assignment: NativeTarget, request: Start, preferences: Preferences,
         client: EngineClient
     ) {
+        heldWindows.remove(id)
+        if request.keepReady && request.target == "native:" + assignment.bundle {
+            heldWindows.insert(id)
+        }
         let gate = NativeGate(
             mode: request.mode, readOnly: request.readOnly,
             allowVisual: preferences.allowVisualInput && request.allowVisualInput,
@@ -43,6 +48,14 @@ import OrbitPrivacy
                 self?.annotation.mark(box, label: text, owner: id)
             }
         }
+    }
+
+    /// The engine separately re-observes the original AX handle and checks
+    /// the local view fingerprint before ever asking a planner to continue.
+    func ownsWindow(_ id: String, target: String) -> Bool {
+        guard heldWindows.contains(id), let session = sessions[id] else { return false }
+        return session.gate.active && session.gate.mode == .background
+            && target == "native:" + session.target.bundle
     }
 
     func permit(_ id: String, _ review: Confirmation) {
@@ -56,7 +69,7 @@ import OrbitPrivacy
     func halt(_ id: String, revoke: Bool = false, finishAnnotation: Bool = false) {
         sessions[id]?.gate.cancel(revoke: revoke)
         displays[id]?.1.cancel(revoke: revoke)
-        if revoke { sessions[id] = nil; displays[id] = nil }
+        if revoke { sessions[id] = nil; displays[id] = nil; heldWindows.remove(id) }
         if !finishAnnotation { annotation.hide(owner: id) }
         for job in jobs.values where job.id == id { job.work.cancel() }
     }
@@ -66,7 +79,7 @@ import OrbitPrivacy
         for session in sessions.values { session.gate.cancel(revoke: revoke) }
         for job in jobs.values { job.work.cancel() }
         for (_, gate) in displays.values { gate.cancel(revoke: revoke) }
-        if revoke { sessions.removeAll(); displays.removeAll() }
+        if revoke { sessions.removeAll(); displays.removeAll(); heldWindows.removeAll() }
     }
 
     func humanInput(motion: Bool) -> [String] {

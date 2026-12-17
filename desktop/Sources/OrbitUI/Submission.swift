@@ -505,6 +505,22 @@ extension Studio {
             } else {
                 ordinary()
             }
+        } else if !local, !allowRemote, let followup, let task = commandAgent,
+            task.id == followup, task.target.hasPrefix("native:"), task.awaitingInstruction == true
+        {
+            // The inspector's Follow up button needs the same one-turn
+            // timestamp as an implicit question in the command bar.
+            guard pinnedAutomaticWorkspace?.id == task.id,
+                automaticTasks[task.id] == ContinuationAuthority(CommandScope(self))
+            else {
+                problem = "The original window or permissions changed. Start a new task."
+                return
+            }
+            send(
+                ResolvedCommand(
+                    target: task.target, title: targetName(task.target, task: task), mode: task.mode,
+                    goal: CommandIntent.followupBody(goal), continuation: task.id,
+                    readyAt: task.updatedAt, readyOrigin: task.target))
         } else {
             send(allowRemote ? pendingRemote?.route : nil)
             if !launching && pendingRemote == nil { cancelTabSelection() }
@@ -689,11 +705,14 @@ extension Studio {
             if directScroll != nil || excerptOnly || cues { request.policy.shareImage = false }
             request.openOnly = route?.openOnly == true && !local
             request.followCues = cues
-            request.keepReady =
-                batch == nil && (settings.keepWebsiteReady || context.liveID != nil)
-                && route?.target == "web"
-                && directScroll == nil
-                && mode == .autonomous && !local && expected.isEmpty && route?.openInChrome == false
+            if batch == nil, !local, expected.isEmpty, let route {
+                let retainBrowser =
+                    (settings.keepWebsiteReady || context.liveID != nil)
+                    && route.target == "web" && directScroll == nil
+                    && mode == .autonomous && !route.openInChrome
+                request.keepReady =
+                    retainBrowser || route.canHoldWindow(request, liveID: context.liveID)
+            }
             request.allowWwwRedirect = route?.wwwAlias != nil && route?.openInChrome != true
             request.launchIfNeeded = route?.launchIfNeeded == true && !local
             request.selectionId = route?.selectionID

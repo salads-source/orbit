@@ -93,7 +93,11 @@ struct NativeTree {
         var elements: [Element] = []
         // Companion actions are sensitive to foreground focus. Background AX grants
         // remain associated with the pinned window when the user changes applications.
-        var extra: [String] = []
+        // A window can retain its title and AX handle while displaying a
+        // different document. Only the digest leaves this local snapshot.
+        var extra: [String] = [
+            window.text(kAXDocumentAttribute), window.text(kAXIdentifierAttribute),
+        ]
         if trackFocus {
             let isFocused = app.element(kAXFocusedWindowAttribute).map { CFEqual($0, window) } ?? false
             extra.append("\(process.isActive):\(isFocused)")

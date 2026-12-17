@@ -107,6 +107,7 @@ def bind_value(pool: Pool, p: BindValue) -> Packet:
     if (
         t.state != State.WAITING_FOR_USER
         or t.requires_restart
+        or t.spec.native_ready
         or t.preview_only
         or t.spec.read_only
         or t.spec.mode == "guide"

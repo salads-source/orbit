@@ -57,8 +57,8 @@ struct CommandScope: Equatable {
     let generation: UUID
     let credentialRevision: UUID
 
-    /// Used only for a question to an independently validated, still-open
-    /// private browser. Ordinary approvals and routing retain strict equality.
+    /// Used only for a question to a validated private browser or a pinned
+    /// Live window. Ordinary approvals and routing retain strict equality.
     func differsOnlyByForeground(from other: Self) -> Bool {
         guard foreground != nil, other.foreground != nil, foreground != other.foreground,
             target == "automatic", readyWorkspace != nil, followup == nil

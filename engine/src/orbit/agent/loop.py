@@ -12,6 +12,8 @@ from contextlib import contextmanager
 from time import monotonic, time
 from uuid import uuid4
 
+from pydantic import ValidationError
+
 from orbit.agent.state import State
 from orbit.agent.task import Task
 from orbit.browser.isolated import PlaywrightBackend
@@ -74,13 +76,44 @@ class Runner:
     ):
         self.db, self.resources, self.ocr = db, resources, ocr
 
+    def _check_native_version(self, t: Task) -> None:
+        if not t.native_anchor:
+            return
+        # Dispatch bumps once, just before checking its own write. A human
+        # takeover can bump the version even under an exclusive reservation.
+        expected = t.native_anchor.version + int(t.in_flight)
+        if self.resources.versions[t.resource] != expected:
+            t.stats["conflicts"] += 1
+            raise TargetLost("Another writer changed the assigned application.")
+
     async def observe(self, t: Task, observation_id: str | None = None) -> Frame:
         t.grant.check()
+        self._check_native_version(t)
         with timing(t, "capture_ms"):
-            raw = await t.backend.observe()
+            try:
+                raw = await t.backend.observe()
+            except ValidationError:
+                if t.spec.native_ready:
+                    raise TargetLost("Invalid application observation.") from None
+                raise
         if raw.target != t.spec.target:
             raise TargetLost("Unexpected observation target")
         t.grant.check()
+        anchor = t.native_anchor
+        if t.spec.native_ready:
+            if (
+                raw.origin
+                or raw.source not in {"accessibility", "native"}
+                or raw.image is not None
+                or not raw.fingerprint.strip()
+                or (raw.fingerprint == "not-running" and not t.launch_if_needed)
+            ):
+                raise TargetLost("The assigned application window is unavailable.")
+            if anchor and (
+                raw.generation != anchor.generation
+                or (not t.in_flight and raw.fingerprint != anchor.fingerprint)
+            ):
+                raise TargetLost("The assigned window changed.")
         with timing(t, "privacy_ms"):
             if t.spec.policy.share_image and raw.image and not raw.ocr_complete and self.ocr:
                 try:
@@ -109,6 +142,7 @@ class Runner:
 
             safe, filtered_goal = await asyncio.to_thread(prepare)
             t.grant.check()
+            self._check_native_version(t)
             if privacy is not t.filter or goal != t.goal:
                 raise Stale("This observation is no longer current.")
             if t.prior_question and not t.prior_question.matches(
@@ -138,10 +172,16 @@ class Runner:
                 available &= {"open_application"}
             elif t.answer_requested and not t.replay:
                 available &= {"read", "finish", "ask_user"} if t.text_question else READ
-            if t.spec.launch_if_needed and (
+            if (t.spec.launch_if_needed or t.spec.native_ready) and (
                 not t.launch_if_needed or raw.fingerprint != "not-running"
             ):
                 available -= {"open_application"}
+            if anchor and not t.in_flight:
+                # A question and a write expose different actions. Compare only
+                # the underlying observation, including any masked AX changes.
+                original = {**safe, "available_actions": anchor.view["available_actions"]}
+                if Frame.digest(raw, original) != anchor.signature:
+                    raise TargetLost("The assigned window changed.")
             safe["available_actions"] = [] if t.spec.live_preview else sorted(available)
             t.grant.observe_page(raw.generation, safe.get("origin") or "")
             t.goal = filtered_goal
@@ -356,6 +396,7 @@ class Runner:
             else:
                 action, proposed_by = await self.plan(t, frame)
         t.grant.check()
+        self._check_native_version(t)
         with timing(t, "permission_ms"):
             t.grant.validate(action, frame.view, t.backend.capabilities)
             preview = t.spec.mode == "dry_run" or (t.preview_only and action.action not in READ)
@@ -694,6 +735,8 @@ class Runner:
             return
         if outcome == "VERIFIED" and (t.open_only or t.spec.keep_ready):
             t.grant.check()
+            if t.spec.native_ready:
+                t.native_anchor = current
             t.ready_topic = Topic.after_answer(t, current) if answer else None
             t.rechecking = False
             t.needs_instruction = t.awaiting_instruction = True
@@ -764,6 +807,7 @@ class Runner:
 
             await asyncio.to_thread(validate_outbound)
             t.grant.check()
+            self._check_native_version(t)
         with timing(t, "planning_ms"):
             low_risk = True
             if t.decider:
@@ -774,6 +818,11 @@ class Runner:
                     raise Stale("Decision model requested a fresh view")
                 if advisory.risk == "review":
                     t.stats["risk_flags"] = t.stats.get("risk_flags", 0) + 1
+                if t.native_anchor:
+                    # The decision call may have taken time. Never pass a
+                    # changed window on to the planner or reserve it during inference.
+                    async with self.resources.reserve([t.resource], write=False):
+                        frame = await self.observe(t, frame.view["observation_id"])
             t.grant.check()
             context = t.model_history()
             changed: tuple[int, ...] = ()
@@ -1116,6 +1165,10 @@ class Runner:
             if not t.grant.arrow:
                 t.draft.remember(a, current, post)
             if write:
+                if t.native_anchor:
+                    # Only our own reviewed, verified operation advances a
+                    # continuation. Other writers invalidate it, even after undo.
+                    t.native_anchor = post
                 t.last_write = t.verifier.evidence(a, current, post)
                 t.progress.record(t.goal, current, a)
                 t.effects.verified(

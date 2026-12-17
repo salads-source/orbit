@@ -4,6 +4,7 @@ import asyncio
 import json
 from functools import partial
 from pathlib import Path
+from time import time
 
 from orbit.agent.loop import Runner
 from orbit.agent.sharing import BindValue, Share, bind_value, transfer, withdraw
@@ -42,7 +43,7 @@ from orbit.providers import ProviderError
 from orbit.providers.apple import LocalInput
 from orbit.recovery import METHODS as FILE_METHODS
 from orbit.recovery import FileManager
-from orbit.scheduler.pool import Pool
+from orbit.scheduler.pool import FOLLOWUP_SECONDS, Pool
 from orbit.storage.db import Store
 from orbit.workflows.library import Library, PlayRecipe, SaveRecipe
 from orbit.workflows.recipe import Replay
@@ -259,6 +260,13 @@ class Service:
             return
         t = pool.get(p.id)
         if isinstance(p, Followup):
+            if t.spec.native_ready and (
+                p.ready_at is None
+                or not t.native_anchor
+                or not 0 <= time() - t.updated_at < FOLLOWUP_SECONDS
+                or not t.spec.native_turn(p.goal)
+            ):
+                raise Fault("Review the current application and start a new task.")
             if p.ready_at is not None and (
                 t.state != State.WAITING_FOR_USER
                 or not t.awaiting_instruction
@@ -295,10 +303,11 @@ class Service:
             prior = t.ready_topic
             if prior and not prior.applies(t, p.goal):
                 prior = None
-            # A ready cue workspace has no dispatch or observation in progress.
-            # Pausing one explicitly is irreversible. A fresh, validated local
-            # direction can instead start a turn directly on its Ready grant.
-            if not (arrow and t.spec.follow_cues and not t.cues and t.awaiting_instruction):
+            # These Ready workspaces have no dispatch or observation in progress.
+            # An interrupt retires their original grant, so resume them in place.
+            if not t.spec.native_ready and not (
+                arrow and t.spec.follow_cues and not t.cues and t.awaiting_instruction
+            ):
                 pool.halt(t, interrupt=partial(self._interrupt, will_resume=True))
             t.prepare_turn(
                 p.goal, scroll=scroll, planner_scroll=p.planner_scroll, arrow=arrow, prior=prior
@@ -307,9 +316,10 @@ class Service:
             if isinstance(t.backend, ChromeBackend):
                 t.backend.authorize_observation()
         elif isinstance(p, UpdatePolicy):
-            if t.spec.follow_cues:
+            if t.spec.follow_cues or t.spec.native_ready:
                 # Withdraw before validating the replacement. Even a policy
-                # that cannot be installed must stop local visual tracking.
+                # that cannot be installed must retire any continuing authority.
+                t.grant.revoked = True
                 pool.halt(t, "Privacy changed. Start a new task to use the updated settings.")
                 withdraw(pool, t.id)
                 t.forget_context()

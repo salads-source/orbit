@@ -68,7 +68,7 @@ class Pool:
             )
         preview = t.spec.live_preview and t.state == State.WAITING_FOR_EVENT
         if t.awaiting_instruction and t.spec.keep_ready and t.state == State.WAITING_FOR_USER:
-            # A verified website turn leaves the page available for one brief
+            # A verified turn leaves the assigned workspace available for one brief
             # conversational pause. No polling, model call or resource lease.
             # The original task grant, deadline and budgets still apply.
             t.idle_timer = asyncio.get_running_loop().call_later(
@@ -225,6 +225,10 @@ class Pool:
             raise
         except Stale:
             t.grant.navigation.clear()
+            if t.native_anchor:
+                t.stats["conflicts"] += 1
+                t.interrupt(State.PAUSED, "The application changed. Start a new task.")
+                return
             if t.in_flight:
                 t.interrupt(State.PAUSED, "The target changed during execution.")
                 return
@@ -238,7 +242,12 @@ class Pool:
             t.move(State.QUEUED, "Target changed. Replanning.")
         except TargetLost:
             t.grant.revoked = True
-            t.interrupt(State.PAUSED, "Target unavailable. Check permissions and reassign.")
+            t.interrupt(
+                State.PAUSED,
+                "The assigned window changed or is unavailable. Start a new task."
+                if t.spec.native_ready
+                else "Target unavailable. Check permissions and reassign.",
+            )
         except Denied as exc:
             t.interrupt(State.PAUSED, str(exc))
         except PrivacyBlocked:

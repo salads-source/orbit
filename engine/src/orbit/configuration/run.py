@@ -6,6 +6,7 @@ from pydantic import Field, model_validator
 
 from orbit.browser.wire import UUID, validate_opening_scope, web_origin
 from orbit.contracts import Mode, Strict
+from orbit.planner.local import command, requests_preview
 from orbit.planner.scroll import ScrollReview, ScrollTurn
 from orbit.privacy import Label, Policy
 from orbit.providers import Provider
@@ -45,6 +46,15 @@ class Run(Strict):
     planner_scroll: bool = False
     labels: list[Label] = Field(default=["PUBLIC"], max_length=5)
     external_labels: list[Label] = Field(default=["PUBLIC"], max_length=5)
+
+    @property
+    def native_ready(self) -> bool:
+        return self.keep_ready and self.target.startswith("native:")
+
+    def native_turn(self, goal: str) -> bool:
+        """A launch can precede a real instruction, but never be the turn itself."""
+        local = command(goal, "validation", self.target)
+        return not requests_preview(goal) and not (local and local.action == "open_application")
 
     @model_validator(mode="after")
     def scope(self) -> Self:
@@ -122,7 +132,22 @@ class Run(Strict):
             raise ValueError("Direct scrolling requires a permitted browser or a dry run")
         if self.selection_id is not None and family != "chrome":
             raise ValueError("Only an automatic Chrome command may pin a document")
-        if self.keep_ready and (
+        if self.native_ready:
+            if (
+                self.mode != "background"
+                or self.policy.allowed_targets != [self.target]
+                or self.policy.allowed_origins
+                or self.policy.share_image
+                or self.verify_text
+                or self.live_preview
+                or self.open_only
+                or self.follow_cues
+                or not self.native_turn(self.goal)
+            ):
+                raise ValueError(
+                    "Native follow-ups require a background instruction in one text-only application"
+                )
+        elif self.keep_ready and (
             family != "web" or self.mode != "autonomous" or self.verify_text or self.live_preview
         ):
             raise ValueError(

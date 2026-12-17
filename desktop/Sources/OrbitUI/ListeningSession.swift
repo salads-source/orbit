@@ -13,11 +13,11 @@ import OrbitAudio
         let artistPrompt: UUID?
         let sequence: ObjectIdentifier?
         let step: Int?
-        let privateSite: String?
+        let heldScope: String?
         let readyAt: Double?
 
         func samePrivateTurn(as other: Turn) -> Bool {
-            privateSite != nil && privateSite == other.privateSite && readyAt == other.readyAt
+            heldScope != nil && heldScope == other.heldScope && readyAt == other.readyAt
                 && sequence == nil && other.sequence == nil && taskID == other.taskID
                 && artistPrompt == nil && other.artistPrompt == nil
                 && command.differsOnlyByForeground(from: other.command)
@@ -129,14 +129,16 @@ import OrbitAudio
         if studio.followupUnavailable { return .stop }
         if !studio.draft.isEmpty { return .pause("Send or clear the draft") }
         let run = studio.orderedRun
-        var site: String?
+        var heldScope: String?
         var readyAt: Double?
-        if run == nil, current.check.isEmpty,
-            let task = studio.pinnedAutomaticWebsite, task.target == "web", task.mode == .autonomous,
-            let origin = studio.activeScopes[task.id], task.preview?["origin"]?.string == origin,
+        if run == nil, current.check.isEmpty, current.followup == nil,
+            let task = studio.pinnedAutomaticWorkspace, let scope = studio.activeScopes[task.id],
+            task.target.hasPrefix("native:")
+                || (task.target == "web" && task.mode == .autonomous
+                    && task.preview?["origin"]?.string == scope),
             studio.automaticTasks[task.id] == ContinuationAuthority(current)
         {
-            site = origin
+            heldScope = scope
             readyAt = task.updatedAt
         }
         return .ready(
@@ -144,7 +146,7 @@ import OrbitAudio
                 command: current, taskID: studio.commandAgent?.id ?? studio.inspected?.id,
                 artistPrompt: studio.music.artistPromptID,
                 sequence: run.map(ObjectIdentifier.init), step: run?.index,
-                privateSite: site, readyAt: readyAt))
+                heldScope: heldScope, readyAt: readyAt))
     }
 
     private func watch(_ studio: Studio, _ id: UUID, immediately: Bool = false) {

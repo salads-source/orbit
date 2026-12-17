@@ -133,7 +133,7 @@ extension Studio {
                 options: [.regularExpression, .caseInsensitive]) != nil
     }
 
-    /// A foreground change can outlive a private browsing turn. Continue only
+    /// A foreground change can outlive a pinned workspace turn. Continue only
     /// a directly addressed question whose subject is the existing recipient.
     func addressedAfterSwitch(_ text: String, scope: CommandScope) -> Bool {
         let value = CommandIntent.followupBody(text).lowercased()

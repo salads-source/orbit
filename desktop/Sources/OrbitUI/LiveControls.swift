@@ -49,7 +49,7 @@ struct LiveControls: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Say what you’d like to do").font(.headline)
             Text(
-                "Talk or type across apps, files and websites. Confident, direct requests run as you speak. Live uses fresh browser windows and can follow visible arrow cues for up to two minutes when you ask to play."
+                "Finish a phrase or type a request. While Ready, follow-ups stay with that window even if you switch apps. Websites open in a fresh browser. If you ask to play, Live can follow visible arrow cues for up to two minutes."
             )
             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Toggle("Keep listening on this Mac between requests", isOn: $listen)
