@@ -1,5 +1,6 @@
 import { Session } from "../debugger/session.js";
 import {
+  FocusHistory,
   Foreground,
   NewTab,
   SelectionFailure,
@@ -36,10 +37,12 @@ let selection:
   { id: string; mode: SelectionMode; cancel: () => void } | undefined;
 let reconnecting = false;
 const idleTimers = new Map<Session, ReturnType<typeof setTimeout>>();
+const focusHistory = new FocusHistory();
 const connection = new Connection(
   (command) => void dispatch(command),
   () => {
     connectionEpoch++;
+    focusHistory.setEnabled(false);
     selection?.cancel();
     for (const session of byTab.values()) void revoke(session);
     notifyPopup();
@@ -51,6 +54,7 @@ const connection = new Connection(
 // Display-only metadata. Never enumerate tabs or send URLs to populate the
 // desktop setup pane. Selection always rechecks the live in-memory consent.
 function reportAccess() {
+  focusHistory.setEnabled(connection.ready && consent.current.enabled);
   if (connection.ready)
     connection.send({
       type: "access",
@@ -150,6 +154,7 @@ async function saveConsent(
 async function setConsent(mode: SelectionMode, enabled: boolean) {
   const grant = consent[mode];
   if (grant.unconfirmed && enabled) return;
+  if (mode === "current") focusHistory.setEnabled(false);
   const epoch = ++grant.epoch;
   if (!enabled) {
     grant.enabled = false;
@@ -295,9 +300,6 @@ async function assign(site: Site, keep = false): Promise<void> {
 
 async function selectCurrent(command: Current) {
   const request = { type: "selected", request_id: command.request_id } as const;
-  const selected = command.selection_id
-    ? { ...request, selection_id: command.selection_id }
-    : request;
   const mode = command.open_url === undefined ? "current" : "openSites";
   const grant = consent[mode];
   if (!grant.enabled || selection) {
@@ -307,6 +309,18 @@ async function selectCurrent(command: Current) {
     });
     return;
   }
+  const start = command.unchanged_since_ms;
+  const proof = start === undefined ? undefined : focusHistory.witness(start);
+  if (start !== undefined && !proof) {
+    connection.send({ ...request, error: "changed" });
+    return;
+  }
+  // Return only the timestamp supplied by Orbit, never a Chrome event time.
+  const selected = {
+    ...request,
+    ...(command.selection_id ? { selection_id: command.selection_id } : {}),
+    ...(proof ? { unchanged_since_ms: start } : {}),
+  };
   // Always keep new-tab IDs until expiry, even if unrelated high-volume
   // reads roll over the general deduplication buffer.
   if (command.open_url !== undefined) {
@@ -339,10 +353,11 @@ async function selectCurrent(command: Current) {
     grant.enabled &&
     grant.epoch === consentEpoch &&
     connectionEpoch === epoch &&
+    (!proof || proof.valid()) &&
     Date.now() < command.deadline_ms - 150;
   const guard =
     command.open_url === undefined
-      ? new Foreground(valid)
+      ? new Foreground(valid, proof?.windowId)
       : new NewTab(command.open_url, command.origin_digests, valid);
   selection = attempt;
   const expires = setTimeout(attempt.cancel, command.deadline_ms - Date.now());
@@ -411,7 +426,12 @@ async function selectCurrent(command: Current) {
     if (epoch === connectionEpoch)
       connection.send({
         ...request,
-        error: error instanceof SelectionFailure ? error.code : "unavailable",
+        error:
+          proof && !proof.valid()
+            ? "changed"
+            : error instanceof SelectionFailure
+              ? error.code
+              : "unavailable",
       });
   } finally {
     clearTimeout(expires);

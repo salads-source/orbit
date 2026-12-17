@@ -239,6 +239,33 @@
     },
     "Current": {
       "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "unchanged_since_ms": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "unchanged_since_ms"
+            ]
+          },
+          "then": {
+            "properties": {
+              "open_url": {
+                "type": "null"
+              },
+              "selection_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "selection_id"
+            ]
+          }
+        }
+      ],
       "description": "A single desktop gesture. Only an explicit new-tab request includes a URL.",
       "if": {
         "properties": {
@@ -301,6 +328,20 @@
           "const": "current",
           "title": "Type",
           "type": "string"
+        },
+        "unchanged_since_ms": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unchanged Since Ms"
         },
         "version": {
           "const": 1,

@@ -1,5 +1,32 @@
 {
   "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "unchanged_since_ms": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "unchanged_since_ms"
+        ]
+      },
+      "then": {
+        "properties": {
+          "open_url": {
+            "type": "null"
+          },
+          "selection_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "selection_id"
+        ]
+      }
+    }
+  ],
   "if": {
     "properties": {
       "open_url": {
@@ -46,6 +73,20 @@
       ],
       "default": null,
       "title": "Selection Id"
+    },
+    "unchanged_since_ms": {
+      "anyOf": [
+        {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Unchanged Since Ms"
     }
   },
   "required": [

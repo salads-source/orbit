@@ -42,6 +42,7 @@ CAPABILITIES = frozenset(
 )
 DEMO = "https://demo.orbit.invalid"
 UUID = Annotated[str, Field(pattern=r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")]
+SelectionStart = Annotated[int, Field(strict=True, gt=0, le=2**53 - 1)]
 
 
 def default_socket() -> Path:
@@ -128,6 +129,18 @@ def validate_opening_scope(url: str, grants: list[str], *, digests: bool = False
         raise ValueError("The initial website grant does not match the destination")
 
 
+_GUARDED_SELECTION: dict[str, JsonValue] = {
+    "if": {
+        "required": ["unchanged_since_ms"],
+        "properties": {"unchanged_since_ms": {"type": "integer"}},
+    },
+    "then": {
+        "required": ["selection_id"],
+        "properties": {"selection_id": {"type": "string"}, "open_url": {"type": "null"}},
+    },
+}
+
+
 def opening_scope_schema(
     field: Literal["allowed_origins", "origin_digests"],
 ) -> dict[str, JsonValue]:
@@ -135,6 +148,7 @@ def opening_scope_schema(
     return {
         "if": {"required": ["open_url"], "properties": {"open_url": {"type": "string"}}},
         "then": {"properties": {field: {"minItems": 1, "maxItems": 2, "uniqueItems": True}}},
+        "allOf": [_GUARDED_SELECTION],
     }
 
 
@@ -210,12 +224,15 @@ class Current(Message):
     type: Literal["current"]
     request_id: UUID
     selection_id: UUID | None = None
+    unchanged_since_ms: SelectionStart | None = None
     deadline_ms: int = Field(gt=0)
     origin_digests: list[Annotated[str, Field(pattern="^[a-f0-9]{64}$")]] = Field(max_length=256)
     open_url: str | None = Field(default=None, min_length=1, max_length=2048, repr=False)
 
     @model_validator(mode="after")
     def exact_destination(self) -> Self:
+        if self.unchanged_since_ms is not None and (self.open_url or not self.selection_id):
+            raise ValueError("Continuity requires a pinned current tab")
         if self.open_url is not None:
             validate_opening_scope(self.open_url, self.origin_digests, digests=True)
         return self
@@ -231,7 +248,8 @@ class CancelCurrent(Message):
 class Selected(Message):
     model_config = ConfigDict(
         json_schema_extra={
-            "maxProperties": 5,  # Envelope, optional document pin and exactly one result.
+            "maxProperties": 6,  # Envelope, optional document pin and proof, one result.
+            "allOf": [_GUARDED_SELECTION],
             "not": {"required": ["error", "selection_id"]},
             "oneOf": [
                 {"required": [k], "properties": {k: {"not": {"type": "null"}}}}
@@ -242,12 +260,15 @@ class Selected(Message):
     type: Literal["selected"]
     request_id: UUID
     selection_id: UUID | None = None
+    unchanged_since_ms: SelectionStart | None = None
     binding: Binding | None = None
     binding_id: UUID | None = None
     error: Literal["disabled", "unavailable", "changed", "restricted"] | None = None
 
     @model_validator(mode="after")
     def one_result(self) -> Self:
+        if self.unchanged_since_ms is not None and not self.selection_id:
+            raise ValueError("A continuity check must confirm the document pin")
         if self.error and "selection_id" in self.model_fields_set:
             raise ValueError("A failed selection cannot grant a document pin")
         supplied = self.model_fields_set & {"binding", "binding_id", "error"}

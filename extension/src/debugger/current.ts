@@ -23,6 +23,154 @@ export async function checkOrigin(value: string, allowed: readonly string[]) {
   if (!allowed.includes(id)) throw new SelectionFailure("restricted");
 }
 
+// Volatile evidence only. No URL, title, tab identity or event log is retained.
+// A fresh worker, native port or grant can prove nothing about an earlier turn.
+export class FocusHistory {
+  private enabled = false;
+  private lease = 0;
+  private revision = 0;
+  private windowId?: number;
+  private wall = 0;
+  private ticks = 0;
+  private notBefore = 0;
+  private pending = 0;
+
+  constructor(
+    private readonly now = () => Date.now(),
+    private readonly monotonic = () => performance.now(),
+  ) {}
+
+  setEnabled(enabled: boolean) {
+    if (enabled === this.enabled) return;
+    this.enabled = enabled;
+    this.lease++;
+    this.windowId = undefined;
+    this.pending = 0;
+    this.change();
+    if (!enabled) {
+      chrome.windows.onFocusChanged.removeListener(this.focus);
+      chrome.tabs.onActivated.removeListener(this.activated);
+      chrome.tabs.onUpdated.removeListener(this.updated);
+      chrome.tabs.onReplaced.removeListener(this.replaced);
+      return;
+    }
+    chrome.windows.onFocusChanged.addListener(this.focus);
+    chrome.tabs.onActivated.addListener(this.activated);
+    chrome.tabs.onUpdated.addListener(this.updated);
+    chrome.tabs.onReplaced.addListener(this.replaced);
+    const revision = this.revision;
+    // One initial window ID only, without populating tabs. Later updates
+    // come exclusively from Chrome events. An intervening focus change wins.
+    void chrome.windows
+      .getLastFocused({ populate: false })
+      .then((window) => {
+        if (revision === this.revision && window.focused && window.id)
+          this.focus(window.id);
+      })
+      .catch(() => undefined);
+  }
+
+  private change() {
+    const wall = this.now();
+    const ticks = this.monotonic();
+    // A backward clock correction immediately before a switch must not
+    // make an old utterance appear newer than that switch. Preserve the
+    // later boundary until any pre-correction turn would have expired.
+    const priorClock = this.wall + (ticks - this.ticks);
+    this.notBefore = Math.min(
+      wall + 90_000,
+      Math.max(wall, priorClock, this.notBefore),
+    );
+    this.revision++;
+    this.wall = wall;
+    this.ticks = ticks;
+  }
+
+  private focus = (id: number) => {
+    this.windowId = Number.isSafeInteger(id) && id > 0 ? id : undefined;
+    this.change();
+  };
+
+  private activated = ({ windowId }: chrome.tabs.OnActivatedInfo) => {
+    if (windowId === this.windowId) this.change();
+  };
+
+  private updated = (
+    _: number,
+    change: chrome.tabs.OnUpdatedInfo,
+    tab: chrome.tabs.Tab,
+  ) => {
+    // Status transitions also cover same-document history updates when
+    // Chrome omits the URL. Ignore load activity outside the focused tab.
+    if (
+      tab.active &&
+      tab.windowId === this.windowId &&
+      (change.status !== undefined ||
+        change.url !== undefined ||
+        change.discarded)
+    )
+      this.change();
+  };
+
+  private replaced = (id: number) => {
+    // Replacement events, including prerender swaps, lack window and
+    // active flags. Never accept a gesture until Chrome resolves them.
+    const revision = this.revision;
+    const lease = this.lease;
+    this.pending++;
+    void chrome.tabs
+      .get(id)
+      .then(
+        (tab) => {
+          if (
+            revision === this.revision &&
+            tab.active &&
+            tab.windowId === this.windowId
+          )
+            this.change();
+        },
+        () => {
+          if (revision === this.revision) this.change();
+        },
+      )
+      .finally(() => {
+        if (this.lease === lease) this.pending--;
+      });
+  };
+
+  private covers(start: number) {
+    if (!this.enabled || !this.windowId || this.pending !== 0) return false;
+    const now = this.now();
+    const elapsed = this.monotonic() - this.ticks;
+    if (
+      !Number.isSafeInteger(now) ||
+      !Number.isFinite(elapsed) ||
+      elapsed < 0 ||
+      now < this.wall ||
+      Math.abs(now - this.wall - elapsed) > 25
+    ) {
+      this.change();
+      return false;
+    }
+    return (
+      Number.isSafeInteger(start) &&
+      start > this.notBefore &&
+      start <= now &&
+      now - start <= 90_000
+    );
+  }
+
+  witness(start: number) {
+    const windowId = this.windowId;
+    if (!windowId || !this.covers(start)) return undefined;
+    const revision = this.revision;
+    return {
+      windowId,
+      valid: () => this.revision === revision && this.covers(start),
+    };
+  }
+}
+
 // This short-lived guard exists only for a user-initiated command. It cannot
 // choose a replacement target, even if focus switches away and back.
 export class Foreground {
@@ -31,6 +179,10 @@ export class Foreground {
   private recentNavigations = new Set<number>();
   private invalidate = () => {
     this.changed = true;
+  };
+  private activated = ({ windowId }: chrome.tabs.OnActivatedInfo) => {
+    if (this.expectedWindow === undefined || this.expectedWindow === windowId)
+      this.invalidate();
   };
   private navigated = (id: number, change: chrome.tabs.OnUpdatedInfo) => {
     if (!change.url && change.status !== "loading") return;
@@ -41,13 +193,16 @@ export class Foreground {
     } else if (id === this.tabId) this.invalidate();
   };
 
-  constructor(private readonly valid: () => boolean) {
-    chrome.tabs.onActivated.addListener(this.invalidate);
+  constructor(
+    private readonly valid: () => boolean,
+    private readonly expectedWindow?: number,
+  ) {
+    chrome.tabs.onActivated.addListener(this.activated);
     chrome.windows.onFocusChanged.addListener(this.invalidate);
     chrome.tabs.onUpdated.addListener(this.navigated);
   }
   dispose() {
-    chrome.tabs.onActivated.removeListener(this.invalidate);
+    chrome.tabs.onActivated.removeListener(this.activated);
     chrome.windows.onFocusChanged.removeListener(this.invalidate);
     chrome.tabs.onUpdated.removeListener(this.navigated);
   }
@@ -72,6 +227,8 @@ export class Foreground {
   }
   async validate(tabId: number, windowId: number) {
     this.check();
+    if (this.expectedWindow !== undefined && this.expectedWindow !== windowId)
+      throw new SelectionFailure("changed");
     const [tab, window] = await Promise.all([
       chrome.tabs.get(tabId),
       chrome.windows.get(windowId),

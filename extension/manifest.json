@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Orbit · Assigned tabs",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Connect the current page to Orbit on command or select a tab manually. Each task stays with its original tab, window and site.",
   "minimum_chrome_version": "125",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0GAgidnSCx1tf20eLGky2z35xsE79xX9aDLEGgn0KWcLQQMQd0dS52d6ZvJ26QZW7/npxT7vPFDWZI4U4Xc9JvJZosibc4qaBATyjtWquA2Rtydpuz6cIY3V4vLtL9FuZVsh9nEFaIxJuwz1/Y/2d/5kuNzY4IncyEXOrkDPbdQjsA2jlbH12x/M4N2AfKHgkB2bBWU+jld0Z1mpp+FEPA1OgBwDj5G7+M2A6fAlXbE3kNSHpGypVm3a66O4MJLNFQdnbGzVOrkQv5uGAL2yhz/cc08hgC8G0O9qnelXZ4TmMeFbcaaSg+/p3bmjTCKHYS0WpRrkN3aOtI7qRBlY1wIDAQAB",

@@ -40,6 +40,7 @@ private struct CurrentTab: Encodable, Sendable {
     let allowedOrigins: [String]
     let openUrl: String?
     let selectionId: String
+    let unchangedSinceMs: Int64?
 }
 private struct Selection: Encodable, Sendable { let selectionId: String }
 private struct NewAttachment: Decodable, Sendable { let created: Bool }
@@ -65,11 +66,16 @@ extension EngineClient {
     public func snapshot() async throws -> Snapshot {
         try await call("snapshot", Empty(), as: Snapshot.self)
     }
-    public func currentTab(allowedOrigins: [String], openURL: String? = nil, selectionID: String)
-        async throws -> (binding: TabBinding, created: Bool)
-    {
+    public func currentTab(
+        allowedOrigins: [String], openURL: String? = nil, selectionID: String,
+        unchangedSinceMs: Int64? = nil
+    ) async throws -> (binding: TabBinding, created: Bool) {
+        if let start = unchangedSinceMs, openURL != nil || start <= 0 {
+            throw IPCError.badFrame
+        }
         let input = CurrentTab(
-            allowedOrigins: allowedOrigins, openUrl: openURL, selectionId: selectionID)
+            allowedOrigins: allowedOrigins, openUrl: openURL, selectionId: selectionID,
+            unchangedSinceMs: unchangedSinceMs)
         let result = try await call(
             "current_tab", input, as: SelectedTab.self, timeout: .seconds(openURL == nil ? 8 : 13))
         return (result.binding, result.created)

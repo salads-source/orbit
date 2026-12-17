@@ -98,6 +98,7 @@ export interface Current {
   origin_digests: string[];
   selection_id?: string;
   open_url?: string;
+  unchanged_since_ms?: number;
 }
 export interface CancelCurrent {
   version: 1;
@@ -108,8 +109,8 @@ export type Incoming = Command | Current | CancelCurrent;
 export type SelectionError =
   "disabled" | "unavailable" | "changed" | "restricted";
 type Selected = { type: "selected"; request_id: string } & (
-  | { binding: Binding; selection_id?: string }
-  | { binding_id: string; selection_id?: string }
+  | { binding: Binding; selection_id?: string; unchanged_since_ms?: number }
+  | { binding_id: string; selection_id?: string; unchanged_since_ms?: number }
   | { error: SelectionError }
 );
 export interface Rect {
@@ -374,6 +375,7 @@ export function isCurrent(v: unknown, now = Date.now()): v is Current {
       "origin_digests",
       "selection_id",
       "open_url",
+      "unchanged_since_ms",
     ]) &&
     v.version === 1 &&
     v.type === "current" &&
@@ -381,6 +383,12 @@ export function isCurrent(v: unknown, now = Date.now()): v is Current {
     (v.selection_id === undefined || uuid(v.selection_id)) &&
     typeof v.deadline_ms === "number" &&
     positive(v.deadline_ms) &&
+    (v.unchanged_since_ms === undefined ||
+      (v.open_url === undefined &&
+        uuid(v.selection_id) &&
+        typeof v.unchanged_since_ms === "number" &&
+        positive(v.unchanged_since_ms) &&
+        v.unchanged_since_ms < v.deadline_ms)) &&
     v.deadline_ms > now &&
     v.deadline_ms <= now + (v.open_url === undefined ? 8000 : 10000) &&
     Array.isArray(v.origin_digests) &&

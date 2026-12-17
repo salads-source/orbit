@@ -623,7 +623,34 @@
     },
     "Selected": {
       "additionalProperties": false,
-      "maxProperties": 5,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "unchanged_since_ms": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "unchanged_since_ms"
+            ]
+          },
+          "then": {
+            "properties": {
+              "open_url": {
+                "type": "null"
+              },
+              "selection_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "selection_id"
+            ]
+          }
+        }
+      ],
+      "maxProperties": 6,
       "not": {
         "required": [
           "error",
@@ -733,6 +760,20 @@
           "const": "selected",
           "title": "Type",
           "type": "string"
+        },
+        "unchanged_since_ms": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unchanged Since Ms"
         },
         "version": {
           "const": 1,

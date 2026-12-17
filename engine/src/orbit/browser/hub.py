@@ -47,6 +47,7 @@ from .wire import (
 type Answer = RawView | Receipt | Fault
 type Operation = Literal["observe", "execute", "release", "revoke", "learn", "forget"]
 _CURRENT_MS = 5500
+_MAX_SPEECH_MS = 90_000
 _OPEN_MS = 10000
 _SELECTION_FAILURE = {
     "disabled": "Open the Orbit extension once and turn on Use current tab.",
@@ -96,6 +97,7 @@ class _Selection:
     request_id: str
     selection_id: str | None
     reply: asyncio.Future[Selected | None]
+    guarded: bool = False
     sent: bool = False
     invalidated: set[str] = field(default_factory=set)
 
@@ -221,6 +223,7 @@ class BrowserHub:
         allowed_origins: list[str],
         open_url: str | None = None,
         selection_id: str | None = None,
+        unchanged_since_ms: int | None = None,
     ) -> dict[str, str | int]:
         """Resolve a single explicit desktop invocation, without observing the page."""
         if selection_id is not None:
@@ -233,7 +236,8 @@ class BrowserHub:
             raise TargetLost("Connect only the Chrome profile you want to use.")
         peer = next(iter(self._peers.values()))
         version = tuple(int(n) for n in (peer.extension_version or "0").split("."))
-        if version[0] != 0 or version < (0, 1, 2):
+        guarded = unchanged_since_ms is not None
+        if version[0] != 0 or version < ((0, 1, 6) if guarded else (0, 1, 2)):
             raise TargetLost("Update and reload the Orbit extension in Chrome.")
         if self._selection:
             raise TargetLost("Orbit is already checking a Chrome tab.")
@@ -247,17 +251,39 @@ class BrowserHub:
         scope = frozenset(allowed_origins)
         loop = asyncio.get_running_loop()
         timeout_ms = _OPEN_MS if fresh else _CURRENT_MS
-        expires = loop.time() + timeout_ms / 1000
+        started = loop.time()
+        wall_ms = int(time.time() * 1000)
+        expires = started + timeout_ms / 1000
+
+        def check_continuity() -> None:
+            if unchanged_since_ms is None:
+                return
+            if not peer.access or not peer.access.current:
+                raise TargetLost(_SELECTION_FAILURE["disabled"])
+            now_ms = int(time.time() * 1000)
+            if (
+                fresh
+                or not selection_id
+                or type(unchanged_since_ms) is not int
+                or not 0 <= now_ms - unchanged_since_ms <= _MAX_SPEECH_MS
+                or abs(now_ms - wall_ms - 1000 * (loop.time() - started)) > 100
+            ):
+                raise TargetLost(_SELECTION_FAILURE["changed"])
+
+        check_continuity()
         command = Current(
             version=1,
             type="current",
             request_id=str(uuid4()),
             selection_id=selection_id,
-            deadline_ms=int(time.time() * 1000) + timeout_ms,
+            deadline_ms=wall_ms + timeout_ms,
+            unchanged_since_ms=unchanged_since_ms,
             origin_digests=[hashlib.sha256(o.encode()).hexdigest() for o in sorted(scope)],
             open_url=open_url,
         )
-        pending = _Selection(peer, command.request_id, selection_id, loop.create_future())
+        pending = _Selection(
+            peer, command.request_id, selection_id, loop.create_future(), guarded=guarded
+        )
         self._selection = pending
         accepted = False
         try:
@@ -268,6 +294,7 @@ class BrowserHub:
             # A laptop can suspend between the gesture and this event-loop turn.
             if loop.time() >= expires or time.time() * 1000 >= command.deadline_ms:
                 raise TimeoutError
+            check_continuity()
             peer.send(command)
             pending.sent = True
             async with asyncio.timeout_at(expires):
@@ -285,7 +312,11 @@ class BrowserHub:
             if answer.error:
                 errors = _OPEN_FAILURE if fresh else _SELECTION_FAILURE
                 raise TargetLost(errors[answer.error])
-            if answer.selection_id != selection_id:
+            check_continuity()
+            if (
+                answer.selection_id != selection_id
+                or answer.unchanged_since_ms != unchanged_since_ms
+            ):
                 raise TargetLost(
                     "Chrome did not confirm the page selection. Check the extension and try again."
                 )
@@ -390,6 +421,14 @@ class BrowserHub:
                 if isinstance(packet, Assigned):
                     self._publish(peer, packet.binding)
                 elif isinstance(packet, Access):
+                    selection = self._selection
+                    if (
+                        selection
+                        and selection.guarded
+                        and selection.peer is peer
+                        and not packet.current
+                    ):
+                        self.cancel_selection()
                     if peer.access != packet:
                         peer.access = packet
                         self._changed()

@@ -65,7 +65,12 @@ type Effect = {
   ticket?: string;
   navigation?: string;
 };
-type Probe = { fingerprint: string; element?: string; removed?: string };
+type Probe = {
+  fingerprint: string;
+  element?: string;
+  removed?: string;
+  awaitingControl?: true;
+};
 type Epoch = {
   deadline: number;
   epoch: number;
@@ -721,11 +726,10 @@ export class Session {
     if (action.action !== "navigate" && !ticket) return { code: "uncertain" };
     // The page's timers can be throttled even while the worker is responsive.
     // Leave time for the native reply. These probes never carry an action.
-    const until = Math.min(
-      performance.now() + 3200,
-      performance.now() + token.deadline - Date.now() - 500,
-    );
-    for (let attempt = 0; attempt < 18; attempt++) {
+    const start = performance.now();
+    const replyBy = start + token.deadline - Date.now() - 500;
+    let until = Math.min(start + 3200, replyBy);
+    for (let attempt = 0; attempt < 24; attempt++) {
       const pause = Math.min(70 + 40 * attempt, 230);
       if (performance.now() + pause >= until) break;
       await delay(pause);
@@ -748,6 +752,15 @@ export class Session {
           )
             return evidence;
           return { code: "uncertain" };
+        } else if (sample.awaitingControl === true) {
+          // A clicked control disabled itself while updating. Extend only
+          // read-only probes, never the original deadline or the action.
+          if (
+            ticket &&
+            !token.verification?.destination &&
+            (action.action === "click" || action.action === "double_click")
+          )
+            until = Math.min(start + 4500, replyBy);
         } else if (ticket && (sample.element || sample.removed)) {
           return {
             ...evidence,
