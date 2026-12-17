@@ -1,7 +1,7 @@
 import AppKit
 
 @MainActor @main
-final class OrbitFixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
+final class OrbitFixture: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFieldDelegate {
   let window = NSWindow(
     contentRect: CGRect(x: 220, y: 200, width: 512, height: 328),
     styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
@@ -12,6 +12,7 @@ final class OrbitFixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
   let secret = NSSecureTextField()
   let toggle = NSButton(checkboxWithTitle: "Flag result", target: nil, action: nil)
   private(set) var becameActive = false
+  private(set) var becameKey = false
 
   static func main() {
     let app = NSApplication.shared
@@ -26,6 +27,7 @@ final class OrbitFixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     window.title = "Orbit Fixture"
+    window.delegate = self
     window.isReleasedWhenClosed = false
     let heading = NSTextField(labelWithString: "Synthetic search")
     heading.font = .systemFont(ofSize: 20, weight: .semibold)
@@ -88,32 +90,42 @@ final class OrbitFixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
       search.stringValue = "Nebula"
       button.performClick(nil)
       guard result.stringValue == "Results for Nebula",
-        receipt.stringValue == "Button · In background", !becameActive
+        receipt.stringValue == "Button · In background · No prior focus",
+        !becameActive, !becameKey
       else { exit(4) }
       guard search.sendAction(search.action, to: self),
-        receipt.stringValue == "Field · In background",
-        Self.focus(active: true, key: false) == "In front",
-        Self.focus(active: true, key: true) == "In front",
-        Self.focus(active: false, key: true) == "Focus uncertain"
+        receipt.stringValue == "Field · In background · No prior focus",
+        Self.focus(active: true, key: false, prior: false) == "In front",
+        Self.focus(active: true, key: true, prior: true) == "In front",
+        Self.focus(active: false, key: true, prior: false) == "Focus uncertain",
+        Self.focus(active: false, key: false, prior: true) == "In background · Had focus earlier"
       else { exit(9) }
       toggle.performClick(nil)
       guard toggle.state == .on else { exit(5) }
       print("AppKit fixture passed in-process control, focus and accessibility metadata checks.")
       exit(0)
     }
-    window.makeKeyAndOrderFront(nil)
+    // Respect a background launch. A key-window request would contaminate
+    // the focus witness before the user even sends a command.
+    if NSApp.isActive {
+      window.makeKeyAndOrderFront(nil)
+    } else {
+      window.orderFront(nil)
+    }
     window.makeFirstResponder(search)
   }
 
-  // Only the state of this app at the instant the action fires. Never query
-  // other windows, register an event monitor or infer who initiated the action.
-  private static func focus(active: Bool, key: Bool) -> String {
+  // Freeze this process's own activation and key-window history at dispatch.
+  // Never inspect another app, install an input monitor or infer the caller.
+  private static func focus(active: Bool, key: Bool, prior: Bool) -> String {
     if active { return "In front" }
-    return key ? "Focus uncertain" : "In background"
+    if key { return "Focus uncertain" }
+    return prior ? "In background · Had focus earlier" : "In background · No prior focus"
   }
 
   @objc func run(_ sender: NSControl) {
-    let state = Self.focus(active: NSApp.isActive, key: window.isKeyWindow)
+    let state = Self.focus(
+      active: NSApp.isActive, key: window.isKeyWindow, prior: becameActive || becameKey)
     let source = sender === button ? "Button" : "Field"
     result.stringValue =
       search.stringValue.isEmpty ? "Enter a search" : "Results for " + search.stringValue
@@ -121,6 +133,7 @@ final class OrbitFixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
   }
 
   func applicationDidBecomeActive(_ notification: Notification) { becameActive = true }
+  func windowDidBecomeKey(_ notification: Notification) { becameKey = true }
 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }
