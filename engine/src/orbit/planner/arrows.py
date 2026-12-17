@@ -30,6 +30,7 @@ def available(task: Task) -> bool:
     spec = task.spec
     if not (
         task.awaiting_instruction
+        and (not spec.follow_cues or task.cues or task.stats.get("direct_arrows", 0))
         and spec.keep_ready
         and spec.target == "web"
         and spec.mode == "autonomous"

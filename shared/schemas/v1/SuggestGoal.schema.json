@@ -611,7 +611,8 @@
       "enum": [
         "outline",
         "draft",
-        "answer"
+        "answer",
+        "passage"
       ],
       "title": "Operation",
       "type": "string"

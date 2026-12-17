@@ -1,0 +1,37 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "consent": {
+      "const": "bing_github",
+      "title": "Consent",
+      "type": "string"
+    },
+    "name": {
+      "maxLength": 70,
+      "minLength": 2,
+      "title": "Name",
+      "type": "string"
+    },
+    "patterns": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 16,
+      "title": "Patterns",
+      "type": "array"
+    },
+    "request_id": {
+      "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+      "title": "Request Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "request_id",
+    "name",
+    "patterns",
+    "consent"
+  ],
+  "title": "FindSite",
+  "type": "object"
+}

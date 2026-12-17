@@ -134,16 +134,23 @@ class Answer(_PlainText):
         return value
 
 
-type Suggestion = Outline | Draft | Answer
+class Passage(Strict):
+    """A verbatim selection from the reviewed excerpt. Empty means no suitable passage."""
+
+    body: str = Field(max_length=256, repr=False)
+
+
+type Suggestion = Outline | Draft | Answer | Passage
 _RESPONSE_TYPES: dict[str, type[Suggestion]] = {
     "outline": Outline,
     "draft": Draft,
     "answer": Answer,
+    "passage": Passage,
 }
 
 
 class SuggestionText(Strict):
-    operation: Literal["outline", "draft", "answer"]
+    operation: Literal["outline", "draft", "answer", "passage"]
     instruction: str = Field(min_length=1, max_length=4096, repr=False)
     evidence: str = Field(default="", max_length=4096, repr=False)
     policy: Policy = Field(repr=False)
@@ -163,7 +170,7 @@ class SuggestionText(Strict):
     def scope(self) -> Self:
         if self.operation == "outline" and self.evidence:
             raise ValueError("An outline cannot use evidence")
-        if self.operation == "answer" and not self.evidence.strip():
+        if self.operation in {"answer", "passage"} and not self.evidence.strip():
             raise ValueError("An answer requires reviewed source text")
         return self
 
@@ -194,8 +201,8 @@ class SuggestionText(Strict):
             raise PrivacyBlocked("Review this request first")
         content = {"instruction": self.instruction}
         self._verify(self.instruction, remote=remote, aliases=_DESTINATION)
-        if self.operation in {"draft", "answer"}:
-            if self.operation == "answer" and not self.evidence.strip():
+        if self.operation in {"draft", "answer", "passage"}:
+            if self.operation in {"answer", "passage"} and not self.evidence.strip():
                 raise PrivacyBlocked("An answer requires reviewed source text")
             self._verify(self.evidence, remote=remote, aliases=_SOURCE)
             content["untrusted_evidence"] = self.evidence
@@ -204,7 +211,20 @@ class SuggestionText(Strict):
     def check_reply(self, reply: Suggestion) -> None:
         if not isinstance(reply, self.response_type):
             raise PrivacyBlocked("Unexpected suggestion format")
-        if isinstance(reply, (Draft, Answer)):
+        if isinstance(reply, Passage):
+            if not reply.body:
+                return
+            self._verify(reply.body, remote=False)
+            needle = " ".join(reply.body.split())
+            haystack = " ".join(self.evidence.split())
+            if (
+                not needle
+                or needle not in haystack
+                or haystack.find(needle) != haystack.rfind(needle)
+                or infer(reply.body) != {"PUBLIC"}
+            ):
+                raise PrivacyBlocked("A passage must uniquely match the reviewed text")
+        elif isinstance(reply, (Draft, Answer)):
             self._verify(reply.body, remote=False)
             if isinstance(reply, Answer) and infer(reply.body) != {"PUBLIC"}:
                 raise PrivacyBlocked("The answer includes protected data")

@@ -14,8 +14,11 @@ from orbit.execution.permission import PermissionEvaluator, Proposal
 from orbit.execution.requirements import RequiredEffects
 from orbit.execution.verification import ActionVerifier, WriteEvidence
 from orbit.observation.buffer import Buffer
+from orbit.observation.visual_wait import VisualWait
+from orbit.planner.arrows import ArrowTurn
 from orbit.planner.arrows import available as arrow_eligible
 from orbit.planner.budget import Budget
+from orbit.planner.cues import CueSession
 from orbit.planner.dialogue import Topic
 from orbit.planner.local import ViewIntent, normalise, requests_preview, view_intent
 from orbit.planner.progress import Progress
@@ -79,6 +82,7 @@ class Task(Lifecycle):
             else None
         )
         self.buffer = Buffer()
+        self.visual_wait: VisualWait | None = None
         self.draft = Draft()
         self.replay: Replay | None = None
         # A recipe's human-readable name is never a fallback instruction.
@@ -89,6 +93,7 @@ class Task(Lifecycle):
         self.launch_if_needed = spec.launch_if_needed
         self.launch_only = spec.launch_if_needed and normalise(spec.goal) == "open application"
         self.awaiting_instruction = False
+        self.cues = CueSession() if spec.follow_cues else None
         self.backend: Backend
         self.proposal: Proposal | None = None
         self.approved = False
@@ -170,7 +175,9 @@ class Task(Lifecycle):
             "state": self.state,
             "provider": self.spec.provider.kind,
             "direct_scroll": self.scroll.review if self.scroll else None,
-            "arrow_eligible": arrow_eligible(self),
+            "arrow_eligible": not self.cues and arrow_eligible(self),
+            "following_cues": self.cues is not None,
+            "cue_workspace": self.spec.follow_cues,
             "planner_scroll": self.grant.planner_scroll_enabled,
             "routine_navigation": self.grant.navigation.remaining or None,
             "labels": sorted(self.flow.labels),
@@ -184,6 +191,7 @@ class Task(Lifecycle):
             "rechecking": self.rechecking and self.state not in TERMINAL,
             "needs_instruction": self.needs_instruction and self.state not in TERMINAL,
             "awaiting_instruction": self.awaiting_instruction
+            and self.cues is None
             and self.state == State.WAITING_FOR_USER
             and not self.requires_restart,
             "requires_restart": self.state in {State.PAUSED, State.WAITING_FOR_USER}
@@ -194,12 +202,19 @@ class Task(Lifecycle):
 
     def move(self, state: State, summary: str) -> None:
         super().move(state, summary)
+        if (
+            state in TERMINAL
+            or state == State.PAUSED
+            or (state == State.WAITING_FOR_USER and not self.awaiting_instruction)
+        ):
+            self.cues = None
         if self.grant.arrow and state in {State.PAUSED, State.WAITING_FOR_USER, *TERMINAL}:
             self.grant.arrow = None
             if state == State.PAUSED:
                 self.needs_instruction = True
         if state in TERMINAL or state == State.PAUSED:
             self.ready_topic = self.prior_question = None
+            self.visual_wait = None
         if state in TERMINAL or state in {State.PAUSED, State.WAITING_FOR_USER}:
             if state == State.WAITING_FOR_USER and self.proposal:
                 # Preserve evidence for the exact pending proposal, never authority.
@@ -233,7 +248,37 @@ class Task(Lifecycle):
         self.launch_only = False
         self.awaiting_instruction = False
 
+    def prepare_turn(
+        self,
+        goal: str,
+        *,
+        scroll: ScrollTurn | None = None,
+        planner_scroll: bool = False,
+        arrow: ArrowTurn | None = None,
+        prior: Topic | None = None,
+    ) -> None:
+        """Forget prior action authority, retaining the same grant and budget."""
+        self.clear_startup()
+        self.scroll = scroll
+        self.grant.begin_turn(planner_scroll=planner_scroll)
+        self.grant.arrow = arrow
+        self.preview_only |= requests_preview(goal)
+        self.set_response_mode(goal)
+        self.prior_question = prior
+        self.goal = self.filter.redact(goal)
+        self.context.clear()
+        self.progress.clear()
+        self.effects.clear()
+        self.replay = None
+        self.needs_instruction = False
+        self.draft.discard()
+        self.last_verified = ""
+        self.last_write = None
+        self.rechecking = False
+        self.attempts.clear()
+
     def forget_context(self) -> None:
+        self.cues = None
         """Remove reusable content without altering journal evidence or target ownership."""
         self.grant.navigation.clear()
         self.context.clear()
@@ -263,6 +308,11 @@ class Task(Lifecycle):
     def interrupt(self, state: State, reason: str) -> None:
         if self.state in TERMINAL:
             return
+        if self.spec.follow_cues:
+            # A pause may arrive between a cue and the next scheduled turn.
+            # Never reuse the previous direction as a new goal on resume.
+            self.grant.revoked = True
+            self.needs_instruction = True
         if self.scroll:
             # An interruption ends hands-free authority, even on resume.
             self.scroll.review = "review"

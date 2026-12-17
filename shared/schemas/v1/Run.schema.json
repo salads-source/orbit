@@ -589,6 +589,11 @@
       "title": "Finish On Match",
       "type": "boolean"
     },
+    "follow_cues": {
+      "default": false,
+      "title": "Follow Cues",
+      "type": "boolean"
+    },
     "goal": {
       "maxLength": 4096,
       "minLength": 1,

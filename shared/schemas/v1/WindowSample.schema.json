@@ -1,0 +1,420 @@
+{
+  "$defs": {
+    "Element": {
+      "additionalProperties": false,
+      "properties": {
+        "bounds": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rect"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "id": {
+          "maxLength": 512,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "navigation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NavigationHint"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "role": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Role",
+          "type": "string"
+        },
+        "sensitive": {
+          "default": false,
+          "title": "Sensitive",
+          "type": "boolean"
+        },
+        "text": {
+          "maxLength": 16384,
+          "title": "Text",
+          "type": "string"
+        },
+        "write_restriction": {
+          "anyOf": [
+            {
+              "enum": [
+                "external_link",
+                "new_context",
+                "download",
+                "unsafe_form"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Write Restriction"
+        }
+      },
+      "required": [
+        "id",
+        "role",
+        "text"
+      ],
+      "title": "Element",
+      "type": "object"
+    },
+    "NavigationHint": {
+      "additionalProperties": false,
+      "description": "Local browser evidence only. No labels, selectors or destination addresses.",
+      "properties": {
+        "binding": {
+          "pattern": "^[0-9a-f]{32}$",
+          "title": "Binding",
+          "type": "string"
+        },
+        "content": {
+          "items": {
+            "pattern": "^e_[0-9a-f]{32}$",
+            "type": "string"
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "title": "Content",
+          "type": "array"
+        },
+        "enabled": {
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "panel": {
+          "pattern": "^e_[0-9a-f]{32}$",
+          "title": "Panel",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "panel",
+        "content",
+        "enabled"
+      ],
+      "title": "NavigationHint",
+      "type": "object"
+    },
+    "Policy": {
+      "additionalProperties": false,
+      "properties": {
+        "allowed_origins": {
+          "items": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 64,
+          "title": "Allowed Origins",
+          "type": "array"
+        },
+        "allowed_sources": {
+          "items": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 32,
+          "title": "Allowed Sources",
+          "type": "array"
+        },
+        "allowed_targets": {
+          "items": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 64,
+          "title": "Allowed Targets",
+          "type": "array"
+        },
+        "categories": {
+          "items": {
+            "enum": [
+              "email",
+              "phone",
+              "government",
+              "card",
+              "password",
+              "secret",
+              "financial"
+            ],
+            "type": "string"
+          },
+          "maxItems": 7,
+          "title": "Categories",
+          "type": "array"
+        },
+        "excluded_targets": {
+          "items": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 128,
+          "title": "Excluded Targets",
+          "type": "array"
+        },
+        "hidden_ids": {
+          "items": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 256,
+          "title": "Hidden Ids",
+          "type": "array"
+        },
+        "mask_height": {
+          "anyOf": [
+            {
+              "maximum": 65536,
+              "minimum": 1,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mask Height"
+        },
+        "mask_width": {
+          "anyOf": [
+            {
+              "maximum": 65536,
+              "minimum": 1,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mask Width"
+        },
+        "masks": {
+          "items": {
+            "$ref": "#/$defs/Rect"
+          },
+          "maxItems": 128,
+          "title": "Masks",
+          "type": "array"
+        },
+        "patterns": {
+          "items": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 16,
+          "title": "Patterns",
+          "type": "array"
+        },
+        "share_image": {
+          "default": false,
+          "title": "Share Image",
+          "type": "boolean"
+        }
+      },
+      "title": "Policy",
+      "type": "object"
+    },
+    "RawView": {
+      "additionalProperties": false,
+      "properties": {
+        "elements": {
+          "items": {
+            "$ref": "#/$defs/Element"
+          },
+          "maxItems": 2000,
+          "title": "Elements",
+          "type": "array"
+        },
+        "fingerprint": {
+          "maxLength": 512,
+          "minLength": 1,
+          "title": "Fingerprint",
+          "type": "string"
+        },
+        "generation": {
+          "minimum": 0,
+          "title": "Generation",
+          "type": "integer"
+        },
+        "height": {
+          "exclusiveMinimum": 0,
+          "maximum": 65536,
+          "title": "Height",
+          "type": "integer"
+        },
+        "image": {
+          "anyOf": [
+            {
+              "maxLength": 3000000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Image"
+        },
+        "ocr": {
+          "items": {
+            "$ref": "#/$defs/Element"
+          },
+          "maxItems": 2000,
+          "title": "Ocr",
+          "type": "array"
+        },
+        "ocr_complete": {
+          "default": false,
+          "title": "Ocr Complete",
+          "type": "boolean"
+        },
+        "origin": {
+          "default": "",
+          "maxLength": 4096,
+          "title": "Origin",
+          "type": "string"
+        },
+        "scale": {
+          "default": 1,
+          "exclusiveMinimum": 0,
+          "maximum": 16,
+          "title": "Scale",
+          "type": "number"
+        },
+        "scrollable": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Scrollable"
+        },
+        "source": {
+          "maxLength": 512,
+          "minLength": 1,
+          "title": "Source",
+          "type": "string"
+        },
+        "target": {
+          "maxLength": 512,
+          "minLength": 1,
+          "title": "Target",
+          "type": "string"
+        },
+        "width": {
+          "exclusiveMinimum": 0,
+          "maximum": 65536,
+          "title": "Width",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "target",
+        "generation",
+        "fingerprint",
+        "width",
+        "height",
+        "elements",
+        "source"
+      ],
+      "title": "RawView",
+      "type": "object"
+    },
+    "Rect": {
+      "additionalProperties": false,
+      "properties": {
+        "height": {
+          "minimum": 0,
+          "title": "Height",
+          "type": "number"
+        },
+        "width": {
+          "minimum": 0,
+          "title": "Width",
+          "type": "number"
+        },
+        "x": {
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "title": "Y",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "width",
+        "height"
+      ],
+      "title": "Rect",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "labels": {
+      "items": {
+        "enum": [
+          "PUBLIC",
+          "PERSONAL",
+          "FINANCIAL",
+          "CONFIDENTIAL",
+          "CREDENTIAL"
+        ],
+        "type": "string"
+      },
+      "maxItems": 5,
+      "minItems": 1,
+      "title": "Labels",
+      "type": "array"
+    },
+    "policy": {
+      "$ref": "#/$defs/Policy"
+    },
+    "raw": {
+      "$ref": "#/$defs/RawView"
+    },
+    "session_id": {
+      "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+      "title": "Session Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "session_id",
+    "raw",
+    "policy",
+    "labels"
+  ],
+  "title": "WindowSample",
+  "type": "object"
+}

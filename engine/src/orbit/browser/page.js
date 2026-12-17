@@ -26,6 +26,164 @@ function orbitPage(command) {
           : "lost",
     };
 
+  // This is a read-only visibility predicate in the renderer. Repeat it
+  // synchronously in the dispatch turn. A hidden hint in the AX tree, or
+  // a stale screenshot, cannot start or restart an activity.
+  function permitsCue(started) {
+    const body = document.body;
+    if (document.hidden || document.getElementsByTagName("*").length > 1500)
+      return false;
+    const text = body.innerText;
+    if (
+      text.length > 24000 ||
+      /\b(?:game over|press .{1,20} to (?:restart|resume)|play again|try again)\b/i.test(
+        text,
+      )
+    )
+      return false;
+    if (started) return true;
+    const hint =
+      /^(?:press|use|hit|tap) (?:any |an? |one |the |your )?(?:directional |keyboard )?arrow(?: keys?|s)? to (?:start|begin|play)(?: the game)?[.!]?$/i;
+    function painted(element, box) {
+      const style = getComputedStyle(element);
+      const color =
+        element instanceof SVGElement
+          ? style.fill
+          : style.webkitTextFillColor || style.color;
+      if (
+        !color.startsWith("rgb(") ||
+        parseFloat(style.fontSize) < 8 ||
+        (element instanceof SVGElement && Number(style.fillOpacity) < 0.65) ||
+        box.width < 2 ||
+        box.height < 8 ||
+        box.x < 0 ||
+        box.y < 0 ||
+        box.right > innerWidth + 1 ||
+        box.bottom > innerHeight + 1
+      )
+        return false;
+      let opacity = 1;
+      for (let p = element; p; p = p.parentElement) {
+        const layer = getComputedStyle(p);
+        opacity *= Number(layer.opacity);
+        if (
+          opacity < 0.65 ||
+          layer.filter !== "none" ||
+          layer.maskImage !== "none"
+        )
+          return false;
+        if (layer.backgroundColor.startsWith("rgb(")) {
+          if (layer.backgroundColor === color) return false;
+          break;
+        }
+      }
+      for (const ratio of [0.15, 0.5, 0.85]) {
+        const hit = document.elementFromPoint(
+          box.left + box.width * ratio,
+          box.top + box.height / 2,
+        );
+        if (!hit || !element.contains(hit)) return false;
+      }
+      // A painted overlay with pointer events disabled is absent from hit
+      // testing. Withhold ambiguous text even when it is visible to AX.
+      for (const other of body.querySelectorAll("*")) {
+        if (other.contains(element) || element.contains(other)) continue;
+        const layer = getComputedStyle(other);
+        if (
+          layer.pointerEvents !== "none" ||
+          (layer.backgroundColor === "rgba(0, 0, 0, 0)" &&
+            layer.backgroundImage === "none" &&
+            layer.backdropFilter === "none" &&
+            !other.matches(
+              "img,canvas,iframe,video,object,embed,svg rect,svg image",
+            ))
+        )
+          continue;
+        const r = other.getBoundingClientRect();
+        if (
+          r.left < box.right &&
+          r.right > box.left &&
+          r.top < box.bottom &&
+          r.bottom > box.top
+        )
+          return false;
+      }
+      return true;
+    }
+    let found = null;
+    for (const element of body.querySelectorAll("*")) {
+      if (
+        !(element instanceof HTMLElement) ||
+        !element.checkVisibility({
+          opacityProperty: true,
+          visibilityProperty: true,
+        })
+      )
+        continue;
+      const label = element.innerText.trim().replace(/\s+/g, " ");
+      if (!hint.test(label) || element.querySelector("svg")) continue;
+      const range = document.createRange();
+      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+      let joined = "";
+      let visible = true;
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        joined += node.textContent;
+        if (!node.textContent.trim()) continue;
+        range.selectNodeContents(node);
+        if (
+          !node.parentElement.checkVisibility({
+            opacityProperty: true,
+            visibilityProperty: true,
+          }) ||
+          !painted(node.parentElement, range.getBoundingClientRect())
+        ) {
+          visible = false;
+          break;
+        }
+      }
+      if (!visible || !hint.test(joined.trim().replace(/\s+/g, " "))) continue;
+      if (found && !found.contains(element)) return false;
+      found = element;
+    }
+    // SVG keyboard hints frequently use one centered text node per line,
+    // with an inaccessible extra line for touch input. Only join adjacent
+    // painted lines from the same drawing, in reading order.
+    for (const drawing of body.querySelectorAll("svg")) {
+      const lines = Array.from(drawing.querySelectorAll("text")).filter(
+        (n) =>
+          n.ownerSVGElement === drawing &&
+          n.checkVisibility({
+            opacityProperty: true,
+            visibilityProperty: true,
+          }),
+      );
+      if (lines.length > 32) return false;
+      for (const [i, first] of lines.entries()) {
+        const line = first.textContent.trim().replace(/\s+/g, " ");
+        const box = first.getBoundingClientRect();
+        if (!hint.test(line)) {
+          const next = lines[i + 1];
+          if (!next || !hint.test(line + " " + next.textContent.trim()))
+            continue;
+          const b = next.getBoundingClientRect();
+          if (
+            b.top < box.bottom - 2 ||
+            b.top > box.bottom + box.height ||
+            b.right < box.left ||
+            b.left > box.right ||
+            !painted(next, b)
+          )
+            continue;
+        }
+        if (!painted(first, box)) continue;
+        if (found) return false;
+        found = first;
+      }
+    }
+    return found !== null;
+  }
+  if (command.cueProbe) return { canStart: permitsCue(false) };
+
   // A distinct popup-only action with user-supplied URL. Never expose the
   // downloads API or pass a browser userGesture override.
   if (command.downloadURL) {
@@ -1711,6 +1869,7 @@ function orbitPage(command) {
   }
   const indicator = state.indicator?.deref();
   const direction = indicator ? chevron(indicator) : null;
+  const unavailable = ":disabled,[aria-disabled=true i]";
   const fingerprint = digest(
     JSON.stringify([
       state.nonce,
@@ -1739,8 +1898,31 @@ function orbitPage(command) {
     if (!pending || pending.ticket !== command.probe) return { fingerprint };
     const sample = resultRows(pending);
     const result = { fingerprint };
+    // A handler can lock its own button while displaying a provisional
+    // response. Wait for that exact node to be available again. Do not
+    // mistake a replacement button or a lingering progress row for proof.
+    const pressed = pending.click && pending.target.deref();
+    if (pressed?.isConnected && pressed.closest(unavailable)) {
+      pending.previous = undefined;
+      pending.provisional ??= new Set();
+      for (const row of sample ?? []) {
+        if (pending.provisional.size >= 512) break;
+        pending.provisional.add(row.value);
+      }
+      return { fingerprint, awaitingControl: true };
+    }
+    if (
+      pending.provisional &&
+      (pending.provisional.size >= 512 ||
+        !pressed?.isConnected ||
+        !rows.some(({ el, item }) => el === pressed && !item.sensitive))
+    ) {
+      pending.previous = undefined;
+      return result;
+    }
     if (sample && fingerprint !== pending.before) {
       const change = sample.find(({ serial, value, box }) => {
+        if (pending.provisional?.has(value)) return false;
         const old = pending.rows.get(serial);
         return (
           (old && (old.value !== value || (old.moved && old.box !== box))) ||
@@ -1752,7 +1934,11 @@ function orbitPage(command) {
         result.sample = digest(
           change.id + change.value + change.box + change.reportNode,
         );
-      } else if (pending.removed && !controls.has(pending.removed)) {
+      } else if (
+        !pending.provisional &&
+        pending.removed &&
+        !controls.has(pending.removed)
+      ) {
         result.removed = pending.removed;
         result.sample = digest("removed:" + pending.removed);
       }
@@ -2048,6 +2234,7 @@ function orbitPage(command) {
         state.nonce + ":" + (state.dispatch = (state.dispatch || 0) + 1),
       ),
       target: new WeakRef(el),
+      click: action === "click" || action === "double_click",
       tree: new WeakRef(tree),
       selector,
       region: root && new WeakRef(root),
@@ -2114,6 +2301,9 @@ function orbitPage(command) {
       }
       if (expired()) return { code: "lost" };
       send();
+      // The handler may also have detached its disabled control synchronously.
+      if (pending.click && el.closest(unavailable))
+        pending.provisional = new Set();
       for (const change of mutations.takeRecords()) {
         if (change.type === "attributes") {
           const row = pending.rows.get(state.nodes.get(change.target));
@@ -2185,6 +2375,7 @@ function orbitPage(command) {
     };
     if (
       command.isolatedArrow !== true ||
+      (command.cueInput && !permitsCue(command.cueStarted)) ||
       !Object.hasOwn(arrows, value) ||
       ![document.body, document.documentElement].includes(
         document.activeElement,
@@ -2242,7 +2433,7 @@ function orbitPage(command) {
   if (
     incompleteBoxes.has(el) ||
     el.matches("[readonly]") ||
-    el.closest(":disabled,[aria-disabled=true i]")
+    el.closest(unavailable)
   )
     return denied;
   if (

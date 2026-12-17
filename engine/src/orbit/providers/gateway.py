@@ -14,13 +14,20 @@ from pydantic import ValidationError
 
 from orbit.contracts import Action
 from orbit.execution.verification import has_answer
-from orbit.planner.suggestions_contract import Answer, Draft, Outline, Suggestion, SuggestionText
+from orbit.planner.suggestions_contract import (
+    Answer,
+    Draft,
+    Outline,
+    Passage,
+    Suggestion,
+    SuggestionText,
+)
 from orbit.privacy import PrivacyBlocked, SanitizedObservation
 
 from .base import Capabilities, Decision, Provider, ProviderError, ViewAnswer, empty_metrics
 from .grounding import BrowserProposal, Landmark
 from .parsing import events, invalid, read_object
-from .requests import WireRequest, encode, encode_suggestion
+from .requests import WireRequest, encode, encode_direction, encode_suggestion
 from .responses import Decoder, Tokens, validate_suggestion_envelope
 
 
@@ -192,13 +199,46 @@ class Gateway:
                 raise invalid()
             return result
 
+    async def direction(
+        self, goal: str, observation: dict[str, Any], *, visible_start_for: str
+    ) -> str | None:
+        """Choose the first control. The local grant still owns all dispatch."""
+        if (
+            not isinstance(observation, SanitizedObservation)
+            or not visible_start_for
+            or visible_start_for != observation.get("observation_id")
+        ):
+            raise PrivacyBlocked("The activity requires a filtered view")
+        async with self._turn():
+            request = await asyncio.to_thread(encode_direction, self._config, goal, observation)
+            await self._prepare(request)
+            observation.assert_current()
+            result = await self._send(request, Action)
+            observation.assert_current()
+            if (
+                not isinstance(result, Action)
+                or result.observation_id != observation["observation_id"]
+                or result.target is not None
+            ):
+                raise invalid()
+            if result.action == "ask_user" and result.value is None:
+                return None
+            if result.action != "press" or result.value not in {
+                "ArrowLeft",
+                "ArrowRight",
+                "ArrowUp",
+                "ArrowDown",
+            }:
+                raise invalid()
+            return result.value.removeprefix("Arrow").lower()
+
     async def suggest(self, proposal: SuggestionText) -> Suggestion:
         """Generate a standalone proposal without an agent context or model tools."""
         async with self._turn():
             request = await asyncio.to_thread(encode_suggestion, self._config, proposal)
             await self._prepare(request)
             result = await self._send(request, proposal.response_type)
-            if not isinstance(result, (Outline, Draft, Answer)):
+            if not isinstance(result, (Outline, Draft, Answer, Passage)):
                 raise invalid()
             await asyncio.to_thread(proposal.check_reply, result)
             return result
@@ -287,7 +327,7 @@ class Gateway:
                     )
                 else:
                     payload = await read_object(response)
-                    if output in (Draft, Outline, Answer):
+                    if output in (Draft, Outline, Answer, Passage):
                         validate_suggestion_envelope(payload, self._config.kind)
                     decoder.body(payload)
             _check_interruption()
@@ -319,7 +359,7 @@ class Gateway:
                     )
                 elif output is Decision:
                     message = "The decision model returned an invalid assessment. No step ran."
-                elif output in (Draft, Outline, Answer):
+                elif output in (Draft, Outline, Answer, Passage):
                     message = "The provider returned an invalid suggestion."
                 else:
                     message = "The planner proposed an invalid step. No step ran."

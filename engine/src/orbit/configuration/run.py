@@ -36,6 +36,7 @@ class Run(Strict):
     live_preview: bool = False
     open_only: bool = False
     keep_ready: bool = False
+    follow_cues: bool = False
     allow_www_redirect: bool = False
     launch_if_needed: bool = False
     selection_id: UUID | None = Field(default=None, repr=False)
@@ -49,7 +50,10 @@ class Run(Strict):
     def scope(self) -> Self:
         if self.direct_scroll is not None:
             ScrollTurn.parse(self.goal, self.direct_scroll)
-        if self.open_only and self.goal.strip().casefold() != "open website":
+        if self.follow_cues and self.provider.kind != "mock":
+            if not self.goal.strip().casefold().startswith("play "):
+                raise ValueError("The user must explicitly request play")
+        elif self.open_only and self.goal.strip().casefold() != "open website":
             raise ValueError("Open only requires a website without a trailing instruction")
         self.check_scope()
         return self
@@ -79,6 +83,26 @@ class Run(Strict):
         ):
             raise ValueError("A task cost limit requires both prices for all model providers")
         family = self.target.partition(":")[0]
+        if self.follow_cues and (
+            not self.keep_ready
+            or not self.open_only
+            or self.read_only
+            or self.provider.kind == "apple"
+            or self.decision
+            or self.verify_text
+            or self.policy.share_image
+            or self.policy.hidden_ids
+            or self.policy.masks
+            or self.policy.allowed_origins != [web_origin(self.url)]
+            or self.policy.allowed_targets != ["web"]
+            or self.allow_www_redirect
+            or self.allow_visual_input
+            or self.live_preview
+            or self.selection_id
+            or self.planner_scroll
+            or self.direct_scroll
+        ):
+            raise ValueError("Following visible directions needs one isolated, unmasked page.")
         if self.planner_scroll and (
             family not in {"web", "chrome"}
             or self.mode not in {"autonomous", "background"}

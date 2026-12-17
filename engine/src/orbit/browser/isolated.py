@@ -54,6 +54,7 @@ _FILES = {
 _JSON = dict[str, Any]
 _REDIRECTS = frozenset({301, 302, 303, 307, 308})
 _EFFECT_SECONDS = 3.2
+_CONTROL_SECONDS = 4.5
 _NAVIGATION_SECONDS = 9.5
 
 
@@ -127,6 +128,7 @@ class PlaywrightBackend:
         capture_image: bool = False,
         *,
         allow_www_redirect: bool = False,
+        follow_cues: bool = False,
     ) -> None:
         self.target = target
         self._demo = url == "demo"
@@ -138,6 +140,9 @@ class PlaywrightBackend:
         self._opening_frame: str | None = None
         self._responses: set[asyncio.Task[None]] = set()
         self._headless = headless
+        self._cue_only = follow_cues
+        self._cue_started = False
+        self._sealed = False
         self.capture_image = capture_image
         self._playwright: Playwright | None = None
         self._browser: Browser | None = None
@@ -192,6 +197,18 @@ class PlaywrightBackend:
             # Unknown owners, popups and top-level navigation still stop us.
             if request.is_navigation_request() and not embedded:
                 self._invalidate("Navigation left the authorised website.")
+            await route.abort()
+        elif self._cue_only and (
+            self._sealed
+            or embedded
+            or request.method != "GET"
+            or request.resource_type
+            not in {"document", "script", "stylesheet", "image", "font", "manifest"}
+        ):
+            # The controller only plays on a static, isolated document. Block
+            # telemetry posts while loading, then close the network before input.
+            if request.is_navigation_request() and not embedded:
+                self._invalidate("The isolated activity tried to leave its starting page.")
             await route.abort()
         elif (search := self._submission) and request.is_navigation_request() and not embedded:
             if (
@@ -478,11 +495,45 @@ class PlaywrightBackend:
             self._check()
             if response is None or not response.ok or not self._allowed(response.url):
                 raise TargetLost("The website did not load successfully.")
+            if self._cue_only:
+                await page.wait_for_load_state("load", timeout=5000)
+                if page.url != self._url:
+                    raise TargetLost("Use the final address for a local direction session.")
+                self._sealed = True
+                await ctx.set_offline(True)
+                self._check()
         except BaseException as exc:
             await self.close()
             if isinstance(exc, Error | OSError):
                 raise TargetLost("Cannot start the authorised Chromium workspace.") from None
             raise
+
+    def cue_page(self) -> Page:
+        self._check()
+        if not self._cue_only or not self._sealed or not self._page or self._page.url != self._url:
+            raise TargetLost("Direction session lost its isolated document.")
+        return self._page
+
+    def cue_session(self) -> CDPSession:
+        self.cue_page()
+        if not self._cdp:
+            raise TargetLost("Direction session ended.")
+        return self._cdp
+
+    async def visible_start(self, generation: int) -> bool:
+        # A fading or blinking invitation is not evidence while dim. Require
+        # two fresh, legible samples. Never wait with the page lock held.
+        deadline = time.monotonic() + 1.8
+        consecutive = 0
+        while time.monotonic() < deadline:
+            async with self._lock:
+                self.cue_page()
+                probe = await self._page_command(generation=generation, cue_probe=True)
+            consecutive = consecutive + 1 if probe.get("canStart") is True else 0
+            if consecutive >= 2:
+                return True
+            await asyncio.sleep(0.055)
+        return False
 
     async def _landing(self, page: Page) -> Response | None:
         """Let initial scripts and data loads settle before the first paid observation.
@@ -497,7 +548,9 @@ class PlaywrightBackend:
         changed = asyncio.Event()
 
         def start(request: Request) -> None:
-            if request.resource_type in {"fetch", "xhr", "script", "stylesheet"}:
+            # A font swap can move controls after DOMContentLoaded. Include
+            # that initial layout work in the same bounded quiet period.
+            if request.resource_type in {"fetch", "xhr", "script", "stylesheet", "font"}:
                 if len(loading) < 128:
                     loading.add(id(request))
                 changed.set()
@@ -577,6 +630,7 @@ class PlaywrightBackend:
         probe: str | None = None,
         arrow_deadline: float | None = None,
         indicator_probe: bool = False,
+        cue_probe: bool = False,
     ) -> _JSON:
         frame_id = await self._frame()
         if generation is not None and self._generation != generation:
@@ -603,6 +657,9 @@ class PlaywrightBackend:
             "deadline": int(time.time() * 1000) + lifetime,
             "isolatedArrow": arrow_deadline is not None,
             "indicatorProbe": indicator_probe,
+            "cueProbe": cue_probe,
+            "cueInput": self._cue_only and arrow_deadline is not None,
+            "cueStarted": self._cue_started,
             "inspectAX": inspect_ax,
             "axRoles": ax_roles,
             "probe": probe,
@@ -760,6 +817,8 @@ class PlaywrightBackend:
             self._typed = None
             raw = await self._page_command(action, generation, fingerprint, arrow_deadline=deadline)
             if raw.get("pageKey") is True:
+                if self._cue_only:
+                    self._cue_started = True
                 # An independent filtered read must still show a change on
                 # this document. Never repeat the key if evidence is missing.
                 await asyncio.sleep(0.18)
@@ -781,6 +840,29 @@ class PlaywrightBackend:
             if raw.get("code") == "denied":
                 return Receipt(verified="FAILED", detail="The page cannot accept this direction.")
             return Receipt(verified="INCONCLUSIVE", detail="The page did not confirm key handling.")
+
+    async def recheck_indicator(
+        self, receipt: IndicatorReceipt, fingerprint: str
+    ) -> IndicatorReceipt:
+        """Rebind the same indicator's proof after a concurrent page repaint.
+
+        Scores and timers can advance between confirmation and a filtered read.
+        Require a *second* renderer probe matching the new read byte for byte
+        and the original visible path. Do not dispatch another key.
+        """
+        async with self._lock:
+            self._check()
+            if not self._cue_only or not self._sealed:
+                return receipt
+            try:
+                proof = await self._page_command(
+                    generation=receipt.generation, fingerprint=fingerprint, indicator_probe=True
+                )
+            except Stale:
+                return receipt
+            if proof.get("direction") == receipt.key and proof.get("fingerprint") == fingerprint:
+                return receipt.model_copy(update={"fingerprint": fingerprint})
+            return receipt
 
     async def execute(self, action: Action, generation: int, fingerprint: str) -> Receipt:
         async with self._lock:
@@ -932,6 +1014,19 @@ class PlaywrightBackend:
                     if navigation and (
                         navigation.rejected or (navigation.requested and not navigated)
                     ):
+                        continue
+                    if sample.get("awaitingControl") is True:
+                        # A self-disabling control can expose a provisional
+                        # message first. Only lengthen the observation window,
+                        # once and relative to the original dispatch.
+                        if (
+                            not extended
+                            and not destination
+                            and not navigated
+                            and action.action in {"click", "double_click"}
+                        ):
+                            budget.reschedule(started + _CONTROL_SECONDS)
+                            extended = True
                         continue
                     control = sample.get("element") or sample.get("removed")
                     if navigated:

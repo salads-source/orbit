@@ -14,18 +14,21 @@ from uuid import uuid4
 
 from orbit.agent.state import State
 from orbit.agent.task import Task
+from orbit.browser.isolated import PlaywrightBackend
 from orbit.browser.wire import web_origin
 from orbit.concurrency.resources import Coordinator
 from orbit.contracts import (
     READ,
     Action,
     ArrowBackend,
+    IndicatorReceipt,
     RawView,
     Receipt,
     ReviewedBackend,
     Stale,
     Target,
     TargetLost,
+    Verdict,
 )
 from orbit.execution.answer_evidence import supported_lookup
 from orbit.execution.navigation import MAX_REPEATS, NavigationStep
@@ -38,6 +41,7 @@ from orbit.execution.permission import (
 )
 from orbit.execution.verification import action_identity, has_answer, includes_text, readable
 from orbit.observation.buffer import Frame
+from orbit.observation.visual_wait import VisualWait, changed
 from orbit.planner.arrows import arrow_key, visible_key_effect
 from orbit.planner.dialogue import Topic
 from orbit.planner.local import command
@@ -107,7 +111,11 @@ class Runner:
             if raw.scrollable is False and not t.scroll and not t.replay:
                 available -= {"scroll"}
             if t.open_only:
-                available &= {"read"}
+                available &= (
+                    {"read", "press", "ask_user"}
+                    if t.cues and isinstance(t.planner, Gateway)
+                    else {"read"}
+                )
             elif t.grant.arrow:
                 available &= {"press"}
             elif t.scroll:
@@ -138,10 +146,88 @@ class Runner:
             t.changed()
         return frame
 
+    async def _sample_wait(self, t: Task, wait: VisualWait) -> Frame | None:
+        """Take one local sample per scheduler turn, with no lock or worker between samples."""
+        wait.check(t)
+        t.move(State.WAITING_FOR_EVENT, "Checking the assigned view locally")
+        post = None
+        different = False
+        if monotonic() < wait.deadline:
+            budget = asyncio.timeout_at(wait.deadline)
+            try:
+                async with budget:
+                    async with self.resources.reserve(
+                        [wait.resource],
+                        write=False,
+                        expected={wait.resource: wait.baseline.version},
+                    ):
+                        wait.check(t)
+                        post = await self.observe(t)
+                    wait.check(t, post)
+                    wait.samples += 1
+                    t.stats["visual_wait_samples"] = t.stats.get("visual_wait_samples", 0) + 1
+                    different = await asyncio.to_thread(changed, wait.baseline, post)
+                    wait.check(t, post)
+            except Stale:
+                # The scheduler normally replans after a stale read. A wait
+                # cannot move to a new document, grant or workspace that way.
+                raise Denied("The target changed while waiting. Review before resuming.") from None
+            except TimeoutError:
+                if not budget.expired():
+                    raise
+        wait.check(t)
+        t.next_check = wait.delay()
+        if not different and t.next_check:
+            return None
+        t.move(State.VERIFYING, "Checking the local wait result")
+        prior = wait.baseline
+        verdict: Verdict = "INCONCLUSIVE"
+        if different and post is not None:
+            verdict = t.verifier.effect(
+                Receipt(verified="VERIFIED", detail="The filtered view changed."),
+                prior,
+                post,
+                write=False,
+            )
+        await self.db.append(
+            t.id,
+            wait.action_id,
+            t.resource_id,
+            "wait",
+            prior.version,
+            prior.version,
+            verdict,
+            recovery="RESULT",
+        )
+        wait.check(t, post)
+        if self.resources.versions[wait.resource] != prior.version:
+            raise Denied("The assigned resource changed while waiting. Review before resuming.")
+        t.visual_wait = None
+        t.stats["event_wait_ms"] = round(
+            t.stats.get("event_wait_ms", 0) + (monotonic() - wait.started) * 1000, 3
+        )
+        t.history.append(f"wait · {verdict}")
+        t.context.append(t.history[-1])
+        if verdict != "VERIFIED":
+            t.stats["visual_wait_timeouts"] = t.stats.get("visual_wait_timeouts", 0) + 1
+            t.interrupt(State.PAUSED, "No visible change yet. Resume to check again.")
+            return None
+        # A changed preview is a reason to plan, never evidence that the goal
+        # was achieved. Do not update last_verified or carry an old proposal.
+        t.stats["visual_wait_changes"] = t.stats.get("visual_wait_changes", 0) + 1
+        t.retries = 0
+        t.move(State.QUEUED, "The assigned view changed")
+        return post
+
     async def step(self, t: Task) -> None:
         t.grant.check()
         if t.needs_instruction:
             raise Denied("Review the target and give a new instruction.")
+        sampled = None
+        if t.visual_wait:
+            sampled = await self._sample_wait(t, t.visual_wait)
+            if sampled is None:
+                return
         trigger = t.replay if t.replay and t.replay.position == 0 else None
         if trigger and trigger.start_at and (remaining := trigger.start_at - time()) > 0:
             t.next_check = min(remaining, 60.0)
@@ -150,8 +236,11 @@ class Runner:
         t.move(State.OBSERVING, "Checking the assigned workspace")
         pending = t.proposal if t.approved else None
         t.clear_proposal()
-        async with self.resources.reserve([t.resource], write=False):
-            frame = await self.observe(t, pending.action.observation_id if pending else None)
+        if sampled is not None:
+            frame = sampled
+        else:
+            async with self.resources.reserve([t.resource], write=False):
+                frame = await self.observe(t, pending.action.observation_id if pending else None)
         if t.spec.live_preview:
             t.move(State.WAITING_FOR_EVENT, "Live preview on this Mac · no model calls or actions")
             return
@@ -453,6 +542,8 @@ class Runner:
         if t.spec.mode == "dry_run":
             t.move(State.COMPLETED, "Preview only · The application is already running.")
             return
+        if t.cues and t.spec.provider.kind != "mock":
+            await self.request_direction(t, frame)
         await self.dispatch(
             t,
             frame,
@@ -463,6 +554,36 @@ class Runner:
             ),
             review=None,
         )
+
+    async def request_direction(self, t: Task, frame: Frame) -> None:
+        """A planner can decline or choose the first key, never widen the grant."""
+        cues = t.cues
+        if (
+            not cues
+            or not isinstance(t.planner, Gateway)
+            or not isinstance(t.backend, PlaywrightBackend)
+        ):
+            raise Denied("The selected planner cannot check this activity.")
+        if frame.view.get("masked_regions") or not await t.backend.visible_start(frame.generation):
+            return
+        t.grant.check()
+        t.stats["direction_start_detected"] = 1
+        t.move(State.PLANNING, "Checking the activity with your selected planner")
+        if t.spec.provider.remote:
+            taint = Classified("", frozenset(frame.view.get("labels", [])))
+            t.flow.check_external(taint, t.flow.derive(t.goal))
+        with timing(t, "planning_ms"), t.budget.call(t.planner):
+            direction = await t.planner.direction(
+                t.goal, frame.view, visible_start_for=frame.view["observation_id"]
+            )
+        t.grant.check()
+        if cues is not t.cues or not t.open_only:
+            raise Denied("The activity was interrupted.")
+        if direction:
+            cues.opening = (frame.signature, direction)
+            t.stats["direction_plans"] = 1
+        else:
+            t.stats["direction_declined"] = 1
 
     async def verify_answer_read(self, t: Task, frame: Frame, note: str) -> None:
         """A first-turn answer still needs a real read. Never infer a completed write."""
@@ -762,6 +883,15 @@ class Runner:
                 if t.grant.arrow and not t.grant.arrow.permits(a, current.view):
                     raise Denied("Arrow controls expired before dispatch.")
                 if a.action == "wait":
+                    if t.spec.policy.share_image and current.view.get("image") and not t.replay:
+                        t.visual_wait = VisualWait(t, current, action_id)
+                        t.next_check = t.visual_wait.delay()
+                        t.stats["visual_waits"] = t.stats.get("visual_waits", 0) + 1
+                        t.move(
+                            State.WAITING_FOR_EVENT,
+                            "Waiting locally for the assigned view to change",
+                        )
+                        return
                     t.move(State.WAITING_FOR_EVENT, "Waiting for a change")
                     with timing(t, "event_wait_ms"):
                         await asyncio.sleep(t.buffer.next_delay)
@@ -865,6 +995,18 @@ class Runner:
                             break
                         await asyncio.sleep(delay)
                         post = await self.observe(t)
+                if (
+                    t.cues
+                    and arrow
+                    and isinstance(result, IndicatorReceipt)
+                    and isinstance(t.backend, PlaywrightBackend)
+                    and result.fingerprint != post.fingerprint
+                    and post.generation == current.generation
+                    and post.fingerprint != current.fingerprint
+                    and arrow.matches_view(post.view)
+                    and monotonic() < arrow.deadline
+                ):
+                    result = await t.backend.recheck_indicator(result, post.fingerprint)
                 verdict = t.verifier.effect(result, current, post, write=write)
                 if t.grant.arrow and (
                     not t.grant.arrow.matches_view(post.view)

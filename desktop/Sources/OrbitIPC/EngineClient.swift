@@ -225,6 +225,7 @@ public actor EngineClient {
             && [
                 "start", "current_tab", "resume", "approve", "followup", "bind_value", "learn",
                 "play_workflow", "search_files", "inspect_file", "check_local_text", "suggest_goal",
+                "preview_window", "find_site",
             ]
             .contains(method)
         {

@@ -274,6 +274,8 @@ class Controller:
                     "search_files",
                     "inspect_file",
                     "check_local_text",
+                    "preview_window",
+                    "find_site",
                     "suggest_goal",
                     "clear_history",
                     "reset_data",
@@ -295,6 +297,8 @@ class Controller:
                     if req.method in {
                         "current_tab",
                         "search_files",
+                        "find_site",
+                        "preview_window",
                         "inspect_file",
                         "suggest_goal",
                     }:

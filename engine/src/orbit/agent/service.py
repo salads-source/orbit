@@ -10,6 +10,7 @@ from orbit.agent.sharing import BindValue, Share, bind_value, transfer, withdraw
 from orbit.agent.state import TERMINAL, State
 from orbit.agent.task import Task
 from orbit.browser import BrowserHub, ChromeBackend, PlaywrightBackend
+from orbit.browser.finder import CancelSite, FindSite, SiteFinder
 from orbit.browser.wire import DEMO, web_origin
 from orbit.concurrency.resources import Coordinator
 from orbit.configuration.run import Run
@@ -31,11 +32,12 @@ from orbit.ipc.methods import (
     UpdatePolicy,
 )
 from orbit.planner.arrows import ArrowTurn
-from orbit.planner.local import CONTROLS, normalise, requests_preview
+from orbit.planner.local import CONTROLS, normalise
 from orbit.planner.scroll import ScrollTurn
 from orbit.planner.suggestions import CancelSuggestion, SuggestGoal, Suggestions
 from orbit.privacy import PlaceholderVault, PrivacyBlocked
 from orbit.privacy.local_text import LocalText, check_local_text
+from orbit.privacy.window import EndWindow, WindowSample, WindowViewer
 from orbit.providers import ProviderError
 from orbit.providers.apple import LocalInput
 from orbit.recovery import METHODS as FILE_METHODS
@@ -58,17 +60,24 @@ class Service:
         self.library = Library(self.pool)
         self.files = FileManager(db, self.pool.runner.resources)
         self.suggestions = Suggestions()
+        self.viewer = WindowViewer()
+        self.finder = SiteFinder()
         self.maintaining = False
         self.recovery_notice = ""
         self.shutdown = asyncio.Event()
         self.retention = 30
 
     def disconnected(self) -> None:
+        self.end_live()
         self.pool.stop()
         self.files.interrupt()
         self.suggestions.interrupt()
         self.hub.cancel_selection()
         self.hub.end_learning()
+
+    def end_live(self) -> None:
+        self.viewer.clear()
+        self.finder.stop()
 
     def _interrupt(self, tid: str, *, will_resume: bool = False) -> None:
         if session := self.control.current:
@@ -111,6 +120,7 @@ class Service:
         await self.hub.start(self.control.path.with_name("browser.sock"))
 
     async def close(self) -> None:
+        self.end_live()
         self.hub.cancel_selection()
         self.files.interrupt()
         self.suggestions.interrupt()
@@ -205,6 +215,7 @@ class Service:
                     spec.headless,
                     spec.policy.share_image,
                     allow_www_redirect=spec.allow_www_redirect,
+                    follow_cues=spec.follow_cues,
                 )
             elif spec.target.startswith("chrome:"):
                 task.backend = self.hub.bind(
@@ -262,6 +273,8 @@ class Service:
                 return
             if t.spec.live_preview:
                 raise Fault("Stop the live preview and create a task for this instruction.")
+            if t.spec.follow_cues and (not p.direct_arrow or t.cues):
+                raise Fault("Use a new task for other commands on a disconnected activity.")
             if t.in_flight or t.uncertain:
                 raise Fault("Check the current action before changing instructions.")
             if not p.goal.strip():
@@ -282,30 +295,25 @@ class Service:
             prior = t.ready_topic
             if prior and not prior.applies(t, p.goal):
                 prior = None
-            pool.halt(t, interrupt=partial(self._interrupt, will_resume=True))
-            t.clear_startup()
-            t.scroll = scroll
-            t.grant.begin_turn(planner_scroll=p.planner_scroll)
-            t.grant.arrow = arrow
-            # A follow-up can narrow, never silently broaden, this task's authority.
-            t.preview_only |= requests_preview(p.goal)
-            t.set_response_mode(p.goal)
-            t.prior_question = prior
-            t.goal = t.filter.redact(p.goal)
-            t.context.clear()
-            t.progress.clear()
-            t.effects.clear()
-            t.replay = None
-            t.needs_instruction = False
-            t.draft.discard()
-            t.last_verified = ""
-            t.last_write = None
-            t.rechecking = False
-            t.attempts.clear()
+            # A ready cue workspace has no dispatch or observation in progress.
+            # Pausing one explicitly is irreversible. A fresh, validated local
+            # direction can instead start a turn directly on its Ready grant.
+            if not (arrow and t.spec.follow_cues and not t.cues and t.awaiting_instruction):
+                pool.halt(t, interrupt=partial(self._interrupt, will_resume=True))
+            t.prepare_turn(
+                p.goal, scroll=scroll, planner_scroll=p.planner_scroll, arrow=arrow, prior=prior
+            )
             pool.resume(t)
             if isinstance(t.backend, ChromeBackend):
                 t.backend.authorize_observation()
         elif isinstance(p, UpdatePolicy):
+            if t.spec.follow_cues:
+                # Withdraw before validating the replacement. Even a policy
+                # that cannot be installed must stop local visual tracking.
+                pool.halt(t, "Privacy changed. Start a new task to use the updated settings.")
+                withdraw(pool, t.id)
+                t.forget_context()
+                raise Fault("Privacy changed. Start a new task to use the updated settings.")
             if p.policy.share_image and not t.spec.policy.share_image:
                 raise Fault("Start a new task to enable images.")
             updated = t.spec.model_copy(update={"policy": p.policy})
@@ -356,6 +364,8 @@ class Service:
             "cancel",
             "cancel_current",
             "cancel_suggestion",
+            "cancel_site",
+            "end_preview_window",
             "intervene",
             "revoke",
             "native.result",
@@ -363,6 +373,18 @@ class Service:
             "snapshot",
         }:
             raise Fault("Wait for local data cleanup to finish.")
+        if isinstance(p, EndWindow):
+            self.viewer.clear(p.session_id)
+            return {}
+        if isinstance(p, CancelSite):
+            self.finder.stop(p.request_id)
+            return {}
+        if isinstance(p, (WindowSample, FindSite)):
+            if self.pool.stopped or self.shutdown.is_set():
+                raise Fault("Emergency stop is active.")
+            if isinstance(p, WindowSample):
+                return await self.viewer.preview(p)
+            return await self.finder.search(p)
         if isinstance(p, CancelSuggestion):
             self.suggestions.interrupt(p.id)
             return {}
@@ -412,7 +434,9 @@ class Service:
             if self.pool.stopped or self.shutdown.is_set():
                 raise Fault("Emergency stop is active.")
             try:
-                return await self.hub.current_tab(p.allowed_origins, p.open_url, p.selection_id)
+                return await self.hub.current_tab(
+                    p.allowed_origins, p.open_url, p.selection_id, p.unchanged_since_ms
+                )
             except TargetLost as exc:
                 raise Fault(str(exc)) from None
         elif isinstance(p, Learn):
@@ -440,6 +464,7 @@ class Service:
         elif method == "clear_workflows":
             await self.db.clear_workflows()
         elif method == "pause_all":
+            self.end_live()
             self.hub.cancel_selection()
             self.files.interrupt()
             self.suggestions.interrupt()
@@ -465,6 +490,7 @@ class Service:
         return {}
 
     async def _clear(self, *, reset: bool) -> None:
+        self.end_live()
         if reset and any(t.state not in TERMINAL for t in self.pool.tasks.values()):
             raise Fault("Finish active tasks before resetting.")
         self.files.interrupt()

@@ -103,6 +103,7 @@ public struct Start: Encodable, Sendable {
     public var selectionId: String? = nil
     public var openOnly = false
     public var keepReady = false
+    public var followCues = false
     public var allowWwwRedirect = false
     public var launchIfNeeded = false
     public var livePreview = false
@@ -199,6 +200,8 @@ public struct Confirmation: Codable, Sendable {
 public struct Agent: Codable, Sendable, Identifiable {
     /// Never infer eligibility from execution mode on an older engine.
     public var arrowEligible: Bool? = nil
+    public var followingCues: Bool? = nil
+    public var cueWorkspace: Bool? = nil
     public var previousQuestion: String? = nil
     public var labels: [String]? = nil
     public var directScroll: ScrollReview? = nil

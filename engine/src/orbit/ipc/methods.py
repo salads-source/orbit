@@ -5,7 +5,14 @@ from typing import Annotated, Any, Self
 from pydantic import AnyHttpUrl, ConfigDict, Field, model_validator
 
 from orbit.agent.sharing import BindValue, Share
-from orbit.browser.wire import UUID, opening_scope_schema, validate_opening_scope, web_origin
+from orbit.browser.finder import CancelSite, FindSite
+from orbit.browser.wire import (
+    UUID,
+    SelectionStart,
+    opening_scope_schema,
+    validate_opening_scope,
+    web_origin,
+)
 from orbit.configuration.run import Run
 from orbit.contracts import Identity, Strict
 from orbit.planner.arrows import arrow_key
@@ -13,6 +20,7 @@ from orbit.planner.scroll import ScrollReview, ScrollTurn
 from orbit.planner.suggestions import CancelSuggestion, SuggestGoal
 from orbit.privacy import Policy
 from orbit.privacy.local_text import LocalText
+from orbit.privacy.window import EndWindow, WindowSample
 from orbit.recovery import METHODS as FILE_METHODS
 from orbit.workflows.library import PlayRecipe, SaveRecipe
 
@@ -73,9 +81,12 @@ class CurrentTab(Strict):
     allowed_origins: list[Annotated[str, Field(max_length=2048)]] = Field(max_length=256)
     open_url: str | None = Field(default=None, min_length=1, max_length=2048, repr=False)
     selection_id: UUID | None = None
+    unchanged_since_ms: SelectionStart | None = None
 
     @model_validator(mode="after")
     def exact_origins(self) -> Self:
+        if self.unchanged_since_ms is not None and (self.open_url or not self.selection_id):
+            raise ValueError("Continuity requires a pinned current tab")
         if self.open_url is not None:
             validate_opening_scope(self.open_url, self.allowed_origins)
         else:
@@ -107,6 +118,10 @@ class NativeResult(Strict):
 
 METHODS: dict[str, type[Strict]] = {
     **FILE_METHODS,
+    "preview_window": WindowSample,
+    "end_preview_window": EndWindow,
+    "find_site": FindSite,
+    "cancel_site": CancelSite,
     "check_local_text": LocalText,
     "suggest_goal": SuggestGoal,
     "cancel_suggestion": CancelSuggestion,

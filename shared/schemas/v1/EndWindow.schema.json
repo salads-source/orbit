@@ -1,0 +1,15 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "session_id": {
+      "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+      "title": "Session Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "session_id"
+  ],
+  "title": "EndWindow",
+  "type": "object"
+}

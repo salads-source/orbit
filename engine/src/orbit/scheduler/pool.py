@@ -60,7 +60,7 @@ class Pool:
 
     def _done(self, t: Task, worker: asyncio.Task[None]) -> None:
         self.active.pop(t.id, None)
-        if t.state == State.WAITING_FOR_EVENT and t.replay:
+        if t.state == State.WAITING_FOR_EVENT and (t.replay or t.visual_wait):
             # Wait without holding a worker or lock. Re-enter through the normal
             # scheduling and approval path on every event check.
             t.event_timer = asyncio.get_running_loop().call_later(
@@ -74,12 +74,46 @@ class Pool:
             t.idle_timer = asyncio.get_running_loop().call_later(
                 FOLLOWUP_SECONDS, self.finish_workspace, t
             )
+            if t.cues is not None:
+                self._unwatch(t)
+                self._watching[t.id] = asyncio.create_task(self._follow_cue(t))
         if preview or (t.state == State.WAITING_FOR_USER and t.proposal and not t.approved):
             self._unwatch(t)
             self._watching[t.id] = asyncio.create_task(self._watch(t))
         if preview or t.state in TERMINAL or t.state in {State.WAITING_FOR_USER, State.PAUSED}:
             self._persist(t)
         self.wake()
+
+    async def _follow_cue(self, t: Task) -> None:
+        """Wait without occupying the scheduler. One decision requeues one ordinary action."""
+        cues = t.cues
+        if not cues:
+            return
+        try:
+            async with asyncio.timeout(min(121, max(0.01, t.grant.expires - monotonic()))):
+                turn = await cues.next(t)
+            if self.stopped or t.cues is not cues or t.state != State.WAITING_FOR_USER:
+                return
+            t.grant.check()
+            if turn is None:
+                t.cues = None
+                t.summary = cues.message
+                t.changed()
+                self._persist(t)
+                return
+            goal, arrow = turn
+            t.prepare_turn(goal, arrow=arrow)
+            self.resume(t)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            if t.cues is cues:
+                self.halt(
+                    t, "Visible direction tracking stopped. Check the page before continuing."
+                )
+        finally:
+            if self._watching.get(t.id) is asyncio.current_task():
+                self._watching.pop(t.id, None)
 
     def finish_workspace(self, t: Task) -> bool:
         if (
@@ -92,7 +126,8 @@ class Pool:
         ):
             return False
         # Only Runner.finish can mark this condition after verification.
-        result = "Website verified." if t.open_only else t.summary
+        self._unwatch(t)
+        result = "Website verified." if t.open_only and not t.spec.follow_cues else t.summary
         t.clear_startup()
         t.needs_instruction = False
         t.move(State.COMPLETED, result)
@@ -103,9 +138,16 @@ class Pool:
 
     def _check_event(self, t: Task) -> None:
         t.event_timer = None
-        if not self.stopped and t.state == State.WAITING_FOR_EVENT and not t.grant.revoked:
-            t.move(State.QUEUED, "Checking workflow conditions")
-            self.wake()
+        if self.stopped or t.state != State.WAITING_FOR_EVENT:
+            return
+        if t.grant.ended:
+            self.revoke(t, "Task permission expired.")
+            return
+        t.move(
+            State.QUEUED,
+            "Checking for a change" if t.visual_wait else "Checking workflow conditions",
+        )
+        self.wake()
 
     def _unwatch(self, t: Task) -> None:
         watch = self._watching.pop(t.id, None)
