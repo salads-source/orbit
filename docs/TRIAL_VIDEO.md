@@ -62,6 +62,8 @@ The videos reproduce the isolated browser viewport or, in clip 21, the offscreen
 
 ## Additional Mac trials
 
+Clips 26 and 28 have the same title. Look for the model beside the title in the list and the filename below the player heading. **Offline rehearsal** had zero live calls. **GPT-6 Luna + local tools** had two live calls. Both used the same scripted requests and reviews. Clips 27 and 30 instead start from one inventory goal each. To reveal the latest one in Finder from the repository, use `open -R recordings/30-shuffled-inventory.mp4`.
+
 **26 · Desktop rehearsal** starts with a blank command bar. [PaperTrial](../desktop/Tests/InteractionSupport/PaperTrial.swift) supplies each instruction and test approval. The offline transport supplies two synthetic answers. The 13 checkpoints include actual PDFKit navigation, highlighting and copy inspection, muted AVPlayer playback, and a file move and undo. The test renders private, offscreen views without observing the user's desktop. The recording includes short deliberate reading holds. Its caption describes the whole session. Those actions were never planned from one prompt.
 
 The [inventory trial](../desktop/Tests/OrbitOpenAICheck/AppKitFree.swift) has two separate paths. In the rehearsal, code chooses a sequence to exercise both wrong and correct edits. In the paid path, the test gives the planner one outcome and filtered controls on a shuffled native desk. The model can choose the control order and propose different short values. Approval is confined to safe inputs in this one in-process test. A separate grader inspects the saved synthetic record. No cross-application input, personal files, actual orders or physical microphone are involved.

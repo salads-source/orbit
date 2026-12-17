@@ -1089,6 +1089,8 @@
         b.querySelector("small").textContent =
           (trial.passed ? "" : "Failed · ") +
           source(trial) +
+          " · " +
+          trial.model +
           (trial.evidence ? " · " + sourceName(trial) : "");
         b.querySelector(".length span").textContent = clock(
           Math.round(trial.duration),
@@ -1099,6 +1101,7 @@
           [
             trial.title,
             source(trial),
+            trial.model,
             trial.passed ? "Passed" : "Failed",
             sourceName(trial),
             clock(Math.round(trial.duration)),
@@ -1157,7 +1160,9 @@
         $("context").textContent =
           (t.fixture ? source(t) : "Public site · " + source(t)) +
           "  /  " +
-          t.model;
+          t.model +
+          "  /  " +
+          key;
         $("goalTitle").textContent = t.commandSession
           ? "Session outline"
           : "Test goal";
@@ -1226,6 +1231,8 @@
         clip.pause();
         pendingSeek = undefined;
         $("file").href = key;
+        $("file").setAttribute("aria-label", "Open " + key);
+        $("file").title = key;
         $("fault").hidden = true;
         $("audio").hidden = !t.voice;
         clip.setAttribute("aria-label", t.title);

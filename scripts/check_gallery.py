@@ -89,7 +89,11 @@ def check(page: Page, manifest: dict | None = None) -> None:
     seeks = 0
     bookmark = None
     for index, (name, trial) in enumerate(catalogue.items()):
-        page.locator("#list button").nth(index).click()
+        entry = page.locator("#list button").nth(index)
+        # Identically titled offline and live runs must be distinguishable before selection.
+        assert trial["model"] in entry.locator("small").text_content()
+        assert trial["model"] in entry.get_attribute("aria-label")
+        entry.click()
         page.wait_for_function(
             """name => {
               const clip = document.querySelector("#clip")
@@ -99,6 +103,10 @@ def check(page: Page, manifest: dict | None = None) -> None:
             arg=name,
         )
         assert page.locator("#title").text_content() == trial["title"]
+        assert trial["model"] in page.locator("#context").text_content()
+        assert name in page.locator("#context").text_content()
+        assert page.locator("#file").get_attribute("href") == name
+        assert page.locator("#file").get_attribute("aria-label") == "Open " + name
         assert page.locator("#goal").text_content() == trial["goal"]
         checked = trial.get("commandSession") is True
         assert ("checkpoints" in page.locator("#stepsTitle").inner_text().lower()) == checked
