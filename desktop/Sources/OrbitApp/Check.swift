@@ -42,12 +42,8 @@ import SwiftUI
                 if step == 4 { try await render(windows.onboarding, "permissions", output) }
                 if step == 5 { try await render(windows.onboarding, "setup-chrome", output) }
             }
-            try press("setup.continue", in: windows.onboarding)
-            try await settle()
-            guard studio.preferences.onboarded, windows.command.isVisible, studio.target == "automatic",
-                !windows.onboarding.isVisible,
-                studio.snapshot.tasks.isEmpty
-            else { throw UserIssue("Onboarding did not open an automatic command bar.") }
+            try await finishSetup(skipping: false)
+            guard studio.snapshot.tasks.isEmpty else { throw UserIssue("Onboarding launched a task.") }
             try await render(windows.command, "automatic", output)
             studio.preferences.appearance = .dark
             try await render(windows.command, "automatic-dark", output)
@@ -147,12 +143,12 @@ import SwiftUI
                 throw UserIssue("Onboarding demo failed.")
             }
             try await render(windows.onboarding, "onboarding-demo", output)
+            guard let demo = studio.demoID, studio.activeCommand == demo else {
+                throw UserIssue("No active demo before skipping setup.")
+            }
             try await changeSetupStep(to: 6)
-            try press("setup.skip", in: windows.onboarding)
-            try await settle()
-            guard !windows.onboarding.isVisible, windows.command.isVisible, studio.target == "automatic",
-                studio.activeCommand == nil, let demo = studio.demoID
-            else { throw UserIssue("Skip setup failed.") }
+            try await finishSetup(skipping: true)
+            guard studio.demoID == demo else { throw UserIssue("Skipping setup replaced the demo.") }
             print("Setup controls passed including Back, Continue, Open, preview, offline run and Skip.")
             // The privacy walkthrough deliberately returns to the synthetic
             // target. The production bar never selects it implicitly.
@@ -271,6 +267,73 @@ import SwiftUI
         }
         studio.status = nil
         print("Vision OCR, black search pixels, hidden elements and preview retirement verified.")
+    }
+
+    private func finishSetup(skipping: Bool) async throws {
+        let window = windows.onboarding
+        let step = skipping ? 6 : 7
+        guard studio.isTesting, studio.setupStep == step, window.isVisible,
+            !windows.command.isVisible, window.attachedSheet == nil
+        else { throw UserIssue("Unexpected state before finishing setup at step \(step).") }
+        if skipping {
+            try await pressSkipSetup()
+        } else {
+            try press("setup.continue", in: window)
+        }
+        // AppKit dispatch can complete on a later turn. Never retry the press.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(4))
+        while ContinuousClock.now < deadline, studio.setupStep == step,
+            window.isVisible || !windows.command.isVisible
+        {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        try await settle()
+        guard studio.setupStep == step, studio.preferences.onboarded, !window.isVisible,
+            windows.command.isVisible, studio.target == "automatic", studio.activeCommand == nil
+        else {
+            throw UserIssue(
+                "Setup did not finish from step \(step) (step \(studio.setupStep), onboarded \(studio.preferences.onboarded), setup visible \(window.isVisible), command visible \(windows.command.isVisible), automatic \(studio.target == "automatic"), task cleared \(studio.activeCommand == nil))."
+            )
+        }
+    }
+
+    /// On the demo page SwiftUI removes Skip, then mounts it again after
+    /// Back. A borderless button may lose the first mouse event when the
+    /// test app is inactive. Hit-test its measured position and perform a
+    /// real AppKit click without taking focus or sending global events.
+    private func pressSkipSetup() async throws {
+        let window = windows.onboarding
+        let deadline = ContinuousClock.now.advanced(by: .seconds(4))
+        while ContinuousClock.now < deadline {
+            guard studio.isTesting, studio.setupStep == 6, window.isVisible,
+                window.attachedSheet == nil, let root = window.contentView,
+                let parent = root.superview
+            else { throw UserIssue("Setup changed before pressing Skip.") }
+            root.layoutSubtreeIfNeeded()
+            root.displayIfNeeded()
+            if let skip = studio.setupBounds["setup.skip"], !skip.isEmpty,
+                skip.width < 280, skip.height < 60,
+                let back = studio.setupBounds["setup.back"],
+                let next = studio.setupBounds["setup.continue"],
+                skip.minX >= back.maxX, skip.maxX <= next.minX,
+                abs(skip.midY - back.midY) < 1, abs(skip.midY - next.midY) < 1
+            {
+                let rect = NSRect(
+                    x: skip.minX, y: window.frame.height - skip.maxY,
+                    width: skip.width, height: skip.height)
+                let point = NSPoint(x: rect.midX, y: rect.midY)
+                if root.convert(root.visibleRect, to: nil).contains(rect),
+                    let button = root.hitTest(parent.convert(point, from: nil)) as? NSButton,
+                    button.window === window, button.isEnabled, !button.isHiddenOrHasHiddenAncestor,
+                    button.visibleRect.contains(button.convert(point, from: nil))
+                {
+                    button.performClick(nil)
+                    return
+                }
+            }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        throw UserIssue("No visible, enabled Skip setup button between Back and Continue.")
     }
 
     /// Send one local click and wait for its actual transition. Re-sending
