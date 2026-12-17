@@ -6,6 +6,8 @@
 
 ### Live OpenAI trials
 
+Run `make verify-trials` from a checkout after bootstrap. It recalculates the reported 0.1.10 estimates with decimal arithmetic, checks group totals and reservations, and compares the decision categories, counts and verdicts for linked clips against the committed manifest. It works offline. The starting amount is carried forward. A missing usage report retains the full reservation. An auditable estimate is distinct from an actual invoice, and a consistent record cannot prove that the provider chose a particular action.
+
 The [everyday harness](desktop/Tests/OrbitOpenAICheck/EverydayCheck.swift) used filtered public and synthetic text with OpenAI Luna. A local controller arranged the fixture, limited approvals and graded outcomes. It stopped on unexpected proposals. The test descriptions below specify which decisions it made. There were no remote images, personal accounts or real microphone recordings.
 
 | Task | First run | Second run | Who chose the action |

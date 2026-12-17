@@ -234,6 +234,7 @@
         "sha256": "dd0cbd588510944e6acbc88dfe9b8c1eab9fb14723be76bc96199abb426f4792",
         "desk": "restock draft",
         "controller": "one outcome, model proposals, test approval on synthetic controls",
+        "decision": "model",
         "passed": true,
         "presses": 4,
         "entries": 3,

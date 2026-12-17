@@ -52,6 +52,7 @@ class TrialEvidence(unittest.TestCase):
         reviewed = {name: fingerprint(self.root, name, trial)}
         self.assertNotIn(self.note["decision"], json.dumps(reviewed))
         self.assertEqual(reviewed[name]["tagged_events"], 1)
+        self.assertEqual(len(reviewed[name]["sources_sha256"]), 64)
         verify_recordings(self.root, {name: dict(reversed(list(trial.items())))}, reviewed)
         for edit in [
             {"passed": True},

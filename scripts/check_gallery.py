@@ -28,7 +28,7 @@ def fingerprint(root: Path, name: str, trial: dict) -> dict:
     with path.open("rb") as stream:
         media = hashlib.file_digest(stream, "sha256").hexdigest()
     timeline = json.dumps(trial, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    return {
+    proof = {
         "media_sha256": media,
         "timeline_sha256": hashlib.sha256(timeline.encode()).hexdigest(),
         "decision": trial.get("evidence", {}).get("kind"),
@@ -36,6 +36,10 @@ def fingerprint(root: Path, name: str, trial: dict) -> dict:
         "events": len(trial["steps"]),
         "tagged_events": sum("source" in step for step in trial["steps"]),
     }
+    if proof["tagged_events"]:
+        sources = [step.get("source") for step in trial["steps"]]
+        proof["sources_sha256"] = hashlib.sha256(json.dumps(sources).encode()).hexdigest()
+    return proof
 
 
 def verify_recordings(root: Path, catalogue: dict, manifest: dict) -> None:

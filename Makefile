@@ -19,7 +19,7 @@ test-engine:
 	cd engine && .venv/bin/python -m pytest -q -m 'not integration'
 
 test: test-engine test-benchmark
-	$(PY) -B -m unittest scripts.test_prune_test_builds scripts.test_trial_gallery
+	$(PY) -B -m unittest scripts.test_prune_test_builds scripts.test_trial_gallery scripts.test_trial_usage
 	npm --prefix extension test
 	$(SWIFT) test
 
@@ -179,9 +179,12 @@ package:
 	npm --prefix extension run build
 	desktop/scripts/build-app.sh release
 
-.PHONY: verify-recordings
+.PHONY: verify-trials verify-recordings
+verify-trials:
+	$(PY) -I -B scripts/check_trial_usage.py
+
 # Optional. The reviewed gallery lives on the test Mac, outside Git and the app.
-verify-recordings:
+verify-recordings: verify-trials
 	$(PY) -I -B scripts/check_gallery.py --manifest benchmarks/results/v0110-recordings.json
 
 .PHONY: prune-test-builds

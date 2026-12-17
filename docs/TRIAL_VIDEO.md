@@ -6,6 +6,8 @@ Without a bookmark, the gallery opens the latest numbered native trial graded by
 
 ## Check a local copy
 
+On a clean checkout, `make verify-trials` checks the published Luna costs, counts, recording references and decision categories offline. If individual proposal sources were recorded, their order must also match the reviewed recording. This check needs neither a Keychain prompt nor the private videos.
+
 Run `make verify-recordings` on the Mac with the original clips. This checks the set in the index against [the reviewed manifest](../benchmarks/results/v0110-recordings.json). A SHA-256 hash covers each video and another covers its complete timeline, including the verdict, decision labels and limits. A changed video, missing clip, altered step or relabelled result fails the check. A fresh offline Chrome profile decodes each video, seeks to each event and checks the gallery controls at four widths. Neither a provider key nor the Orbit extension is required.
 
 The hashes let you detect changes since review. They cannot establish who chose an action or prove a provider call took place. Check the harness, action sources and [usage ledger](../benchmarks/results/v0110-live.json) for that evidence. A source checkout only contains the manifest and tools. To check a different set of local recordings without comparing it to this set, run `engine/.venv/bin/python -I scripts/check_gallery.py`.
