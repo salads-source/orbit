@@ -11,6 +11,8 @@ public struct CommandBar: View {
     @State private var composingReturn = false
     private var listening: Bool { studio.listeningContinuously }
     private var prompt: String {
+        if studio.arrows.busy { return "Waiting for the page…" }
+        if studio.arrows.grant != nil { return "One direction at a time · Left, right, up or down" }
         if studio.orderedRun != nil { return "Pause, resume or cancel this command…" }
         if studio.followup != nil {
             return studio.followupUnavailable ? "Follow-up unavailable" : "Give a follow-up instruction"
@@ -51,7 +53,8 @@ public struct CommandBar: View {
                     )
                     .disabled(
                         !studio.canDispatch || studio.draft.isEmpty || studio.mode == .dryRun
-                            || studio.inquiry != nil || studio.microphoneActive)
+                            || studio.inquiry != nil || studio.microphoneActive
+                            || studio.arrows.turn != nil)
                 }
                 IconButton("Open workspace", "square.grid.2x2") { studio.open(.agents) }
                 IconButton("Close command bar", "xmark") { studio.present(.dismissCommand) }
@@ -59,6 +62,7 @@ public struct CommandBar: View {
             }
             ConnectionBar(studio: studio)
             MessageBar(studio: studio)
+            ArrowBar(studio: studio)
             if studio.microphoneActive || listening { VoiceStatus(studio: studio) }
             HStack(spacing: 12) {
                 TextField("", text: $studio.draft, axis: .vertical)
@@ -82,7 +86,10 @@ public struct CommandBar: View {
                             ? "Return to send · Shift-Return for a new line"
                             : "Close the review to edit this instruction."
                     )
-                    .disabled(studio.followupUnavailable || studio.inquiry != nil)
+                    .disabled(
+                        studio.followupUnavailable || studio.inquiry != nil
+                            || studio.arrows.review != nil
+                    )
                     .focused($focused)
                     .onAppear { focused = true }
                     .onKeyPress(.return, phases: [.down, .repeat]) { key in
@@ -124,6 +131,7 @@ public struct CommandBar: View {
                     .disabled(
                         !studio.canDispatch || (studio.microphoneActive && !listening)
                             || studio.inquiry != nil
+                            || studio.arrows.busy || studio.arrows.review != nil
                             || studio.followupUnavailable
                             || studio.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     )
@@ -188,6 +196,9 @@ public struct CommandBar: View {
                     Text(studio.commandAgent?.goal ?? "Follow-up").lineLimit(1).foregroundStyle(
                         .secondary)
                     Spacer()
+                    if studio.arrows.turn == nil && studio.commandAgent?.target == "web" {
+                        enableArrows
+                    }
                     if studio.commandAgent?.requiresRestart != true {
                         Button("New task") { studio.newAgent() }.buttonStyle(.borderless)
                     }
@@ -244,6 +255,16 @@ public struct CommandBar: View {
                             .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(
                                 .middle)
                             Spacer(minLength: 0)
+                            if ready && studio.followup == nil && studio.arrows.turn == nil
+                                && task.arrowEligible == true
+                            {
+                                Button("Arrows…", systemImage: "arrowkeys") {
+                                    studio.arrows.request(studio)
+                                }
+                                .disabled(!studio.arrows.canRequest(studio))
+                                .accessibilityLabel("Enable arrow controls")
+                                .help("Send directions to this page by typing or speaking.")
+                            }
                             if studio.readyWorkspace == task.id && task.state.isTerminal {
                                 Button("New task") { studio.newAgent() }.buttonStyle(.borderless)
                             }
@@ -293,6 +314,15 @@ public struct CommandBar: View {
         .tint(Ink.accent)
         .sheet(isPresented: $studio.pickingDisplays) { DisplayPicker(studio: studio) }
         .onChange(of: studio.commandExpanded) { _, _ in studio.present(.resizeCommand) }
+        .onChange(of: studio.arrows.review != nil) { _, showing in
+            studio.present(.resizeCommand)
+            if !showing { focused = true }
+        }
+        .onChange(of: studio.arrows.grant != nil) { _, _ in studio.present(.resizeCommand) }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willHideNotification)) { _ in
+            studio.arrows.stop(studio)
+        }
+        .onDisappear { studio.arrows.stop(studio) }
         .onChange(of: studio.inquiry != nil) { _, _ in studio.present(.resizeCommand) }
         .onChange(of: studio.destinations?.phase) { _, _ in studio.present(.resizeCommand) }
         .onChange(of: studio.destinations?.index) { _, _ in studio.present(.resizeCommand) }
@@ -320,7 +350,8 @@ public struct CommandBar: View {
                     color: studio.microphoneActive ? .red : Ink.accent
                 ) { studio.talk() }
                 .disabled(
-                    studio.emergency || studio.launching
+                    studio.emergency || studio.launching || studio.arrows.busy
+                        || studio.arrows.review != nil
                         || (studio.followupUnavailable && !studio.microphoneActive))
             }
             IconButton(
@@ -333,7 +364,8 @@ public struct CommandBar: View {
             .disabled(
                 !listening
                     && (!studio.canDispatch || studio.microphoneActive || studio.followupUnavailable
-                        || studio.cloudVoice.enabled)
+                        || studio.cloudVoice.enabled || studio.arrows.review != nil
+                        || (studio.arrows.grant != nil && !studio.canListenBetweenTurns))
             )
             .alert("Keep listening between commands?", isPresented: $studio.listeningReview) {
                 Button("Cancel", role: .cancel) {}
@@ -349,71 +381,100 @@ public struct CommandBar: View {
         }
     }
 
+    private var enableArrows: some View {
+        Button("Enable arrow controls…", systemImage: "arrowkeys") { studio.arrows.request(studio) }
+            .disabled(!studio.arrows.canRequest(studio))
+            .help(
+                "Clear the draft on a writable, unmasked isolated Ready page. Use local voice or type.")
+    }
+
     private var selectors: some View {
         HStack(spacing: 10) {
-            Menu {
-                ForEach(studio.supportedModes) { mode in
-                    Button(mode.title, systemImage: mode.symbol) { studio.mode = mode }
+            Group {
+                Menu {
+                    ForEach(studio.supportedModes) { mode in
+                        Button(mode.title, systemImage: mode.symbol) { studio.mode = mode }
+                    }
+                } label: {
+                    Label(studio.mode.title, systemImage: studio.mode.symbol)
+                }.fixedSize().accessibilityLabel("Execution mode")
+                Menu {
+                    Button("Automatic", systemImage: "wand.and.stars") {
+                        studio.selectTarget("automatic")
+                    }
+                    Toggle(
+                        "Show new isolated browser windows",
+                        isOn: Binding(
+                            get: { !studio.preferences.headless },
+                            set: { studio.preferences.headless = !$0 })
+                    )
+                    .help(
+                        "Applies to newly opened isolated sites. Existing workspaces stay as they are.")
+                    Divider()
+                    Button("Offline demo", systemImage: "play.rectangle") { studio.selectTarget("demo") }
+                    Button("Isolated browser", systemImage: "globe") { studio.selectTarget("web") }
+                    Button("Choose application…", systemImage: "macwindow") {
+                        studio.chooseApplication()
+                    }
+                    Button("Choose displays…", systemImage: "display") { studio.pickingDisplays = true }
+                    if let display = studio.displaySelection {
+                        Button(display.title) { studio.selectTarget(display.target) }
+                    }
+                    if let bundle = studio.nativeApp {
+                        Button(studio.nativeName ?? bundle) { studio.selectTarget("native:" + bundle) }
+                    }
+                    Divider()
+                    ForEach(studio.snapshot.bindings) { binding in
+                        Button(studio.targetName(binding.target)) { studio.selectTarget(binding.target) }
+                    }
+                    Button("Connect Chrome…", systemImage: "rectangle.on.rectangle") {
+                        studio.open(.browser)
+                    }
+                } label: {
+                    Label(
+                        studio.targetName(studio.target),
+                        systemImage: studio.target == "automatic" ? "wand.and.stars" : "scope"
+                    )
+                    .lineLimit(1).truncationMode(.middle)
+                }.accessibilityLabel("Target")
+                Spacer(minLength: 0)
+                Menu {
+                    Picker("Model provider", selection: $studio.preferences.provider) {
+                        ForEach(ProviderKind.allCases) { kind in Text(kind.title).tag(kind) }
+                    }
+                    Divider()
+                    Button("Configure models…") { studio.settings(.models) }
+                } label: {
+                    Label(studio.preferences.provider.title, systemImage: "cpu")
+                }.fixedSize().accessibilityLabel("Model provider")
+                IconButton(
+                    "Check for text",
+                    studio.verifyText.isEmpty ? "text.magnifyingglass" : "checkmark.circle.fill"
+                ) {
+                    studio.showVerification = true
                 }
-            } label: {
-                Label(studio.mode.title, systemImage: studio.mode.symbol)
-            }.fixedSize().accessibilityLabel("Execution mode")
+            }.disabled(studio.microphoneActive || studio.arrows.turn != nil)
             Menu {
-                Button("Automatic", systemImage: "wand.and.stars") { studio.selectTarget("automatic") }
+                if studio.arrows.turn == nil {
+                    enableArrows
+                } else {
+                    Button("Turn off arrow controls") { studio.arrows.stop(studio) }
+                }
                 Divider()
-                Button("Offline demo", systemImage: "play.rectangle") { studio.selectTarget("demo") }
-                Button("Isolated browser", systemImage: "globe") { studio.selectTarget("web") }
-                Button("Choose application…", systemImage: "macwindow") { studio.chooseApplication() }
-                Button("Choose displays…", systemImage: "display") { studio.pickingDisplays = true }
-                if let display = studio.displaySelection {
-                    Button(display.title) { studio.selectTarget(display.target) }
-                }
-                if let bundle = studio.nativeApp {
-                    Button(studio.nativeName ?? bundle) { studio.selectTarget("native:" + bundle) }
-                }
-                Divider()
-                ForEach(studio.snapshot.bindings) { binding in
-                    Button(studio.targetName(binding.target)) { studio.selectTarget(binding.target) }
-                }
-                Button("Connect Chrome…", systemImage: "rectangle.on.rectangle") {
-                    studio.open(.browser)
-                }
-            } label: {
-                Label(
-                    studio.targetName(studio.target),
-                    systemImage: studio.target == "automatic" ? "wand.and.stars" : "scope"
-                )
-                .lineLimit(1).truncationMode(.middle)
-            }.accessibilityLabel("Target")
-            Spacer(minLength: 0)
-            Menu {
-                Picker("Model provider", selection: $studio.preferences.provider) {
-                    ForEach(ProviderKind.allCases) { kind in Text(kind.title).tag(kind) }
-                }
-                Divider()
-                Button("Configure models…") { studio.settings(.models) }
-            } label: {
-                Label(studio.preferences.provider.title, systemImage: "cpu")
-            }.fixedSize().accessibilityLabel("Model provider")
-            IconButton(
-                "Check for text",
-                studio.verifyText.isEmpty ? "text.magnifyingglass" : "checkmark.circle.fill"
-            ) {
-                studio.showVerification = true
-            }
-            Menu {
-                Button("Preview target with offline mock") { studio.submit(localPreview: true) }
-                    .disabled(!studio.canDispatch)
-                Button("Start live local preview") { studio.submit(livePreview: true) }
-                    .disabled(!studio.canDispatch)
-                Button("What Orbit sees") { studio.open(.privacy) }
-                Button("Scroll permissions…") { studio.settings(.permissions) }
-                Button("Privacy settings") { studio.settings(.privacy) }
+                Group {
+                    Button("Preview target with offline mock") { studio.submit(localPreview: true) }
+                        .disabled(!studio.canDispatch)
+                    Button("Start live local preview") { studio.submit(livePreview: true) }
+                        .disabled(!studio.canDispatch)
+                    Button("What Orbit sees") { studio.open(.privacy) }
+                    Button("Scroll permissions…") { studio.settings(.permissions) }
+                    Button("Privacy settings") { studio.settings(.privacy) }
+                }.disabled(studio.microphoneActive || studio.arrows.turn != nil)
             } label: {
                 Image(systemName: "hand.raised")
-            }.fixedSize().accessibilityLabel("Privacy controls")
+            }.fixedSize().accessibilityLabel("Privacy controls").help(
+                "Arrow controls, previews and privacy")
         }
-        .disabled(studio.microphoneActive)
         .menuStyle(.borderlessButton)
         .font(.callout)
     }

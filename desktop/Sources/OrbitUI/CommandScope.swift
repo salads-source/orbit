@@ -32,7 +32,8 @@ struct ContinuationAuthority: Equatable {
 struct CommandScope: Equatable {
     let route: ResolvedCommand?
     let session: UUID
-    let foreground: UUID?
+    let arrowTurn: UUID?
+    private(set) var foreground: UUID?
     let readyWorkspace: String?
     let target: String
     let mode: Mode
@@ -54,9 +55,21 @@ struct CommandScope: Equatable {
     let generation: UUID
     let credentialRevision: UUID
 
+    /// Used only for a question to an independently validated, still-open
+    /// private browser. Ordinary approvals and routing retain strict equality.
+    func differsOnlyByForeground(from other: Self) -> Bool {
+        guard foreground != nil, other.foreground != nil, foreground != other.foreground,
+            target == "automatic", readyWorkspace != nil, followup == nil
+        else { return false }
+        var copy = self
+        copy.foreground = other.foreground
+        return copy == other
+    }
+
     @MainActor init(_ studio: Studio, route: ResolvedCommand? = nil) {
         self.route = route
         session = studio.commandSession
+        arrowTurn = studio.arrows.turn
         readyWorkspace = studio.readyWorkspace
         foreground =
             route == nil && studio.target == "automatic" && studio.followup == nil

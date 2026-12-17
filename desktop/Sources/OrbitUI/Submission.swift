@@ -351,7 +351,7 @@ extension Studio {
     func controlPhrase(_ phrase: String) -> Bool {
         guard let command = CommandIntent.control(phrase) else { return false }
         switch command {
-        case "stop listening", "cancel dictation": cancelVoice()
+        case "stop listening", "cancel dictation": arrows.stop(self); cancelVoice()
         case "finish workspace", "finish this workspace":
             if let task = commandAgent, task.awaitingInstruction == true {
                 control(.finishWorkspace, task.id)
@@ -400,6 +400,26 @@ extension Studio {
                 ? "Read"
                 : demo ? "Search for Orbit" : draft.trimmingCharacters(in: .whitespacesAndNewlines)
         if !local && controlPhrase(goal) { draft = ""; return }
+        if arrows.turn != nil {
+            if !local && !allowRemote && arrows.grant != nil && !arrows.busy {
+                arrows.send(draft, in: self)
+            }
+            return
+        }
+        if !local, !allowRemote, let task = commandAgent, task.target == "web",
+            task.awaitingInstruction == true, task.mode == .autonomous,
+            followup == task.id || (target == "automatic" && readyWorkspace == task.id),
+            DirectArrow.recognizes(goal)
+        {
+            // Clear the unapproved command. Opening the menu must never
+            // queue it for later, and activation needs an empty input.
+            draft = ""
+            notify(
+                arrows.canRequest(self)
+                    ? "Enable arrow controls in the hand menu, then give the direction again."
+                    : "Arrow controls need a writable, unmasked Ready page and local voice settings.")
+            return
+        }
         if let batch = orderedRun {
             if allowRemote, batch.phase == .consent, let route = pendingRemote?.route, canDispatch {
                 prepareDestination(route, in: batch, consent: true)
@@ -473,7 +493,8 @@ extension Studio {
         let scrollGoal = !local && browser ? CommandIntent.browserScroll(goal) : nil
         let directScroll: ScrollReview? =
             scrollGoal == nil ? nil : (preferences.quickScroll ? .immediate : .review)
-        let instruction = scrollGoal ?? goal
+        let instruction =
+            scrollGoal ?? (route == nil && followup != nil ? CommandIntent.followupBody(goal) : goal)
         let scrollEpoch = quickScrollEpoch
         let actionMode = previousTask?.mode ?? route?.mode ?? mode
         let plannerScroll =
@@ -503,7 +524,7 @@ extension Studio {
             let approved = pendingRemote
             pendingRemote = nil
             confirmRemote = false
-            guard !local, approved == context else {
+            guard !local, approved == context, readyTurnStillCurrent(route) else {
                 problem = "The task changed. Review the instruction and destination again."
                 return
             }
@@ -522,13 +543,16 @@ extension Studio {
             launching = true
             run { [self] in
                 defer { launching = false }
-                guard context == CommandScope(self, route: route), !emergency, canContinueTask(id) else {
+                guard context == CommandScope(self, route: route), !emergency, canContinueTask(id),
+                    readyTurnStillCurrent(route)
+                else {
                     throw CancellationError()
                 }
                 let token = prepareReissue(id)
                 defer { finishReissue(id, token: token) }
                 try await client.followup(
-                    id: id, goal: instruction, directScroll: directScroll, plannerScroll: plannerScroll)
+                    id: id, goal: instruction, directScroll: directScroll, plannerScroll: plannerScroll,
+                    readyAt: route?.readyAt)
                 if usesScrollPermission && scrollEpoch != quickScrollEpoch {
                     try? await client.control(.pause, id: id)
                     return

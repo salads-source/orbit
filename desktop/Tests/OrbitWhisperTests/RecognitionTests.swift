@@ -5,6 +5,24 @@ import XCTest
 final class RecognitionTests: XCTestCase, @unchecked Sendable {
     private let samples = [Int16](repeating: -200, count: 1_600)
 
+    func testOnlyConfirmedSilenceCanRenewContinuousListening() async throws {
+        let workspace = try TemporaryWorkspace()
+        defer { workspace.clean() }
+        let helper = try await syntheticHelper(
+            workspace, body: "/bin/cat >/dev/null\necho '[BLANK_AUDIO]'\n")
+        do {
+            _ = try await Whisper.recognize(
+                samples: samples, model: workspace.model, files: workspace.files, executable: helper)
+            XCTFail("An empty decode must never become a command.")
+        } catch {
+            XCTAssertTrue(Whisper.isNoSpeech(error))
+        }
+        for nonSpeech in [WhisperError.transcription, .missingModel, .deadline, .duration] {
+            XCTAssertFalse(Whisper.isNoSpeech(nonSpeech))
+        }
+        XCTAssertFalse(Whisper.isNoSpeech(CancellationError()))
+    }
+
     func testBoundedPCMWaveEncoding() throws {
         let wav = try Whisper.wav(samples)
         XCTAssertEqual(wav.count, 44 + 3_200)

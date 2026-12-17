@@ -18,6 +18,8 @@ struct ResolvedCommand: Equatable, Sendable {
     var binding: TabBinding?
     var selectionID: String?
     var continuation: String?
+    var readyAt: Double?
+    var readyOrigin: String?
     var native: NativeTarget?
     var openOnly = false
     var launchIfNeeded = false
@@ -28,6 +30,43 @@ struct ResolvedCommand: Equatable, Sendable {
 }
 
 extension Studio {
+    /// The visible Ready card is the only implicit conversation target.
+    /// The caller must still check the original mode and permission snapshot.
+    var pinnedAutomaticWebsite: Agent? {
+        canDispatch ? readyAutomaticWebsite : nil
+    }
+
+    /// Dispatch itself sets launching, so the final recheck must also work
+    /// while the engine request is in flight.
+    private var readyAutomaticWebsite: Agent? {
+        guard target == "automatic", followup == nil, connection == .online,
+            !emergency, !damagedPreferences, !snapshot.stopped,
+            let task = commandAgent, task.id == readyWorkspace, automaticTasks[task.id] != nil,
+            task.state == .waitingForUser, task.awaitingInstruction == true,
+            task.canFollowUp, task.confirmation == nil
+        else { return nil }
+        // An initial www redirect must have settled before a follow-up.
+        guard let origin = maskScope(for: task), task.preview?["origin"]?.string == origin,
+            preferences.sites.isEmpty || preferences.sites.contains(origin)
+        else { return nil }
+        if task.target != "web" {
+            guard !preferences.excludesChrome, currentTab(for: task)?.origin == origin else {
+                return nil
+            }
+        }
+        return task
+    }
+
+    func readyTurnStillCurrent(_ route: ResolvedCommand?) -> Bool {
+        guard let route, let expected = route.readyAt else { return true }
+        guard let task = readyAutomaticWebsite, task.id == route.continuation,
+            task.target == route.target, task.updatedAt == expected,
+            activeScopes[task.id] == route.readyOrigin, currentTab(for: task) == route.binding,
+            automaticTasks[task.id] == ContinuationAuthority(CommandScope(self))
+        else { return false }
+        return true
+    }
+
     /// Delay only the selection work. The normal submit path still owns
     /// credentials, permissions, starting the engine task and revalidation.
     func prepareAutomatic(
@@ -42,13 +81,32 @@ extension Studio {
                 preview && draft.isEmpty ? .current : try CommandIntent.parse(preview ? draft : goal)
         } catch { report(error); return }
         let chosenMode: Mode = localPreview ? .dryRun : livePreview ? .guide : mode
-        if !preview, case .current = intent, let held = readyWorkspace {
-            guard let task = commandAgent, task.id == held, task.awaitingInstruction == true else {
-                problem =
-                    "That workspace is no longer ready. Name the destination or start a new task before using the front window."
+        let question: String?
+        switch intent {
+        case .current: question = preview ? draft : goal
+        case .followup(let next): question = next
+        case .website, .application, .demo: question = nil
+        }
+        var ready: Agent?
+        if let question, readyWorkspace != nil || CommandIntent.needsPriorWorkspace(question) {
+            // Preserve the Ready fence even after idle expiry. A dependent
+            // question cannot fall through to foreground or reopen a tab.
+            guard !preview, let pinned = pinnedAutomaticWebsite else {
+                if preview {
+                    problem =
+                        "Choose “What Orbit sees” for an existing task or select a specific target to preview."
+                } else if commandAgent?.confirmation != nil {
+                    problem = "Review the pending action before asking a follow-up."
+                } else if let task = commandAgent, task.active, task.state != .waitingForUser {
+                    problem = "Wait for the workspace to be Ready or name a destination."
+                } else {
+                    problem =
+                        "That workspace is no longer ready. Select a target or name the destination."
+                }
                 return
             }
-            intent = .followup(goal)
+            ready = pinned
+            intent = .followup(question)
         }
         if case .followup(let instruction) = intent, !preview,
             let last = commandAgent, let authority = automaticTasks[last.id],
@@ -64,7 +122,10 @@ extension Studio {
             send(
                 ResolvedCommand(
                     target: last.target, title: targetName(last.target, task: last),
-                    mode: last.mode, goal: instruction, continuation: last.id))
+                    mode: last.mode, goal: CommandIntent.followupBody(instruction),
+                    binding: ready.flatMap { currentTab(for: $0) },
+                    continuation: last.id, readyAt: ready?.updatedAt,
+                    readyOrigin: ready.flatMap { activeScopes[$0.id] }))
             return
         }
         // A fresh site is a network operation even in an empty browser.

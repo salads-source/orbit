@@ -70,6 +70,53 @@ struct Level: Sendable {
     let endpoint: Bool
 }
 
+/// Use the service's time limit for Apple, but start Whisper's phrase
+/// budget at speech onset. A quiet input still produces audio buffers.
+struct ContinuousCapture {
+    typealias Instant = ContinuousClock.Instant
+    enum Check: Equatable {
+        case wait(Duration), lostInput, renew, cutoff
+    }
+
+    private let started: Instant
+    private let whisper: Bool
+    private var latest: Instant?
+    private var onset: Instant?
+    var partial = false
+
+    init(whisper: Bool, at now: Instant) {
+        self.whisper = whisper
+        started = now
+    }
+
+    mutating func received(speech: Bool, at now: Instant) {
+        latest = now
+        if speech && onset == nil { onset = now }
+    }
+
+    func canRenew(at now: Instant) -> Bool {
+        guard let latest else { return false }
+        return !whisper && onset == nil && !partial && latest.duration(to: now) < .seconds(4)
+    }
+
+    func check(at now: Instant) -> Check {
+        let inputDeadline = (latest ?? started).advanced(by: .seconds(4))
+        guard now < inputDeadline else { return .lostInput }
+        let start = whisper ? onset : started
+        guard let start else { return .wait(now.duration(to: inputDeadline)) }
+        let deadline = start.advanced(by: .seconds(55))
+        if now >= deadline { return canRenew(at: now) ? .renew : .cutoff }
+        return .wait(now.duration(to: min(inputDeadline, deadline)))
+    }
+
+    /// A recognizer reporting silence is different from an unavailable
+    /// device, service error, denied permission or network interruption.
+    static func noSpeech(_ error: Error?) -> Bool {
+        guard let error = error as NSError? else { return false }
+        return error.domain == "kAFAssistantErrorDomain" && error.code == 1110
+    }
+}
+
 /// Only this object crosses the audio thread boundary. It copies bounded numeric samples
 /// and levels, never retains a borrowed AVAudioPCMBuffer or writes a microphone file.
 final class AudioPipe: @unchecked Sendable {

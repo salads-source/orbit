@@ -68,6 +68,7 @@ public final class VoiceController: SpeechRecognizer {
     @ObservationIgnored private var timeout: Task<Void, Never>?
     @ObservationIgnored private var stoppedAt: ContinuousClock.Instant?
     @ObservationIgnored private var reachedTimeLimit = false
+    @ObservationIgnored private var capture: ContinuousCapture?
     public init() {}
 
     public func start(
@@ -132,6 +133,9 @@ public final class VoiceController: SpeechRecognizer {
     }
 
     private func record(_ config: VoiceConfiguration, session: UUID) async throws {
+        if mode == .continuous {
+            capture = ContinuousCapture(whisper: config.whisperModel != nil, at: .now)
+        }
         let apple: SFSpeechAudioBufferRecognitionRequest?
         if config.whisperModel == nil && clip == nil {
             guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: config.locale)),
@@ -147,18 +151,20 @@ public final class VoiceController: SpeechRecognizer {
             request.shouldReportPartialResults = true
             request.taskHint = .dictation
             self.recognizer = recognizer
-            recognition = Self.appleTask(recognizer, request) {
-                [weak self] text, final, confident, failed in
+            recognition = Self.appleTask(recognizer, request) { [weak self] event in
                 guard let self, self.token == session else { return }
-                if failed {
+                switch event {
+                case .failure(let silence):
+                    if silence, !self.network, self.renewSilentTurn() { return }
                     self.fail(
                         UserIssue("Speech recognition ended without a final transcript."),
                         session: session)
-                } else if final {
+                case .final(let text, let confident):
                     if text.isEmpty && self.renewSilentTurn() { return }
                     self.complete(
                         text, confident: confident && (self.mode != .continuous || self.heardSpeech))
-                } else if !text.isEmpty {
+                case .partial(let text):
+                    self.capture?.partial = true
                     self.packet?(.partial(text))
                 }
             }
@@ -181,17 +187,21 @@ public final class VoiceController: SpeechRecognizer {
         levelTask = Task { [weak self] in
             for await message in sequence {
                 guard let self, self.token == session, self.phase == .listening else { break }
+                self.capture?.received(speech: message.heardSpeech, at: .now)
                 self.heardSpeech = message.heardSpeech
                 self.levels.removeFirst()
                 self.levels.append(message.amplitude)
                 if self.mode != .press && message.endpoint { self.finish(); break }
             }
         }
+        if mode == .continuous {
+            watchContinuousInput(session)
+            return
+        }
         let seconds = clip == nil ? 55 : OpenAITranscription.maxSeconds
         timeout = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
             guard let self, self.token == session else { return }
-            if self.renewSilentTurn() { return }
             // The deadline may have cut off a qualifier or the destination.
             // Only a natural endpoint or user-finished phrase can auto-send.
             self.reachedTimeLimit = true
@@ -199,28 +209,91 @@ public final class VoiceController: SpeechRecognizer {
         }
     }
 
+    private func watchContinuousInput(_ session: UUID) {
+        timeout = Task { [weak self] in
+            while !Task.isCancelled, self?.token == session,
+                let check = self?.capture?.check(at: .now)
+            {
+                switch check {
+                case .wait(let delay):
+                    do { try await Task.sleep(for: delay) } catch { return }
+                case .lostInput:
+                    self?.reportInputLoss(session)
+                    return
+                case .renew:
+                    if self?.renewSilentTurn() == true { return }
+                    fallthrough
+                case .cutoff:
+                    self?.reachedTimeLimit = true
+                    self?.finish()
+                    return
+                }
+            }
+        }
+    }
+
+    private func reportInputLoss(_ session: UUID) {
+        fail(
+            UserIssue("Audio input stopped. Check the microphone and restart listening."),
+            session: session)
+    }
+
+    /// A recognizer final or natural endpoint may reach the main actor
+    /// before the timer, even though the capture deadline has elapsed.
+    private func validateEndpoint() -> Bool {
+        guard phase == .listening, let capture else { return true }
+        switch capture.check(at: .now) {
+        case .wait: return true
+        case .lostInput:
+            reportInputLoss(token)
+            return false
+        case .renew, .cutoff:
+            reachedTimeLimit = true
+            return true
+        }
+    }
+
     /// Retire an idle turn after an empty Apple final or at the buffer
     /// limit. Don't send silence to Whisper or dispatch a partial transcript.
     private func renewSilentTurn() -> Bool {
-        guard mode == .continuous, phase == .listening, !heardSpeech else { return false }
+        guard mode == .continuous, phase == .listening, capture?.canRenew(at: .now) == true
+        else { return false }
+        retireEmptyTurn()
+        return true
+    }
+
+    private func retireEmptyTurn() {
         let callback = packet
         cancel()
         callback?(.final("", confident: false, latencyMs: 0))
-        return true
+    }
+
+    private enum AppleEvent: Sendable {
+        case partial(String)
+        case final(String, confident: Bool)
+        case failure(silence: Bool)
     }
 
     private nonisolated static func appleTask(
         _ recognizer: SFSpeechRecognizer,
         _ request: SFSpeechAudioBufferRecognitionRequest,
-        callback: @escaping @MainActor @Sendable (String, Bool, Bool, Bool) -> Void
+        callback: @escaping @MainActor @Sendable (AppleEvent) -> Void
     ) -> SFSpeechRecognitionTask {
         recognizer.recognitionTask(with: request) { result, error in
             let text = result?.bestTranscription.formattedString ?? ""
-            let final = result?.isFinal == true
-            let failure = error != nil
-            let values = result?.bestTranscription.segments.map(\.confidence).filter { $0 > 0 } ?? []
-            let confident = !values.isEmpty && values.reduce(0, +) / Float(values.count) >= 0.45
-            Task { @MainActor in callback(text, final, confident, failure) }
+            let event: AppleEvent
+            if let error {
+                event = .failure(silence: text.isEmpty && ContinuousCapture.noSpeech(error))
+            } else if let result, result.isFinal {
+                let values = result.bestTranscription.segments.map(\.confidence).filter { $0 > 0 }
+                let confident = !values.isEmpty && values.reduce(0, +) / Float(values.count) >= 0.45
+                event = .final(text, confident: confident)
+            } else if !text.isEmpty {
+                event = .partial(text)
+            } else {
+                return
+            }
+            Task { @MainActor in callback(event) }
         }
     }
 
@@ -231,7 +304,7 @@ public final class VoiceController: SpeechRecognizer {
             handler?(.failure(UserIssue("Wait for the microphone to start before speaking.")))
             return
         }
-        guard phase == .listening else { return }
+        guard phase == .listening, validateEndpoint() else { return }
         phase = .transcribing
         stoppedAt = .now
         let session = token
@@ -245,12 +318,20 @@ public final class VoiceController: SpeechRecognizer {
                 clip(.failure(UserIssue("No clear speech detected. The recording was discarded.")))
             }
         } else if let model = whisperModel {
+            if samples.count >= PCM16.maxSamples { reachedTimeLimit = true }
             processing = Task { [weak self] in
                 do {
                     let text = try await Whisper.transcribe(samples: samples, model: model)
                     guard let self, self.token == session else { return }
                     self.complete(text, confident: self.heardSpeech)
-                } catch is CancellationError { return } catch { self?.fail(error, session: session) }
+                } catch is CancellationError { return } catch {
+                    guard let self, self.token == session else { return }
+                    if self.mode == .continuous, !self.reachedTimeLimit, Whisper.isNoSpeech(error) {
+                        self.retireEmptyTurn()
+                    } else {
+                        self.fail(error, session: session)
+                    }
+                }
             }
         } else {
             timeout = Task { [weak self] in
@@ -275,6 +356,7 @@ public final class VoiceController: SpeechRecognizer {
     }
 
     private func complete(_ transcript: String, confident: Bool) {
+        guard validateEndpoint() else { return }
         let duration = (stoppedAt?.duration(to: .now) ?? .zero).components
         let ms = Double(duration.seconds) * 1000 + Double(duration.attoseconds) / 1e15
         let result = VoiceEvent.recognition(
@@ -304,6 +386,7 @@ public final class VoiceController: SpeechRecognizer {
         recognition?.cancel()
         recognition = nil
         recognizer = nil
+        capture = nil
         network = false
         phase = .idle
     }

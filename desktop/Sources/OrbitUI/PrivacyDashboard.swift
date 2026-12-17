@@ -187,6 +187,13 @@ struct PreviewPanel: View {
                         Caption("Content")
                         Text(view.categories.isEmpty ? "None" : view.categories.joined(separator: ", "))
                     }
+                    if let question = task.previousQuestion {
+                        GridRow {
+                            Caption("Previous question")
+                            Text(question).textSelection(.enabled).fixedSize(
+                                horizontal: false, vertical: true)
+                        }
+                    }
                     GridRow {
                         Caption("Masked areas")
                         Text("\(view.regions.count)")

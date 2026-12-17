@@ -61,14 +61,25 @@ public final class Studio {
     let voice = VoiceController()
     let cloudVoice = CloudVoiceSession()
     let listening = ListeningSession()
+    @ObservationIgnored var arrows = ArrowControls()
     var fileVoice: FileCommandDraft?
     let speaker = Speaker()
-    public var appleSpeechNetwork = false
+    // A lock also retires launches whose task ID hasn't arrived yet. Only
+    // registering a command during a new submission can restore its speech.
+    struct SpeechAfterLock {
+        var acceptingLaunch = false
+        var command: String?
+    }
+    @ObservationIgnored private(set) var speechAfterLock: SpeechAfterLock?
+    public var appleSpeechNetwork = false {
+        didSet { if appleSpeechNetwork != oldValue { arrows.stop(self) } }
+    }
     public var voiceTranscript = ""
     public var lastVoiceMS: Double?
     public var labels: [String] = ["PUBLIC"] {
         didSet {
             if oldValue != labels {
+                arrows.stop(self)
                 closeInquiry()
                 endDestinations("Data permissions changed. Later steps were cleared.", cancelChild: true)
             }
@@ -77,6 +88,7 @@ public final class Studio {
     public var externalLabels: [String] = ["PUBLIC"] {
         didSet {
             if oldValue != externalLabels {
+                arrows.stop(self)
                 closeInquiry()
                 endDestinations(
                     "Sharing permissions changed. Later steps were cleared.", cancelChild: true)
@@ -87,7 +99,7 @@ public final class Studio {
     var damagedPreferences = false
     public var preferences: Preferences {
         didSet {
-            if oldValue != preferences { closeInquiry() }
+            if oldValue != preferences { arrows.stop(self); closeInquiry() }
             if oldValue != preferences && (selectingTab != nil || provisionalTab != nil) {
                 declineRemote()
             }
@@ -143,6 +155,7 @@ public final class Studio {
     public var draft = "" {
         didSet {
             if oldValue != draft {
+                arrows.editing(self)
                 closeInquiry()
                 routePreview = nil
                 if selectingTab != nil { cancelTabSelection() }
@@ -172,28 +185,37 @@ public final class Studio {
     var previewingWebsite = false
     @ObservationIgnored var automaticTasks: [String: ContinuationAuthority] = [:]
     public var listeningReview = false
-    public var policyRevision = 0
+    public var policyRevision = 0 {
+        didSet { if policyRevision != oldValue { arrows.stop(self) } }
+    }
     var cancellationGeneration = UUID()
     public var target = "demo" {
-        didSet { if oldValue != target { closeInquiry() } }
+        didSet { if oldValue != target { arrows.stop(self); closeInquiry() } }
     }
     public var mode: Mode {
         didSet {
             if oldValue != mode {
+                arrows.stop(self)
                 closeInquiry()
                 routePreview = nil
                 if selectingTab != nil { cancelTabSelection() }
             }
         }
     }
-    public var address = ""
+    public var address = "" {
+        didSet { if oldValue != address { arrows.stop(self) } }
+    }
     public var customPatterns = "" {
         didSet { if oldValue != customPatterns { closeInquiry(); updateLivePolicies() } }
     }
-    public var selected: String?
+    public var selected: String? {
+        didSet { if oldValue != selected && selected != activeCommand { arrows.stop(self) } }
+    }
     public var commandExpanded = false
     public var reviewId: String?
-    public var followup: String?
+    public var followup: String? {
+        didSet { if oldValue != followup { arrows.stop(self) } }
+    }
     public var status: String?
     public var problem: String?
     public var shortcutIssue: String?
@@ -203,7 +225,10 @@ public final class Studio {
     var readyWorkspace: String?
     public var activeCommand: String? {
         didSet {
+            // Follow-ups register the same ID again after submission.
+            if speechAfterLock?.acceptingLaunch == true { speechAfterLock?.command = activeCommand }
             if oldValue != activeCommand {
+                arrows.stop(self)
                 readyWorkspace = commandAgent?.awaitingInstruction == true ? activeCommand : nil
             }
         }
@@ -212,7 +237,11 @@ public final class Studio {
     public var connection = Connection.offline
     public var emergency = false
     public private(set) var awaitingStop = false
-    public var launching = false
+    public var launching = false {
+        didSet {
+            if oldValue != launching { speechAfterLock?.acceptingLaunch = launching }
+        }
+    }
     @ObservationIgnored public internal(set) var setupBounds = [String: CGRect]()
     public var setupStep = 0
     public var demoID: String?
@@ -333,6 +362,7 @@ public final class Studio {
     }
 
     public func endCommandEntry() {
+        arrows.stop(self)
         closeInquiry()
         if let batch = orderedRun, batch.nextReview != nil {
             batch.nextReview = nil
@@ -357,7 +387,7 @@ public final class Studio {
         if listeningContinuously {
             cancelVoice()
         } else if canDispatch && !microphoneActive {
-            if preferences.continuousVoice {
+            if canListenBetweenTurns {
                 toggleContinuousListening()
             } else {
                 present(.command)
@@ -368,6 +398,7 @@ public final class Studio {
     public func foregroundChanged() {
         // Deliberately ignore notification.userInfo. No identities, window
         // titles or app switching history needed to invalidate a phrase.
+        arrows.stop(self)
         foregroundRevision = UUID()
     }
     public func notify(_ message: String) {
@@ -433,6 +464,7 @@ public final class Studio {
     func apply(_ next: Snapshot) {
         speakCompleted(next)
         snapshot = next
+        arrows.reconcile(self)
         if let review = inquiry,
             review.directSource.map({ reviewedResult($0) == nil }) == true
                 || review.sources.contains(where: {
@@ -447,8 +479,12 @@ public final class Studio {
             let withdrawn =
                 approval.followup.map { !canContinueTask($0) }
                 ?? approval.tab.map { tabUsage($0).issue != nil } ?? false
-            if withdrawn {
+            let staleTurn = !readyTurnStillCurrent(approval.route)
+            if withdrawn || staleTurn {
                 declineRemote()
+                if staleTurn {
+                    problem = "The workspace changed. Check the task before sending this follow-up."
+                }
             }
         }
         for task in next.tasks {
@@ -538,6 +574,7 @@ public final class Studio {
     }
 
     private func interrupt() {
+        arrows.stop(self, pausePending: false)
         closeInquiry()
         endDestinations(emergency ? "Emergency stop." : "Paused all. Later steps were cleared.")
         cancelTabSelection()
@@ -558,6 +595,8 @@ public final class Studio {
     }
 
     public func lockCredentials() {
+        arrows.stop(self)
+        speechAfterLock = SpeechAfterLock()
         closeInquiry()
         endDestinations("Credentials locked. Later steps were cleared.", cancelChild: true)
         cancelTabSelection()
@@ -638,6 +677,7 @@ public final class Studio {
     }
 
     public func control(_ action: TaskControl, _ id: String) {
+        if id == activeCommand { arrows.stop(self, pausePending: false) }
         if let batch = orderedRun, batch.child == id {
             if action == .pause { batch.phase = .paused }
             if action == .resume && batch.phase == .paused { batch.phase = .running }

@@ -112,7 +112,7 @@ struct ModelEditor: View {
                     ForEach(ProviderKind.allCases) { kind in Text(kind.title).tag(Optional(kind)) }
                 }
                 Text(
-                    "The optional second model uses the profile previously saved for that provider. It cannot grant permissions."
+                    "An optional reviewer checks risk and stale observations before each model-planned step. It uses that provider’s saved profile and can add time and cost. It cannot grant permissions."
                 )
                 .font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

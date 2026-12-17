@@ -387,7 +387,11 @@ public struct TaskOutline: Equatable, Sendable {
 
     public static func needsDestinations(_ input: String) -> Bool {
         let options: String.CompareOptions = [.caseInsensitive, .regularExpression]
-        return input.range(
+        // "Then open…" can start a new turn. Only a separator after a
+        // substantive clause introduces another destination in this one.
+        let body = CommandIntent.requestBody(input.trimmingCharacters(in: .whitespacesAndNewlines))
+            .replacingOccurrences(of: #"^then,?\s+"#, with: "", options: options)
+        return body.range(
             of:
                 #"(?:\b(?:and|then|afterwards)|[,;])\s+(?:please\s+)?(?:(?:open|launch|visit|switch to|go to|locate)\s+|(?:find|look for)\b.{0,72}\b(?:files?|documents?|downloads|desktop|folder|on (?:my|this) mac)\b)"#,
             options: options) != nil

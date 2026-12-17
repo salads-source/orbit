@@ -14,6 +14,13 @@ public enum Whisper {
 
     public static var isAvailable: Bool { helper != nil }
 
+    /// Let an opted-in listener distinguish an empty decode from a failed
+    /// helper without exposing error internals or comparing translated text.
+    package static func isNoSpeech(_ error: Error) -> Bool {
+        if case WhisperError.noSpeech = error { return true }
+        return false
+    }
+
     /// Validate the local runtime and weights before requesting the microphone.
     public static func preflight(model: String) async throws {
         try Task.checkCancellation()

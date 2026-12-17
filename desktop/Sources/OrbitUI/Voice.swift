@@ -32,12 +32,20 @@ extension Studio {
             appleNetwork: !preferences.localOnly && appleSpeechNetwork)
     }
 
+    /// Consent for directions dies with the grant. It cannot enable the
+    /// ordinary command path or change future microphone preferences.
+    var canListenBetweenTurns: Bool {
+        preferences.continuousVoice
+            || (arrows.grant?.directionVoice == true && !speechConfiguration.appleNetwork
+                && !cloudVoice.enabled)
+    }
+
     public func toggleContinuousListening() {
         if listening.active {
             cancelVoice()
             return
         }
-        guard !isTesting, !cloudVoice.enabled, preferences.continuousVoice else { return }
+        guard !isTesting, !cloudVoice.enabled, canListenBetweenTurns else { return }
         listening.start(self, using: voice) { [weak self] in self?.speaker.active == true }
     }
 
@@ -62,7 +70,9 @@ extension Studio {
     }
 
     private func listen(_ mode: VoiceMode) {
-        guard !isTesting, !emergency, !launching, fileVoice == nil else { return }
+        guard !isTesting, !emergency, !launching, fileVoice == nil,
+            arrows.review == nil, !arrows.busy
+        else { return }
         cancelVoice()
         present(.command)
         problem = nil
@@ -107,32 +117,86 @@ extension Studio {
             (try? CommandIntent.parse(text)) == .current
         else { return false }
         let name = NSRegularExpression.escapedPattern(for: Brand.name)
-        let introduction = #"^(?:(?:hey|hi|hello)[!,.\s]+)?"# + name
-        return text.range(
-            of: introduction + #"[!,.:?\s]+(?:who|which|what|when|where|why|how)\b"#,
-            options: [.regularExpression, .caseInsensitive]) != nil
+        let introduction = #"^(?:(?:hey|hi|hello)[!,.\s]+)?"# + name + #"[!,.:?\s]+"#
+        guard let prefix = text.range(of: introduction, options: [.regularExpression, .caseInsensitive])
+        else { return false }
+        let question = CommandIntent.followupBody(text)
+        return question == text[prefix.upperBound...]
+            && question.range(
+                of: #"^(?:who|which|what|when|where|why|how)\b"#,
+                options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    /// A foreground change can outlive a private browsing turn. Continue only
+    /// a directly addressed question whose subject is the existing recipient.
+    func addressedAfterSwitch(_ text: String, scope: CommandScope) -> Bool {
+        let value = CommandIntent.followupBody(text).lowercased()
+        // Only a single, clearly scoped question can cross a foreground
+        // change. A second clause could refer to a different destination.
+        return addressedFollowupQuestion(text, initial: scope) && CommandIntent.needsPriorWorkspace(text)
+            && value.wholeMatch(of: /[\p{L}\p{N}'’ -]+[.?!]?/) != nil
+            && !value.contains(/\b(?:and|then|or|also|next)\b/)
+            && value.contains(/\b(?:it|its|they|them|their)\b/)
+            && !value.contains(
+                /\b(?:this|that|here|screen|app|application|window|tab|browser|desktop|foreground|current|visible|selected|file|folder|click|type|press|open up|submit|send|play|scroll|switch|visit)\b/
+            )
+    }
+
+    /// These local controls only withdraw authority. They don't depend on
+    /// the foreground window and never trigger a model or an action.
+    static func speechStop(_ text: String) -> String? {
+        guard let local = CommandIntent.control(text),
+            ["stop", "stop all", "emergency stop", "stop listening", "cancel dictation"].contains(local)
+        else { return nil }
+        return local
     }
 
     func receiveSpeech(_ event: VoiceEvent, mode: VoiceMode, initial: CommandScope) {
         switch event {
         case .partial(let text):
+            guard initial.arrowTurn == arrows.turn else { return }
             voiceTranscript = String(text.prefix(4096))
         case .failed(let message):
-            if !voiceTranscript.isEmpty && draft.isEmpty { draft = voiceTranscript }
+            guard initial.arrowTurn == arrows.turn else { return }
+            if arrows.turn == nil && !voiceTranscript.isEmpty && draft.isEmpty {
+                draft = voiceTranscript
+            }
+            arrows.stop(self)
             voiceTranscript = ""
             problem = message
         case .final(let text, let confident, let duration):
             voiceTranscript = ""
+            let spoken = text
             let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return }
             if duration > 0 { lastVoiceMS = duration }
             let command = text.lowercased().trimmingCharacters(
                 in: .punctuationCharacters.union(.whitespacesAndNewlines))
-            if let local = CommandIntent.control(text),
-                ["stop", "stop all", "emergency stop", "stop listening", "cancel dictation"].contains(
-                    local)
-            {
+            if let local = Self.speechStop(text) {
                 _ = controlPhrase(local)
+                return
+            }
+            // A late recognition belongs to the turn in which it started.
+            // Never reinterpret it as a command to the foreground or a model.
+            if initial.arrowTurn != nil || arrows.turn != nil {
+                guard arrows.grant != nil, !arrows.busy, initial == CommandScope(self),
+                    !speechConfiguration.appleNetwork, !cloudVoice.enabled, draft.isEmpty,
+                    mode != .continuous || (canListenBetweenTurns && listening.active)
+                else { return }
+                if let local = CommandIntent.control(text),
+                    ["pause", "pause all", "cancel", "finish workspace", "finish this workspace"]
+                        .contains(local)
+                {
+                    _ = controlPhrase(local)
+                    return
+                }
+                guard DirectArrow.recognizes(spoken) else { return }
+                guard confident, preferences.sendDictation else {
+                    draft = spoken
+                    notify("Check this direction and press Return to send it.")
+                    return
+                }
+                arrows.send(spoken, in: self)
                 return
             }
             if inquiry != nil {
@@ -222,6 +286,7 @@ extension Studio {
             !agent.summary.isEmpty, agent.confirmation == nil, !agent.isLocalExcerpt,
             agent.state == .completed || agent.awaitingInstruction == true
         else { return nil }
+        if let speechAfterLock, speechAfterLock.command != id { return nil }
         // Result selection happens after the independent reads. Never speak
         // an intermediate result or an unselected source into the room.
         if let run = destinations, let index = run.entries.firstIndex(where: { $0.taskID == id }),

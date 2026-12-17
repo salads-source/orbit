@@ -143,6 +143,7 @@ import XCTest
         let held = try task("https://permit.test")
         app.apply(Snapshot(tasks: [held]))
         app.activeCommand = held.id
+        app.activeScopes[held.id] = "https://permit.test"
         app.automaticTasks[held.id] = ContinuationAuthority(CommandScope(app))
         for mode in [Mode.dryRun, .guide, .companion, .autonomous] {
             app.mode = mode
@@ -167,6 +168,7 @@ import XCTest
         let held = try task("https://permit.test")
         app.apply(Snapshot(tasks: [held]))
         app.activeCommand = held.id
+        app.activeScopes[held.id] = "https://permit.test"
         app.automaticTasks[held.id] = ContinuationAuthority(CommandScope(app))
         app.remoteEndpoints[held.id] = ["https://model.invalid"]
         app.draft = "Then click Search"
@@ -188,11 +190,13 @@ import XCTest
         let held = try task("https://permit.test")
         app.apply(Snapshot(tasks: [held]))
         app.activeCommand = held.id
+        app.activeScopes[held.id] = "https://permit.test"
         app.automaticTasks[held.id] = ContinuationAuthority(CommandScope(app))
         app.draft = "Click Play"
         var seen: ResolvedCommand?
         app.prepareAutomatic(goal: app.draft, localPreview: false, livePreview: false) { seen = $0 }
         XCTAssertEqual(seen?.continuation, held.id)
+        XCTAssertEqual(seen?.readyAt, held.updatedAt)
         XCTAssertEqual(seen?.goal, app.draft)
         app.apply(Snapshot())
         app.submit()

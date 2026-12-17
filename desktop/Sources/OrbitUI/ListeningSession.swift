@@ -12,6 +12,14 @@ import OrbitAudio
         let taskID: String?
         let sequence: ObjectIdentifier?
         let step: Int?
+        let privateSite: String?
+        let readyAt: Double?
+
+        func samePrivateTurn(as other: Turn) -> Bool {
+            privateSite != nil && privateSite == other.privateSite && readyAt == other.readyAt
+                && sequence == nil && other.sequence == nil && taskID == other.taskID
+                && command.differsOnlyByForeground(from: other.command)
+        }
     }
 
     private enum Gate {
@@ -22,7 +30,9 @@ import OrbitAudio
     private(set) var capturing = false
     private(set) var status = ""
     @ObservationIgnored private var identity = UUID()
-    @ObservationIgnored private var utterance: (token: UUID, scope: Turn)?
+    @ObservationIgnored private var utterance:
+        (token: UUID, scope: Turn, started: ContinuousClock.Instant)?
+    @ObservationIgnored private var rapidEnds = 0
     @ObservationIgnored private var source: (any SpeechRecognizer)?
     @ObservationIgnored private var speaking: (() -> Bool)?
     @ObservationIgnored private var baseline: CommandScope?
@@ -32,7 +42,7 @@ import OrbitAudio
     func start(
         _ studio: Studio, using source: any SpeechRecognizer, speaking: @escaping () -> Bool
     ) {
-        guard studio.preferences.continuousVoice, !studio.cloudVoice.enabled, !studio.emergency,
+        guard studio.canListenBetweenTurns, !studio.cloudVoice.enabled, !studio.emergency,
             studio.fileVoice == nil,
             studio.connection == .online, !studio.damagedPreferences
         else { return }
@@ -48,6 +58,7 @@ import OrbitAudio
 
     func stop() {
         identity = UUID()
+        rapidEnds = 0
         active = false
         pause("")
         source = nil
@@ -67,7 +78,7 @@ import OrbitAudio
     private func gate(_ studio: Studio) -> Gate {
         guard let baseline, studio.connection == .online, !studio.emergency,
             !studio.snapshot.stopped, !studio.damagedPreferences, studio.fileVoice == nil,
-            studio.preferences.continuousVoice, !studio.cloudVoice.enabled,
+            studio.canListenBetweenTurns, !studio.cloudVoice.enabled,
             studio.appleSpeechNetwork == network
         else { return .stop }
         let current = CommandScope(studio)
@@ -87,6 +98,8 @@ import OrbitAudio
         if studio.confirmRemote || studio.pendingRemote != nil {
             return .pause("Review the destination")
         }
+        if studio.arrows.review != nil { return .pause("Review arrow controls") }
+        if studio.arrows.busy { return .pause("Waiting for the page") }
         if studio.snapshot.tasks.contains(where: { $0.canContinue && $0.confirmation != nil }) {
             return .pause("Review the action")
         }
@@ -98,10 +111,21 @@ import OrbitAudio
         if studio.followupUnavailable { return .stop }
         if !studio.draft.isEmpty { return .pause("Send or clear the draft") }
         let run = studio.orderedRun
+        var site: String?
+        var readyAt: Double?
+        if run == nil, current.check.isEmpty,
+            let task = studio.pinnedAutomaticWebsite, task.target == "web", task.mode == .autonomous,
+            let origin = studio.activeScopes[task.id], task.preview?["origin"]?.string == origin,
+            studio.automaticTasks[task.id] == ContinuationAuthority(current)
+        {
+            site = origin
+            readyAt = task.updatedAt
+        }
         return .ready(
             Turn(
                 command: current, taskID: studio.commandAgent?.id ?? studio.inspected?.id,
-                sequence: run.map(ObjectIdentifier.init), step: run?.index))
+                sequence: run.map(ObjectIdentifier.init), step: run?.index,
+                privateSite: site, readyAt: readyAt))
     }
 
     private func watch(_ studio: Studio, _ id: UUID, immediately: Bool = false) {
@@ -131,6 +155,11 @@ import OrbitAudio
             // Changes such as a new follow-up or text check invalidate the
             // current phrase even when the user hasn't spoken another word.
             if let utterance, utterance.scope != scope {
+                if utterance.scope.samePrivateTurn(as: scope),
+                    !studio.voiceTranscript.isEmpty || (studio.voice.active && studio.voice.heardSpeech)
+                {
+                    return
+                }
                 pause("")
                 studio.voiceTranscript = ""
             }
@@ -153,18 +182,41 @@ import OrbitAudio
 
     private func capture(_ studio: Studio, scope: Turn) {
         let token = UUID()
-        utterance = (token, scope)
+        utterance = (token, scope, .now)
         capturing = true
         status = ""
         source?.start(.continuous, configuration: studio.speechConfiguration) {
             [weak self, weak studio] event in
             guard let self, let studio, let turn = self.utterance, turn.token == token else { return }
             let state = self.gate(studio)
-            guard case .ready(let current) = state, turn.scope == current else {
+            guard case .ready(let current) = state else {
                 self.pause("")
                 studio.voiceTranscript = ""
                 self.update(state, studio)
                 return
+            }
+            if turn.scope != current {
+                var accept = false
+                if turn.scope.samePrivateTurn(as: current) {
+                    switch event {
+                    case .partial: accept = true
+                    case .final(let text, let confident, _):
+                        accept =
+                            Studio.speechStop(text) != nil
+                            || (confident && studio.addressedAfterSwitch(text, scope: current.command))
+                    case .failed:
+                        // Surface the device error without transferring
+                        // a partial command into the new foreground.
+                        studio.voiceTranscript = ""
+                        accept = true
+                    }
+                }
+                guard accept else {
+                    self.pause("")
+                    studio.voiceTranscript = ""
+                    self.update(state, studio)
+                    return
+                }
             }
             switch event {
             case .partial:
@@ -172,9 +224,21 @@ import OrbitAudio
                 return
             case .failed:
                 self.stop()
-            case .final:
+            case .final(let text, _, _):
                 self.utterance = nil
                 self.capturing = false
+                // Repeated immediate empty finals indicate an unhealthy
+                // recognizer. Normal silent turns can renew indefinitely.
+                self.rapidEnds =
+                    text.isEmpty && turn.started.duration(to: .now) < .seconds(1)
+                    ? self.rapidEnds + 1 : 0
+                if self.rapidEnds >= 3 {
+                    self.stop()
+                    studio.voiceTranscript = ""
+                    studio.problem =
+                        "Speech recognition repeatedly stopped. Check the microphone and restart listening."
+                    return
+                }
             }
             studio.receiveSpeech(event, mode: .continuous, initial: current.command)
             if self.active { self.update(self.gate(studio), studio) }

@@ -33,6 +33,7 @@ private struct Followup: Encodable, Sendable {
     let goal: String
     let directScroll: ScrollReview?
     let plannerScroll: Bool
+    let readyAt: Double?
 }
 private struct Configuration: Encodable, Sendable { let maxConcurrency, retentionDays: Int }
 private struct CurrentTab: Encodable, Sendable {
@@ -96,12 +97,18 @@ extension EngineClient {
         _ = try await call("approve", reply, as: Empty.self)
     }
     public func followup(
-        id: String, goal: String, directScroll: ScrollReview? = nil, plannerScroll: Bool = false
+        id: String, goal: String, directScroll: ScrollReview? = nil, plannerScroll: Bool = false,
+        readyAt: Double? = nil
     ) async throws {
         _ = try await call(
             "followup",
-            Followup(id: id, goal: goal, directScroll: directScroll, plannerScroll: plannerScroll),
+            Followup(
+                id: id, goal: goal, directScroll: directScroll, plannerScroll: plannerScroll,
+                readyAt: readyAt),
             as: Empty.self)
+    }
+    public func followup(_ arrow: DirectArrow) async throws {
+        _ = try await call("followup", arrow, as: Empty.self)
     }
     public func setPriority(id: String, priority: Int) async throws {
         _ = try await call("priority", Priority(id: id, priority: priority), as: Empty.self)

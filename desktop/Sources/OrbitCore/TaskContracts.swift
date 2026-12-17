@@ -43,6 +43,7 @@ public enum ProviderKind: String, CaseIterable, Codable, Sendable, Identifiable 
 
 public struct Provider: Encodable, Sendable {
     public var options: VendorOptionsPayload? = nil
+    public var maxRequestBytes: Int? = nil
     public var inputUsdPerMillion: Double? = nil
     public var outputUsdPerMillion: Double? = nil
     public let kind: ProviderKind
@@ -196,6 +197,9 @@ public struct Confirmation: Codable, Sendable {
 }
 
 public struct Agent: Codable, Sendable, Identifiable {
+    /// Never infer eligibility from execution mode on an older engine.
+    public var arrowEligible: Bool? = nil
+    public var previousQuestion: String? = nil
     public var labels: [String]? = nil
     public var directScroll: ScrollReview? = nil
     public var plannerScroll: Bool? = nil

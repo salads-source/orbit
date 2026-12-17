@@ -49,7 +49,7 @@ import XCTest
 
     private func task(
         _ state: Agent.State, ready: Bool = false, updated: Double = 120, id: String = "task",
-        target: String = "demo"
+        target: String = "demo", privateOrigin: String? = nil
     ) throws -> Agent {
         var item: [String: Any] = [
             "id": id, "target": target, "mode": "guide", "goal": "Synthetic search",
@@ -64,7 +64,135 @@ import XCTest
                 "expires_at": 4_000_000_000,
             ]
         }
+        if let privateOrigin {
+            item["mode"] = "autonomous"
+            item["preview"] = ["origin": privateOrigin]
+        }
         return try Wire.decode(Agent.self, JSONSerialization.data(withJSONObject: item))
+    }
+
+    private func listeningToReadySite() throws -> (Studio, SyntheticRecognizer, Agent) {
+        let app = studio()
+        app.target = "automatic"
+        app.mode = .background
+        app.preferences.localOnly = false
+        app.preferences.provider = .openai
+        let site = "https://fixture.invalid"
+        let held = try task(.waitingForUser, ready: true, target: "web", privateOrigin: site)
+        app.apply(Snapshot(tasks: [held]))
+        app.activeCommand = held.id
+        app.activeScopes[held.id] = site
+        app.automaticTasks[held.id] = ContinuationAuthority(CommandScope(app))
+        app.remoteEndpoints[held.id] = ["https://model.invalid"]
+        app.environment.foreground = {
+            XCTFail("A private question must never follow the physical foreground.")
+            throw UserIssue("No foreground is available.")
+        }
+        let input = SyntheticRecognizer()
+        app.listening.start(app, using: input) { false }
+        return (app, input, held)
+    }
+
+    func testOnlyAnAddressedPrivateQuestionCanSurviveForegroundChanges() async throws {
+        let (app, input, held) = try listeningToReadySite()
+        defer { app.cancelVoice() }
+        let question = "Orbit, when does it open?"
+        input.emit(.partial("Orbit, when"))
+        for _ in 0..<3 {
+            app.foregroundChanged()
+            await Task.yield()
+        }
+        XCTAssertTrue(app.microphoneActive)
+        XCTAssertEqual(input.callbacks.count, 1)
+        XCTAssertTrue(app.draft.isEmpty)
+        input.emit(.final(question, confident: true, latencyMs: 4))
+        XCTAssertEqual(app.pendingRemote?.followup, held.id)
+        XCTAssertEqual(app.pendingRemote?.draft, question)
+        XCTAssertEqual(app.remoteRecipients, ["https://model.invalid"])
+        XCTAssertFalse(app.microphoneActive)
+        XCTAssertTrue(app.confirmRemote)
+        XCTAssertFalse(app.launching)
+    }
+
+    func testInterruptionOfPrivateSpeechAfterSwitchStopsWithoutReusingAPartial() throws {
+        for failure in [true, false] {
+            let (app, input, _) = try listeningToReadySite()
+            defer { app.cancelVoice() }
+            input.emit(.partial("Orbit, stop"))
+            app.foregroundChanged()
+            if failure {
+                input.emit(.failed("Synthetic input interrupted"))
+                XCTAssertEqual(app.problem, "Synthetic input interrupted")
+            } else {
+                input.emit(.final("Orbit, stop listening", confident: false, latencyMs: 2))
+                XCTAssertNil(app.problem)
+            }
+            XCTAssertFalse(app.listeningContinuously)
+            XCTAssertFalse(app.microphoneActive)
+            XCTAssertNil(app.pendingRemote)
+            XCTAssertTrue(app.draft.isEmpty)
+            XCTAssertTrue(app.voiceTranscript.isEmpty)
+            XCTAssertFalse(app.launching)
+        }
+    }
+
+    func testAmbiguousSpeechAndExpiredPrivateTargetsDoNotCrossApps() async throws {
+        for phrase in [
+            "When does it open?", "Orbit, what does it show in this window?",
+            "Orbit, click the first result", "Orbit, open another.test",
+            "Orbit, what is its status? Change the active settings.",
+            "Orbit, where is it and then delete the record?",
+        ] {
+            let (app, input, _) = try listeningToReadySite()
+            defer { app.cancelVoice() }
+            input.emit(.partial("Orbit"))
+            app.foregroundChanged()
+            input.emit(.final(phrase, confident: true, latencyMs: 4))
+            XCTAssertNil(app.pendingRemote)
+            XCTAssertTrue(app.draft.isEmpty)
+            XCTAssertFalse(app.launching)
+            try await waitFor { input.callbacks.count == 2 }
+        }
+        for expire in 0...4 {
+            let (app, input, held) = try listeningToReadySite()
+            defer { app.cancelVoice() }
+            input.emit(.partial("Orbit, when"))
+            app.foregroundChanged()
+            switch expire {
+            case 0: app.apply(Snapshot())
+            case 1: app.readyWorkspace = nil
+            case 2: app.automaticTasks[held.id] = nil
+            case 3: app.activeScopes[held.id] = "https://elsewhere.invalid"
+            default: app.apply(Snapshot(tasks: [try task(.waitingForUser)]))
+            }
+            input.emit(.final("Orbit, when does it open?", confident: true, latencyMs: 3))
+            XCTAssertNil(app.pendingRemote)
+            XCTAssertTrue(app.draft.isEmpty)
+            XCTAssertTrue(app.voiceTranscript.isEmpty)
+            XCTAssertFalse(app.launching)
+        }
+    }
+
+    func testRepeatedImmediateSilentFailuresStopAndExplicitRestartIsClean() async throws {
+        let app = studio()
+        let input = SyntheticRecognizer()
+        app.listening.start(app, using: input) { false }
+        defer { app.cancelVoice() }
+        for count in 1...3 {
+            try await waitFor { input.callbacks.count == count }
+            input.emit(.final("", confident: false, latencyMs: 0))
+        }
+        XCTAssertFalse(app.listeningContinuously)
+        XCTAssertNotNil(app.problem)
+        XCTAssertTrue(app.draft.isEmpty)
+        app.problem = nil
+        app.listening.start(app, using: input) { false }
+        XCTAssertTrue(app.microphoneActive)
+        input.callbacks.first?(.final("Emergency stop", confident: true, latencyMs: 0))
+        XCTAssertFalse(app.emergency)
+        input.emit(.final("", confident: false, latencyMs: 0))
+        try await waitFor { input.callbacks.count == 5 }
+        XCTAssertTrue(app.microphoneActive)
     }
 
     func testSpeakVerifiedTurnsOnlyOnceBeforeTheWorkspaceCloses() throws {
@@ -82,6 +210,59 @@ import XCTest
         XCTAssertEqual(app.speechSummary(in: later), "Result")
         app.apply(later)
         XCTAssertNil(app.speechSummary(in: Snapshot(tasks: [try task(.completed, updated: 250)])))
+    }
+
+    func testLockSilencesDelayedResultsEvenAfterASelectionOrFailedLaunch() throws {
+        let app = studio()
+        app.preferences.speakResponses = true
+        app.activeCommand = "task"
+        let planning = try task(.planning)
+        app.apply(Snapshot(tasks: [planning]))
+        let ready = Snapshot(tasks: [try task(.waitingForUser, ready: true, updated: 125)])
+        let done = Snapshot(tasks: [try task(.completed, updated: 126)])
+        XCTAssertEqual(app.speechSummary(in: ready), "Result")
+        XCTAssertEqual(app.speechSummary(in: done), "Result")
+        app.lockCredentials()
+        XCTAssertTrue(app.preferences.speakResponses)
+        XCTAssertNil(app.speechSummary(in: ready))
+        XCTAssertNil(app.speechSummary(in: done))
+        app.launching = true
+        app.launching = false
+        app.activeCommand = nil
+        app.activeCommand = planning.id
+        XCTAssertNil(app.speechSummary(in: done))
+        app.apply(ready)
+        app.beginFollowup(try XCTUnwrap(app.commandAgent))
+        let later = Snapshot(tasks: [try task(.waitingForUser, ready: true, updated: 130)])
+        XCTAssertNil(app.speechSummary(in: later))
+        // A newly submitted follow-up can reuse the same task identifier.
+        app.launching = true
+        app.activeCommand = planning.id
+        app.launching = false
+        XCTAssertEqual(app.speechSummary(in: later), "Result")
+        app.apply(later)
+        XCTAssertNil(app.speechSummary(in: later))
+    }
+
+    func testLockDuringLaunchSuppressesLateRegistrationButAllowsFreshCommands() throws {
+        let app = studio()
+        app.preferences.speakResponses = true
+        app.launching = true
+        app.lockCredentials()
+        app.activeCommand = "late"
+        app.launching = false
+        let late = Snapshot(tasks: [try task(.completed, id: "late")])
+        XCTAssertNil(app.speechSummary(in: late))
+        app.launching = true
+        app.activeCommand = "fresh"
+        app.launching = false
+        let fresh = Snapshot(tasks: [try task(.completed, id: "fresh")])
+        XCTAssertEqual(app.speechSummary(in: fresh), "Result")
+        app.activeCommand = "late"
+        XCTAssertNil(app.speechSummary(in: late))
+        app.lockCredentials()
+        app.activeCommand = "fresh"
+        XCTAssertNil(app.speechSummary(in: fresh))
     }
 
     func testDoNotSpeakUnselectedSourcesOrIntermediateSteps() throws {
@@ -226,9 +407,12 @@ import XCTest
                 XCTFail("A voice follow-up must not inspect the front application.")
                 throw UserIssue("No front application")
             }
-            let held = try task(ready ? .waitingForUser : .planning, ready: ready, target: "web")
+            let site = "https://fixture.invalid"
+            let held = try task(
+                ready ? .waitingForUser : .planning, ready: ready, target: "web", privateOrigin: site)
             app.apply(Snapshot(tasks: [held]))
             app.activeCommand = held.id
+            app.activeScopes[held.id] = site
             if !ready { app.beginFollowup(held) }
             app.automaticTasks[held.id] = ContinuationAuthority(CommandScope(app))
             app.remoteEndpoints[held.id] = ["https://model.invalid"]
@@ -534,6 +718,52 @@ import XCTest
     /// Synthetic audio callbacks, real command-bar submission, and a fresh
     /// engine running only the local, intercepted Playwright demonstration.
     @MainActor final class ContinuousVoiceEngineIntegrationTests: XCTestCase {
+        #if ORBIT_APPLE_MODEL_TEST
+            func testAddressedQuestionAcrossSwitchUsesSamePrivatePageAndLocalModel() async throws {
+                try await AutomaticAppleFixture.practice.run { app, url, origin, root in
+                    app.preferences.continuousVoice = true
+                    app.preferences.sendDictation = true
+                    app.newAgent()
+                    let input = SyntheticRecognizer()
+                    app.listening.start(app, using: input) { false }
+                    defer { app.cancelVoice() }
+                    input.emit(.final("Open \(url)", confident: true, latencyMs: 1))
+                    try await self.waitUntil {
+                        app.pinnedAutomaticWebsite != nil && app.microphoneActive
+                    }
+                    let held = try XCTUnwrap(app.pinnedAutomaticWebsite)
+                    let count = input.callbacks.count
+                    input.emit(.partial("Orbit, what is"))
+                    app.foregroundChanged()
+                    try await Task.sleep(for: .milliseconds(60))
+                    XCTAssertEqual(input.callbacks.count, count)
+                    XCTAssertTrue(app.microphoneActive)
+                    input.emit(.final("Orbit, what is its status?", confident: true, latencyMs: 1))
+                    try await self.waitUntil {
+                        app.problem != nil || app.review != nil || app.confirmRemote
+                            || (app.pinnedAutomaticWebsite?.updatedAt != held.updatedAt
+                                && app.pinnedAutomaticWebsite != nil && app.microphoneActive)
+                    }
+                    XCTAssertNil(app.problem)
+                    XCTAssertTrue(try Data(contentsOf: root.appending(path: "events")).isEmpty)
+                    guard app.review == nil else {
+                        throw UserIssue("The answer requested an unexpected action. Approval withheld.")
+                    }
+                    XCTAssertFalse(app.confirmRemote)
+                    let answer = try XCTUnwrap(app.pinnedAutomaticWebsite)
+                    XCTAssertEqual(answer.id, held.id)
+                    XCTAssertEqual(answer.preview?["origin"]?.string, origin)
+                    XCTAssertEqual(answer.provider, "apple")
+                    XCTAssertEqual(app.snapshot.tasks.count, 1)
+                    XCTAssertGreaterThan(answer.metrics["llm_calls"]?.double ?? 0, 0)
+                    XCTAssertTrue(answer.history.contains { $0.hasPrefix("read · VERIFIED") })
+                    XCTAssertTrue(
+                        answer.summary.localizedCaseInsensitiveContains("not started"), answer.summary)
+                    XCTAssertTrue(app.microphoneActive)
+                }
+            }
+        #endif
+
         func testTwoPhrasesAndAnInterveningTypedCommandInOneSession() async throws {
             try await runSession(automatic: false)
         }
