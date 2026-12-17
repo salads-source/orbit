@@ -62,11 +62,15 @@ def eligible(path: Path) -> bool:
         return False
 
 
-def prune(*, apply: bool) -> None:
+def prune(*, apply: bool, only: frozenset[str] | None = None) -> None:
     if apply and not shutil.rmtree.avoids_symlink_attacks:
         raise SystemExit("A platform with file descriptor based directory removal is required.")
     base = ROOT / "desktop" / ".build"
     for path in sorted(base.glob("*/out")):
+        # Compare basenames before accessing manifests. Never interpolate a
+        # user string into a deletion path, wildcard or symlink target.
+        if only is not None and path.parent.name not in only:
+            continue
         try:
             if not eligible(path):
                 continue
@@ -99,8 +103,14 @@ def prune(*, apply: bool) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true", help="Remove after tests have exited")
+    parser.add_argument(
+        "--only",
+        nargs="+",
+        metavar="NAME",
+        help="Limit to named, idle test builds under desktop/.build",
+    )
     args = parser.parse_args()
-    prune(apply=args.apply)
+    prune(apply=args.apply, only=frozenset(args.only) if args.only is not None else None)
 
 
 if __name__ == "__main__":

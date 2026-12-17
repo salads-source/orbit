@@ -67,11 +67,25 @@ class PruneChecks(unittest.TestCase):
         self.assertTrue(other.exists())
         self.assertTrue(outside.exists())
 
+    def test_exact_subset_does_not_touch_other_or_unrecognized_builds(self) -> None:
+        done, keep, foreign = map(self.build, ("done", "keep", "foreign"))
+        (foreign / "note").touch()
+        names = frozenset({"done", "foreign", "*", "../keep", str(keep)})
+        cleaner.prune(apply=False, only=names)
+        self.assertTrue(done.exists())
+        cleaner.prune(apply=True, only=frozenset())
+        self.assertTrue(done.exists())
+        cleaner.prune(apply=True, only=names)
+        self.assertFalse(done.exists())
+        self.assertTrue(keep.exists())
+        self.assertTrue(foreign.exists())
+
     def test_busy_build(self) -> None:
         active, locked = self.build("active"), self.build("locked")
         (active.parent / ".lock").write_text(str(os.getpid()))
         with (locked.parent / ".lock").open("rb") as handle:
             fcntl.flock(handle, fcntl.LOCK_EX)
             cleaner.prune(apply=True)
+            cleaner.prune(apply=True, only=frozenset({"active", "locked"}))
         self.assertTrue(active.exists())
         self.assertTrue(locked.exists())

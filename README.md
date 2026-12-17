@@ -178,7 +178,7 @@ Choose **Settings → Voice** for Apple Speech, optional [local Whisper](docs/WH
 | `make benchmark` | Time local privacy filtering, isolated searches and parallel execution |
 | `make test-rally` | Exercise a private, two-browser reaction match with an independent referee |
 | `make rehearse-sustained` | Rehearse the six-command browser session with a local responder and shortened waits |
-| `make prune-test-builds` | Remove recognised, inactive Swift test build products after tests have stopped. Preview with `engine/.venv/bin/python -I scripts/prune_test_builds.py` |
+| `make prune-test-builds` | Remove recognised, inactive Swift test build products after tests have stopped. Preview with `engine/.venv/bin/python -I scripts/prune_test_builds.py`. Add `--only live-inventory` to select a single completed build, then add `--apply` to remove its output. |
 | `make clean` | Remove the generated app and extension output and clean Swift build products |
 
 Debug and release builds replace the same output. Quit Orbit before rebuilding. For a tested local archive run `make archive` last. The release uses the separate matching Playwright browser cache on this Mac. It contains no personal profile, API keys or speech model weights. Re-register the Chrome host after moving the app. This is a local ad-hoc build. Distribution to other Macs requires runtime and licence review, browser installation, Apple signing and notarisation. No signing account is needed to build locally.
