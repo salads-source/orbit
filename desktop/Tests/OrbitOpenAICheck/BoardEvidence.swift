@@ -141,6 +141,7 @@ extension BoardCheck {
                 let current = task.preview?["generation"]?.double,
                 generation == nil || generation == current
             else { throw Failure.approval }
+            if live { try TrialAttribution.requirePlanner(proposal.proposedBy) }
             generation = current
             let choice = try state.validate(proposal, view: task.preview, origin: origin)
             calls = Int(count)

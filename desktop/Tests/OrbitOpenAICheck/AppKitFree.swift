@@ -68,6 +68,7 @@
 
         func run() async throws {
             guard taskID == nil, !closed else { throw Failure.target }
+            if !live { try TrialAttribution.checkOffline() }
             let root = URL(filePath: "/private/tmp/orbit-inventory-\(UUID().uuidString)")
             try FileManager.default.createDirectory(
                 at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
@@ -272,6 +273,7 @@
                 guard approvals.count == index, permitted == nil,
                     task.state == .waitingForUser, gate.active, let review = task.confirmation
                 else { throw Failure.approval }
+                if live { try TrialAttribution.requirePlanner(review.proposedBy) }
                 let verb = review.verb
                 let value = try proposedText(review)
                 let control = try actual.reviewed(review, verb: verb, value: value)

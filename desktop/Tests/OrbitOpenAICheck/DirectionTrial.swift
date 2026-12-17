@@ -136,12 +136,12 @@
                     }
                     try annotated.write(to: events, options: .atomic)
                 }
+                let attributed =
+                    matched && presses.first?.proposedBy == (live ? .model : .mock)
+                    && presses.dropFirst().allSatisfy { $0.proposedBy == .cues }
                 let passed =
-                    verified && proof.count == count && matched
+                    verified && proof.count == count && attributed
                     && presses.allSatisfy { $0.outcome == .verified }
-                    && (!live
-                        || (presses.first?.proposedBy == .model
-                            && presses.dropFirst().allSatisfy { $0.proposedBy == .cues }))
                 let keys = [
                     "direction_start_detected", "direction_declined", "direction_start_changed",
                     "direction_plans",
@@ -151,13 +151,41 @@
                 print(
                     "ORBIT_DIRECTION live=\(live) verified=\(passed) keys=\(count) attempted=\(proof.count) points=\(points) calls=\(usage?.calls ?? 0) input=\(usage?.inputTokens ?? 0) output=\(usage?.outputTokens ?? 0) units=\(usage?.cost ?? 0)"
                 )
+                let decision: String
+                if proof.isEmpty {
+                    decision = "No direction was recorded."
+                } else if !attributed {
+                    decision = "The key attempts could not be matched to the expected decision sources."
+                } else {
+                    let opening =
+                        live
+                        ? "Luna proposed the first key from four permitted directions."
+                        : "The mock supplied the fixed opening key."
+                    decision =
+                        opening
+                        + (proof.count > 1
+                            ? " Local tracking supplied the other \(proof.count - 1)." : "")
+                }
+                let evidence = [
+                    "kind": live ? "hybrid" : "tracking",
+                    "decision": decision,
+                    "limits":
+                        "The test supplied the URL, disabled site recording, scrolled to the game and blocked uploads. "
+                        + (live
+                            ? "Only the opening direction could use a planner." : "No planner was used.")
+                        + " Individual hits were not graded.",
+                    "result": passed
+                        ? "Orbit verified \(count) key presses. The final visible score was \(points)."
+                        : "The run did not pass all input and score checks.",
+                ]
                 let info: [String: Any] = [
                     "title": "Private direction exercise", "site": "acelisweaven.github.io",
-                    "model": live ? "GPT-6 Luna start · Local tracking" : "Local rehearsal",
+                    "model": live ? "GPT-6 Luna · start only" : "Offline mock",
                     "goal": live
                         ? "Play Arrow Hero" : "Rehearse direction tracking on the practice page.",
                     "ended": Date().timeIntervalSince1970, "passed": passed,
                     "autonomousDirections": true,
+                    "evidence": evidence,
                 ]
                 try JSONSerialization.data(withJSONObject: info).write(
                     to: folder.appending(path: "take.json"))

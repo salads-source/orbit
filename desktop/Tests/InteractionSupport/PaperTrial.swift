@@ -6,7 +6,7 @@
     @testable import OrbitUI
 
     /// One Live session in a clean profile. Commands and reviewed grants
-    /// come from the test. The model chooses a passage and answers a follow-up.
+    /// come from the test. Two responses are evaluated, a venue and a passage.
     /// No harness action adapts to the model response or retries a failure.
     @MainActor public final class PaperTrial {
         public struct Result {
@@ -45,6 +45,8 @@
         private var camera: PaperTrialCamera?
         private var liveID: UUID?
         private var calls = 0, tokens = 0, actions = 0
+        // Counts independently checked results, not merely approved or billed calls.
+        private var verifiedReplies = 0
         private var cost = 0.0
         private var approvals = 0
         private let failure = UserIssue("A native checkpoint did not match the fixture.")
@@ -86,7 +88,9 @@
                 try await audio()
                 try await fileRecovery()
                 try check()
-                guard calls == 2, approvals == 2, tokens > 0, cost > 0, cost <= 0.01024 else {
+                guard calls == 2, approvals == 2, verifiedReplies == 2,
+                    tokens > 0, cost > 0, cost <= 0.01024
+                else {
                     throw failure
                 }
                 if session.simulated {
@@ -102,10 +106,11 @@
                     !studio.liveFiles.visible, studio.pendingRemote == nil
                 else { throw failure }
                 try await event("stop", "Live permissions ended")
-                try camera?.finish(true)
+                try camera?.finish(true, verifiedReplies: verifiedReplies)
                 let elapsed = session.started.duration(to: .now).components
                 let result = Result(
-                    calls: calls, tokens: tokens, events: actions, cost: cost,
+                    calls: calls, tokens: session.simulated ? 0 : tokens, events: actions,
+                    cost: session.simulated ? 0 : cost,
                     seconds: Double(elapsed.seconds) + Double(elapsed.attoseconds) * 1e-18)
                 await session.close()
                 return result
@@ -113,10 +118,8 @@
                 if session.simulated {
                     print("Synthetic desktop trial error during \(session.stage): \(error)")
                 }
-                trace(
-                    "failed_stage=\(session.stage) known_calls=\(calls) tokens=\(tokens) cost=\(cost) approvals=\(approvals)"
-                )
-                try? camera?.finish(false)
+                trace("failed_stage=\(session.stage) \(usage) approvals=\(approvals)")
+                try? camera?.finish(false, verifiedReplies: verifiedReplies)
                 await session.close()
                 throw failure
             }
@@ -160,6 +163,12 @@
             FileHandle.standardError.write(Data(("ORBIT_PAPER " + line + "\n").utf8))
         }
 
+        private var usage: String {
+            session.simulated
+                ? "synthetic_replies=\(calls) remote_calls=0 cost=0"
+                : "known_calls=\(calls) tokens=\(tokens) cost=\(cost)"
+        }
+
         private func document() async throws {
             let file = sample.title + ".pdf"
             let url = folder.appending(path: file)
@@ -197,7 +206,9 @@
                 reply.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
                     .caseInsensitiveCompare(sample.venue) == .orderedSame
             else { throw failure }
-            try await event("read", "Venue answer checked")
+            let responder = session.simulated ? "Mock" : "Luna"
+            try await event("read", "\(responder) · venue answer checked")
+            verifiedReplies += 1
             try await submit("Highlight \(selection).", "passage")
             try await approve(.passage, query: selection, evidence: permitted)
             guard let marked = reader.marked, reader.unsaved, reader.markCount == 1,
@@ -210,7 +221,8 @@
                 Self.spaces(found).contains(sample.sentence),
                 try Data(contentsOf: url) == input
             else { throw failure }
-            try await event("highlight", "Deadline quote verified")
+            try await event("highlight", "\(responder) · deadline quote checked")
+            verifiedReplies += 1
             try await submit("Save a highlighted copy", "copy")
             let output = folder.appending(path: "Review.pdf")
             guard reader.canSave(studio), !FileManager.default.fileExists(atPath: output.path) else {
@@ -253,7 +265,7 @@
             calls = reader.spentCalls
             tokens = reader.spentTokens
             cost = reader.spentUSD
-            trace("calls=\(calls) tokens=\(tokens) cost=\(cost) screenshots=0")
+            trace("\(usage) screenshots=0")
         }
 
         private func audio() async throws {

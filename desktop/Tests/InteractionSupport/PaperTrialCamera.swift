@@ -135,16 +135,30 @@
             try await Task.sleep(for: .milliseconds(hold))
         }
 
-        func finish(_ passed: Bool) throws {
+        func finish(_ passed: Bool, verifiedReplies: Int) throws {
             defer { holder.contentView = nil; holder.close() }
-            guard count > 0 else { throw issue }
+            guard count > 0, (0...2).contains(verifiedReplies), !passed || verifiedReplies == 2
+            else { throw issue }
+            let responder = live ? "Luna" : "The offline transport"
+            let decision: String
+            switch verifiedReplies {
+            case 0:
+                decision = "No \(live ? "model" : "synthetic") response passed its independent checks."
+            case 1:
+                decision = "\(responder) supplied a verified venue answer. No passage was verified."
+            default:
+                decision =
+                    "\(responder) supplied the verified venue answer and the passage for the highlight."
+            }
             let notes: [String: String] = [
                 "kind": live ? "mixed" : "script",
-                "decision": live
-                    ? "Luna answered a question and selected an exact passage from approved synthetic page text. Local tools handled navigation, file work and playback."
-                    : "An offline transport supplied two synthetic replies. The app handled the local tools.",
+                "decision": decision,
                 "limits":
-                    "The harness supplied each instruction and each approval. These are real offscreen Mac views, a rendered PDFKit page and silent test audio. No microphone, personal desktop or signed-in app. Readable holds are deliberate.",
+                    "The harness supplied each instruction and approval. Local tools handle navigation, file work and muted playback. "
+                    + (live
+                        ? "Only approved synthetic page text was eligible for model review."
+                        : "The test scripted both expected replies. No remote planner ran.")
+                    + " Offscreen Mac views include deliberate reading holds.",
                 "result": passed
                     ? "The exported highlight was checked against the delivery sentence. The original stayed unchanged, playback advanced and paused, a temporary file moved and undo restored it in the same Live session."
                     : "The walkthrough stopped before all independent checks passed.",

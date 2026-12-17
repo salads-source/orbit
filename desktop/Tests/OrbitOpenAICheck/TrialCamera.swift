@@ -70,6 +70,41 @@ struct TrialCamera {
             if site.name != "hours" { throw OrbitOpenAICheck.Failure.evidence }
             return
         }
+        let events = try Data(contentsOf: dir.appendingPathComponent("events.jsonl"))
+        let attempts = try TrialAttribution(events: events, live: live)
+        guard !passed || attempts.count == (live ? site.entry.maxActions : 0) else {
+            throw OrbitOpenAICheck.Failure.evidence
+        }
+        let limits: String
+        if !live {
+            limits = "The offline mock was allowed to inspect text only."
+        } else if site.entry.readOnly {
+            limits = "The harness supplied the public URL and a read-only question."
+        } else if site.fixture == nil {
+            limits =
+                "The harness supplied the public URL and allowed only the expected controls and values."
+                + (site.name == "form" ? " Either edit could go first." : " The action order was fixed.")
+        } else {
+            limits =
+                "The harness allowed all visible choices in this synthetic exercise, including incorrect ones."
+                + (site.entry.permits.contains { $0.verb == "type" }
+                    ? " Text input was limited to the supplied value." : "")
+        }
+        let evidence = [
+            "kind": live
+                ? (site.fixture == nil || attempts.ordered > 0 ? "restricted" : "model") : "script",
+            "decision": live
+                ? attempts.proposals
+                : "The script requested a read-only inspection with the offline mock.",
+            "limits": limits
+                + (live && site.entry.followup != nil
+                    ? " The test included a scripted follow-up question." : ""),
+            "result": passed
+                ? (live
+                    ? "The recorded run passed its independent task checks."
+                    : "The offline page inspection passed. No edits were tested.")
+                : "The run ended without verifying the entire task.",
+        ]
         let titles = [
             "python": "Explore the Python tutorial", "shelf": "Find a bookshelf",
             "proofs": "Choose the recommended paper", "shelves": "File an archive",
@@ -86,6 +121,7 @@ struct TrialCamera {
                 ? (URL(string: site.origin)?.host() ?? "Public site") : "Local fixture",
             "goal": live ? site.entry.goal : "Read the visible text",
             "model": live ? "GPT-6 Luna" : "Offline rehearsal",
+            "evidence": evidence,
             "ended": Date().timeIntervalSince1970, "passed": passed,
         ]
         try JSONSerialization.data(withJSONObject: result).write(

@@ -121,6 +121,7 @@ extension GeneralCheck {
                 Self.matches(prompt, view: task.preview, origin: origin),
                 site.isRunning, live != mock.isRunning
             else { throw Failure.approval }
+            if live { try TrialAttribution.requirePlanner(prompt.proposedBy) }
             prior = usage
             nonces.insert(prompt.nonce)
             approvals.append(prompt.verb.rawValue)

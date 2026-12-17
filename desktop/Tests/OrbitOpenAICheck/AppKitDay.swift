@@ -261,6 +261,7 @@ import OrbitIPC
             guard index < stop, approvals.count == index, permitted == nil,
                 task.state == .waitingForUser, gate.active, let review = task.confirmation
             else { throw Failure.approval }
+            if live { try TrialAttribution.requirePlanner(review.proposedBy) }
             let verb = desk.steps[index]
             let value = verb == .type ? desk.fieldValue : nil
             let control = try actual.reviewed(review, verb: verb, value: value)

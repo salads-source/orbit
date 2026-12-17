@@ -283,6 +283,7 @@ import OrbitIPC
                 record.rejected = true
                 return task
             }
+            try TrialAttribution.requirePlanner(prompt.proposedBy)
             if record.first == nil { record.first = page }
             record.last = page
             record.lastCalls = calls

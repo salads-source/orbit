@@ -134,6 +134,8 @@ extension OrbitOpenAICheck {
                     }
                     throw Failure.approval
                 }
+                // Both runs use the OpenAI adapter. The rehearsal substitutes a local transport.
+                try TrialAttribution.requirePlanner(review.proposedBy)
                 nonces.insert(review.nonce)
                 try await client.approve(id: id, nonce: review.nonce, allow: true)
             }

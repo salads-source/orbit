@@ -136,21 +136,18 @@
             try snapshot()
         }
 
-        private func evidence(_ passed: Bool) -> [String: String] {
+        private func evidence(_ passed: Bool, attempts: TrialAttribution) -> [String: String] {
             let decision: String
             if live {
-                decision =
-                    "Luna received one stock request and filtered AppKit labels. It chose each action, target and value."
-            } else if ProcessInfo.processInfo.environment["ORBIT_NATIVE_REPEAT_CHECK"] == "1" {
-                decision =
-                    "A test script requested the same save twice to check that an unchanged view stops the run."
+                decision = attempts.proposals
             } else {
-                decision =
-                    "A test script rehearsed a wrong draft and shuffled commands with the offline mock."
+                decision = attempts.scripted
             }
             let limits =
-                "The test used a hidden AppKit window with randomized inventory and no external services for orders. "
-                + "The harness approved clicks and short text on its own controls only."
+                "One hidden AppKit inventory with randomized records. The harness allowed clicks and short text on its own controls only. "
+                + (live
+                    ? "The test set one goal. It did not require a specific input order or approve only correct values."
+                    : "The script supplied each instruction, including deliberate mistakes. No remote planner ran.")
             let result: String
             if passed {
                 result =
@@ -161,17 +158,27 @@
                 result = "The run ended without verifying a matching saved draft."
             }
             return [
-                "kind": live ? "model" : "script", "decision": decision, "limits": limits,
+                "kind": live ? (attempts.ordered > 0 ? "restricted" : "model") : "script",
+                "decision": decision, "limits": limits,
                 "result": result,
             ]
         }
 
         func finish(passed: Bool) throws {
-            guard count > 0, count == fixture.writes.count + 1 else { throw Failure.evidence }
+            let attempts = try TrialAttribution(events: events, live: live)
+            guard count > 0, count == fixture.writes.count + 1,
+                attempts.count == fixture.writes.count, !passed || attempts.count > 0
+            else { throw Failure.evidence }
+            let offlineGoal =
+                ProcessInfo.processInfo.environment["ORBIT_NATIVE_REPEAT_CHECK"] == "1"
+                ? "Rehearse two scripted save requests on an unchanged draft."
+                : "Rehearse a scripted correction and local save with separate mock commands."
             let info: [String: Any] = [
                 "title": "Prepare a library restock draft", "site": "Local fixture",
-                "model": live ? "GPT-6 Luna" : "Mock · Offline", "goal": fixture.goal,
-                "native": true, "ended": timestamp, "passed": passed, "evidence": evidence(passed),
+                "model": live ? "GPT-6 Luna" : "Mock · Offline",
+                "goal": live ? fixture.goal : offlineGoal,
+                "native": true, "ended": timestamp, "passed": passed,
+                "evidence": evidence(passed, attempts: attempts),
             ]
             try frames.write(to: stage.appending(path: "frames.jsonl"), options: [.withoutOverwriting])
             try events.write(to: stage.appending(path: "events.jsonl"), options: [.withoutOverwriting])

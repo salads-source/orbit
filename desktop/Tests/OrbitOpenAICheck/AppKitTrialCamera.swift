@@ -87,10 +87,27 @@ import OrbitIPC
     }
 
     func finish(passed: Bool) throws {
+        let attempts = try TrialAttribution(events: events, live: live)
+        guard attempts.count == fixture.writes.count, count == attempts.count + 1,
+            !passed || attempts.count == fixture.steps.count
+        else { throw Failure.evidence }
+        let evidence = [
+            "kind": live ? "restricted" : "script",
+            "decision": live ? attempts.proposals : attempts.scripted,
+            "limits": "The test required the exact pickup code, then Show times, then a slot. "
+                + (live ? "Any of the five slots could be selected." : "The script supplied the slot.")
+                + " Only offscreen AppKit controls were used. No booking was made.",
+            "result": passed
+                ? "The fixture confirmed the requested code and matching available slot."
+                : "The test stopped without verifying the whole pickup task.",
+        ]
         let info: [String: Any] = [
             "title": "Choose an available pickup time", "site": "Local fixture",
             "model": live ? "GPT-6 Luna" : "Mock · Offline",
-            "goal": fixture.goal(live: true), "native": true,
+            "goal": live
+                ? fixture.goal(live: true)
+                : "Rehearse the code, lookup and exact slot with three scripted commands.",
+            "native": true, "evidence": evidence,
             "ended": Date().timeIntervalSince1970, "passed": passed,
         ]
         try frames.write(to: folder.appending(path: "frames.jsonl"))

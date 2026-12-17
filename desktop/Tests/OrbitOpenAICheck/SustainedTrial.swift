@@ -305,6 +305,7 @@ extension SustainedTrial {
                 prompt.description
                     == "\(operation) → \(tab.target) · \(tab.origin) · \(role) “\(text)” (\(element))"
             else { throw Failure.approval }
+            if live { try TrialAttribution.requirePlanner(prompt.proposedBy) }
             previous = usage
             writes.append(prompt.verb)
             try check(starting: true)

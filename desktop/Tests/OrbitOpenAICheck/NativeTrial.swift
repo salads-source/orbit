@@ -220,6 +220,7 @@ import OrbitIPC
                     term: term, expected: steps[writes.count - start]),
                 nonces.insert(review.nonce).inserted
             else { throw Failure.approval }
+            if live { try TrialAttribution.requirePlanner(review.proposedBy) }
             pending = permit
             try check(starting: true)
             gate.permitOneAction(review)
