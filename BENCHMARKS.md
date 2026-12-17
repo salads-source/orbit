@@ -1,5 +1,20 @@
 # Measured local performance
 
+## Orbit 0.1.11 · Native targeting checks
+
+18 December 2026 in Singapore. The environment is the same Apple Silicon Mac as the results below. These are wall times for individual test runs. They do not measure production model latency.
+
+| Check | Result | Measurement boundary |
+| --- | --- | --- |
+| Resolve running fixture by name | 1 pass in 0.007 s | XCTest matched both names against a running process. No window access or launch. |
+| AppKit controls | 3 passes in 0.71 s | Private test pipe, approved fixture inputs, mock planner, both modes and stale approval. |
+| Public name discovery | 4 passes in 1.36 s | Live public name lookup, no model calls. |
+| Destination review | 45 passes in 1.620 s | Swift routing, Live handoff and simulated final transcripts. No real audio. |
+| Public Arrow Hero practice | 9 verified directions in a 17.630 s test | Simulated transcript, public name lookup, isolated browser, local visual tracking and return to listening. Zero model calls. |
+| Idle window | 120.249 s | Real timeout with two in-process AppKit windows. No extra observation or input during the wait. A late turn was rejected. |
+
+The user’s Mango search was manual. The failed Orbit command selected Terminal. Neither the manual result nor these timing checks establish that a live model drove a separate Mac app through Accessibility. The [Mac walkthrough](docs/DESKTOP.md#verification-and-troubleshooting) describes the required evidence.
+
 ## Orbit 0.1.10 · Decision sources and desktop sessions
 
 18 December 2026 in Singapore. Apple M5 Pro, macOS 26.6.2 arm64, Python 3.12.14, Playwright 1.66.0. [Live samples](benchmarks/results/v0110-live.json) include the reported usage and the earlier missing cost estimate. [Local samples](benchmarks/results/v0110-macos-arm64.json) were measured separately. The [recording guide](docs/TRIAL_VIDEO.md) identifies the controller for each clip.

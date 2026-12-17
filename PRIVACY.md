@@ -4,6 +4,12 @@ Orbit starts in dry-run with the offline **Mock** provider, local-only model acc
 
 ## Automatic scope
 
+While the Automatic command bar is visible, a local hint identifies the front app for unnamed commands. A change of front app during typing requires a fresh send for that kind of request. The hint uses app metadata only. Automatic and Live front-window preview reject [known terminal bundle identifiers](desktop/Sources/OrbitUI/AutomaticAppPolicy.swift) before window lookup. Embedded shells and unlisted terminal apps can escape that check. Exclude their host apps in Privacy. Explicit manual app selection has its own permissions.
+
+In Background mode, an instruction naming a running app outside the normal Applications folders can use a single exact match. Orbit checks local process metadata, resolves an opaque window reference and asks you to confirm that running copy. A temporary local digest of the window title, document reference and identifier helps catch changes during review. Orbit checks the process again after approval and compares the digest before reading controls. If the app disappears it won’t start a replacement.
+
+A filtered native view with no readable text, usable controls or usable image stops before a new model plan. A wholly redacted instruction requires a new request. Native text questions require a readable local source even if an image is available. This guard cannot detect every sensitive or irrelevant view. An explicit local command, a reviewed launch or an authorised workflow can still run without a new model plan.
+
 **Live is opt-in.** Text works with listening off. Live turns off both cloud transcription and Apple network recognition. You can remember local startup choices, including whether to listen, preview the front window or allow public name lookup. Consent to send filtered text to a model is session-specific. A lookup can disclose the public name to the search service even if no model is involved.
 
 The optional front-window preview displays a local, filtered sample of an eligible application. Browser windows are excluded. An additional choice enables images. An old sample clears after four seconds without a refresh. This preview cannot grant input access or become a model's live video feed. **What Orbit sees** on a task shows that task's filtered data. Verify the target and sharing choices there before authorising remote work.

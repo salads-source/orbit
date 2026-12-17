@@ -69,6 +69,14 @@ After a successful text-only native turn the original task can wait without poll
 
 ## Command bar and agents
 
+**Choosing another app.** You can stay in your current app and name a different one in your instruction. Start with “In” and the app name. If you leave the name out, check the front-app hint or the current conversation before submitting. **Requested** shows the destination in your draft. **Review** shows the app Orbit resolved. A request does not grant access.
+
+![An unsent synthetic draft showing the requested application](images/automatic-named.png)
+
+In Background, Orbit checks installed applications first. If you explicitly name an already-open app in another folder, include an instruction and confirm the matching copy. A single standard window can qualify when an inactive application has no focused window. Orbit checks the process and the window’s document identity. If it can’t determine the target, use the target menu to choose it. A known terminal emulator requires explicit selection even if you have previously allowed Accessibility.
+
+In Live, a follow-up can stay with its existing window. Saying “type this window into Search” leaves the words to enter intact. To change the destination deliberately, say “In this window” before your instruction.
+
 | Control | Effect |
 | --- | --- |
 | Control–Option–Space | Show the floating bar on the display containing the pointer. Drag its header to reposition it. |
@@ -211,11 +219,14 @@ Run the following manual checks on a Mac when you want to verify capabilities ga
 
 **Read-only check in the running app.** Open `build/OrbitFixture.app`. In a new command, use the target menu’s **Choose application…** to select OrbitFixture and its **Orbit Fixture** window. In the hand menu, choose **Preview target with offline mock**. In **What Orbit sees**, look for **Search** and **Run search** and confirm the password value is absent. This checks a real window with a local preview. It does not test model planning, typing or clicking. Leave the installed Orbit app running throughout.
 
-**Background check with your own planner.** Build just the fixture with `make fixture-desktop` if needed. Open `build/OrbitFixture.app` and leave its search blank. Start a fresh **Background** command with **Automatic** while this window is in front. For a cloud planner, check the destination and sharing settings first. Requests may incur charges.
+**Background check with your own planner.** Start with a fresh test window. Quit a previously used fixture first, run `make fixture-desktop` if needed and launch it with `open -g build/OrbitFixture.app`. Leave it untouched in the background. Keep working in another app. Use a new Orbit command with **Automatic** and **Background**. No Chrome extension is needed. Check provider and privacy settings before using a cloud planner. Requests may incur charges.
 
-- Say or type “Type Mango into Search, then click Run search.” Use a new term for each run. Check that Orbit picked OrbitFixture before approving anything.
-- Once the window is selected, switch to another app before approving the edit and button press. Do not interact with the fixture during the run. If the target becomes uncertain, stop and inspect it.
-- Compare the action history with the result in the fixture. Look for **Results for Mango** and **Button · In background**. The fixture checks only its own app and key-window state when the action fires. **Field** means the text field submitted the search. **In front** and **Focus uncertain** do not verify a background click. A single reading cannot establish who initiated the action or whether focus stayed away for the entire task.
+- Say or type “In Orbit Fixture, type Cedar into Search then click Run search.” Change the term on each run. An unnamed command would target the current app or an existing conversation.
+- Check the open-app review for **OrbitFixture** (`org.orbit.fixture`). Approve only the expected edit and button press. Keep the fixture in the background until Orbit stops. Do not finish the search yourself if it fails.
+- In **Inspect agent**, check the target, decision source and action history for **type · VERIFIED** and **click · VERIFIED**. Look for **Results for Cedar** and **Button · In background · No prior focus** in the fixture. A model trial also requires evidence of a model decision. A provider name by itself is insufficient.
+- **Field** means the field submitted the search. **In front**, **Focus uncertain** or **Had focus earlier** cannot prove a fully background run. The status freezes at submission and uses only this fixture’s activation and key-window callbacks since launch. It cannot identify the caller or detect a later switch. Treat a manually completed search as a fixture check only.
+
+For a developer check of the running fixture’s identity alone, run `desktop/scripts/swift.sh test -Xswiftc -DORBIT_OPEN_APP_CHECK --filter testRunningFixtureResolvesByNameWithoutWindowAccess`. This does not read the window or test input.
 
 ### Additional checks
 

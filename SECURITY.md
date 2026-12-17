@@ -23,6 +23,10 @@ OpenAI dictation has a separate Keychain entry and single-session opt-in. The na
 
 ## Command authority
 
+Automatic checks the front application locally. Known terminal emulators require manual selection. A name typed or spoken by the user can resolve to one already-running app outside standard installation folders. That fallback applies only in Background for a direct, named instruction. It requires its own review even with Live sharing enabled. It cannot launch a replacement, accept a model-generated name or fall back to the current window. An app name or bundle identifier alone does not authenticate its publisher. Only approve software you recognise.
+
+When an inactive named app has no focused window, Orbit accepts one stable, non-minimised standard window. It refuses a second candidate or ambiguous window state. A changed process, app path or reviewed document invalidates the running-app selection. Applications can present identical Accessibility metadata for different content, so review the actual target before approving a mutation.
+
 - Live controls attach to a session identity. Local speech is optional, and a final transcript can request work. Speech recognition does not authenticate the speaker. Use text in shared spaces. An interrupt or end-of-session event invalidates pending input for that session. Double Escape is the independent emergency stop.
 - A recent app launch may pin a window for the next instruction. The reference cannot grant permission. A verified text-only native turn may keep its own existing authority while idle for up to two minutes. Reuse requires a fresh check of the pinned identity, window version and remaining grant. A no-input read ends that turn. A stale follow-up must not retarget a newly focused application.
 - A proposed PDF quote must match the reviewed source uniquely, fit on one physical page and still be present when selected. A separate local export creates a copy. Treat printed text, search results, audio transcripts and suggested filenames as untrusted.

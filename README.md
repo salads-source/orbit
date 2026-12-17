@@ -2,11 +2,13 @@
 
 A native keyboard and voice assistant for macOS. Press Control–Option–Space and tell Orbit what you want to do. You can name a website, work in an app, ask about the front window, or find a file in a folder you choose. Once a step starts, its target stays fixed when you switch away. SwiftUI and AppKit own the command bar, voice controls and emergency stop. The local Python engine authorises and verifies one action at a time.
 
-**Local developer preview · 0.1.10.** Choose **Live** for consecutive commands or **Dry run** to preview a proposed action. Live can stay available between instructions. Changing another app normally requires review. See [test evidence and limitations](IMPLEMENTATION_STATUS.md) before enabling external apps and providers.
+**Local developer preview · 0.1.11.** Choose **Live** for consecutive commands or **Dry run** to preview a proposed action. Live can stay available between instructions. Changing another app normally requires review. See [test evidence and limitations](IMPLEMENTATION_STATUS.md) before enabling external apps and providers.
 
 <img src="docs/images/automatic.png" alt="Orbit’s floating bar with Automatic targeting, voice controls and Dry run" width="646">
 
 ## Quick start
+
+To act in a different Mac app, name it in the command. For example, with an existing TextEdit window, try `In TextEdit, read the first line`. In **Automatic**, unnamed commands normally use the front app shown in the bar. Check the destination before sharing. See the [background Mac test](docs/DESKTOP.md#verification-and-troubleshooting) for a private synthetic alternative.
 
 On Apple Silicon, use macOS 14 or later, full Xcode with a Swift 6 toolchain, [uv](https://docs.astral.sh/uv/), Node.js 24 and npm. The development machine used macOS 26.6, Xcode 27.2 and Python 3.12. The deployment target is macOS 14. Testing on older macOS versions is still needed. For the assigned-tab integration, use Google Chrome 125 or later.
 
@@ -111,7 +113,7 @@ For a simple browsing command, try `Click Next page until you see “Release not
 
 For a read-only trial with a configured model, try `Read this page and summarise it in one sentence. Do not click anything.` In **Agents → Activity**, look for **Model response** and **Read the result**. The read checks that the permitted source stayed the same. Review the answer against **What Orbit sees**. A remote model may charge for the request.
 
-**Orbit 0.1.10 ships extension 0.1.6.** If Chrome shows an older version, choose **Chrome → Update registration** in Orbit. Then click the reload arrow on the existing **Orbit · Assigned tabs** entry at `chrome://extensions` once and verify the version. No extension is required for fresh private websites.
+**Orbit 0.1.11 ships extension 0.1.6.** If Chrome shows an older version, choose **Chrome → Update registration** in Orbit. Then click the reload arrow on the existing **Orbit · Assigned tabs** entry at `chrome://extensions` once and verify the version. No extension is required for fresh private websites.
 
 [Browser setup, troubleshooting and demonstration recording](docs/BROWSER.md) cover host registration, temporary profiles, popup restrictions and real browser tests.
 
