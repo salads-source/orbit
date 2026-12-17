@@ -41,7 +41,7 @@
         private let desk = AppKitFreeDesk()
         private var camera: AppKitFreeCamera?
         private let target = FixtureChannel.target
-        private var consent: LunaConsent?
+        private let consent: LunaConsent?
         private var policySettings = Preferences()
         private var stage = Stage.inspect
         private var gate: NativeGate?
@@ -60,7 +60,10 @@
             }
         }
 
-        init(live: Bool) { self.live = live }
+        init(consent: LunaConsent?) {
+            self.consent = consent
+            self.live = consent != nil
+        }
 
         private func trace(_ metrics: String) {
             FileHandle.standardError.write(Data((metricPrefix + " " + metrics + "\n").utf8))
@@ -145,9 +148,10 @@
         }
 
         private func approvedProvider() async throws -> Provider {
-            guard live else { throw Failure.settings }
-            let grant = try LunaConsent.load(.nativeFixture)
-            consent = grant
+            guard let grant = consent,
+                grant.settings.activeProfile.model == OrbitOpenAICheck.luna
+            else { throw Failure.settings }
+            try grant.revalidate(for: target)
             policySettings = grant.settings
             var provider = try await OrbitOpenAICheck.approvedProfile(for: target, consent: grant)
             let endpoint = "https://api.openai.com/v1"

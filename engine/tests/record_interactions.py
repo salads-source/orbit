@@ -26,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from orbit.agent import service  # noqa: E402
 from orbit.browser import PlaywrightBackend  # noqa: E402
-from orbit.contracts import Action, RawView, Receipt  # noqa: E402
+from orbit.contracts import Action, RawView, Receipt, TargetLost  # noqa: E402
 from orbit.main import main  # noqa: E402
 
 STATIC = {
@@ -56,7 +56,7 @@ def allowed(url: str) -> bool:
     )
 
 
-def take_directory(folder: Path, url: str) -> Path | None:
+def take_directory(folder: Path, url: str) -> tuple[Path, bool] | None:
     if not allowed(url):
         return None
     ticket = json.loads((folder / "current.json").read_bytes())
@@ -65,7 +65,10 @@ def take_directory(folder: Path, url: str) -> Path | None:
     path = folder / ticket["name"]
     if path.resolve() != path or not path.is_dir():
         raise ValueError("Wrong capture directory")
-    return path
+    scope = ticket.get("scope", "site")
+    if scope not in ("site", "document"):
+        raise ValueError("Unknown capture scope")
+    return path, scope == "document"
 
 
 def append(path: Path, **entry: object) -> None:
@@ -78,6 +81,7 @@ class TrialPage(PlaywrightBackend):
 
     take: Path | None = None
     capture_base: Path | None = None
+    pinned_document: tuple[str, bytes] | None = None
     started = 0.0
     count = 0
     size = 0
@@ -85,12 +89,26 @@ class TrialPage(PlaywrightBackend):
     sampler: asyncio.Task[None] | None = None
     rectangles: dict[str, dict[str, Any]]
 
+    def _validate_document(self) -> None:
+        if self.pinned_document and (
+            not self._page or self._page.url != self._url or self._document != self.pinned_document
+        ):
+            self._invalidate("The recorded exercise changed documents.")
+            self._check()
+
+    async def _frame(self) -> str:
+        # The backend samples the CDP loader again immediately before input.
+        frame = await super()._frame()
+        self._validate_document()
+        return frame
+
     async def sample(self) -> None:
         if not self.take or not self._page or not self._cdp:
             return
         url = self._page.url
         if not self._allowed(url) or self._lost or self._closed:
             return
+        self._validate_document()
         frame = await self._cdp.send(
             "Page.captureScreenshot",
             {"format": "jpeg", "quality": 92, "captureBeyondViewport": False},
@@ -110,13 +128,30 @@ class TrialPage(PlaywrightBackend):
         append(self.take / "frames.jsonl", time=now, file=name)
 
     async def capture(self) -> None:
-        while time() - self.started < 180 and self.size < 48_000_000 and not self._closed:
+        while (
+            time() - self.started < 180
+            and self.size < 48_000_000
+            and not self._closed
+            and not self._lost
+        ):
             await asyncio.sleep(0.12)
-            with suppress(Error, TimeoutError):
+            with suppress(Error, TimeoutError, TargetLost):
                 await asyncio.wait_for(self.sample(), 1.5)
 
     def recording_directory(self) -> Path | None:
-        return take_directory(self.capture_base or Path.cwd().parent / "film", self._url)
+        grant = take_directory(self.capture_base or Path.cwd().parent / "film", self._url)
+        if not grant:
+            return None
+        directory, pin = grant
+        if pin:
+            # Check the first committed URL before releasing even the initial
+            # observation to the planner. A same-origin redirect is not enough.
+            if not self._document or self._document[1] != sha256(self._url.encode()).digest():
+                self._invalidate("The recorded exercise was redirected.")
+                self._check()
+            self.pinned_document = self._document
+            self._validate_document()
+        return directory
 
     async def observe(self) -> RawView:
         raw = await super().observe()
@@ -132,6 +167,7 @@ class TrialPage(PlaywrightBackend):
         return raw
 
     def record_dispatch(self, action: Action) -> None:
+        self._validate_document()
         if self.take and action.action in {"click", "press", "type", "select"}:
             candidate = self.take / "permit.json"
             meta = json.loads(candidate.read_bytes())
@@ -164,7 +200,7 @@ class TrialPage(PlaywrightBackend):
         if sampler:
             sampler.cancel()
             await asyncio.gather(sampler, return_exceptions=True)
-            with suppress(Error, TimeoutError, OSError):
+            with suppress(Error, TimeoutError, OSError, TargetLost):
                 await asyncio.wait_for(self.sample(), 1)
         await super().close()
 

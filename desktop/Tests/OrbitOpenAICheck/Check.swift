@@ -29,6 +29,13 @@ enum OrbitOpenAICheck {
 
     static func main() async {
         do {
+            // The native and outcome checks return early. Retain the observed
+            // task totals on failure as well, without logging prompts or keys.
+            defer {
+                if let summary = usage.summary {
+                    FileHandle.standardError.write(Data((summary + "\n").utf8))
+                }
+            }
             let args = Array(CommandLine.arguments.dropFirst())
             #if DEBUG && ORBIT_OFFICE_TRIAL && ORBIT_PUBLIC_DAY
                 if args == ["--check-timebox"] {
@@ -62,7 +69,7 @@ enum OrbitOpenAICheck {
                     return
                 }
                 if args == ["--check-appkit-free"] {
-                    try await AppKitFree(live: false).run()
+                    try await AppKitFree(consent: nil).run()
                     return
                 }
                 if args == ["--check-direction-page"] {
@@ -99,11 +106,6 @@ enum OrbitOpenAICheck {
                     return
                 }
             #endif
-            defer {
-                if let summary = usage.summary {
-                    FileHandle.standardError.write(Data((summary + "\n").utf8))
-                }
-            }
             if args == [liveSuite] || args == [activeChecks] {
                 // Each independent check reserves its own final call. Bounded
                 // all-in totals in US cents are 4 + 1 + 3 + 2. No paid retry.

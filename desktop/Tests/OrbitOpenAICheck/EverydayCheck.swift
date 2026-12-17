@@ -23,7 +23,7 @@
             let native = try LunaConsent.load(.nativeFixture)
             guard web.settings == native.settings,
                 native.settings.activeProfile.model == OrbitOpenAICheck.luna,
-                list.entry.url == PracticeList.url, list.entry.permits.isEmpty,
+                list.entry.url == PracticeList.url, list.entry.permits.isEmpty, list.listOutcome != nil,
                 list.fixture == nil, list.entry.followup == nil, try list.entry.routed()
             else { throw Failure.settings }
             trace("stage=credential outcomes=true before_requests=true")
@@ -33,14 +33,14 @@
             var passed = 0
             do {
                 try await InteractionTrial(
-                    live: true, video: true, publicOnly: true, standalone: [list]
+                    live: true, video: true, publicOnly: true, standalone: [list], consent: web
                 ).run()
                 passed += 1
             } catch Failure.evidence { trace("list=unverified") }
             try native.revalidate(for: FixtureChannel.target)
             trace("stage=inventory cap_milli_usd=18")
             do {
-                try await AppKitFree(live: true).run()
+                try await AppKitFree(consent: native).run()
                 passed += 1
             } catch Failure.evidence { trace("inventory=unverified") }
             trace("outcomes=\(passed)/2")
@@ -61,7 +61,7 @@
             var verified = 0
             trace("stage=inventory cap_milli_usd=18")
             do {
-                try await AppKitFree(live: true).run()
+                try await AppKitFree(consent: native).run()
                 verified += 1
             } catch Failure.evidence { trace("inventory=unverified") }
             try files.revalidate(for: "files")
@@ -153,8 +153,9 @@
             try publicWeb.revalidate(for: cases[0].origin)
             trace("stage=public cap_milli_usd=24")
             do {
-                try await InteractionTrial(live: true, video: true, publicOnly: true, standalone: cases)
-                    .run()
+                try await InteractionTrial(
+                    live: true, video: true, publicOnly: true, standalone: cases, consent: publicWeb
+                ).run()
                 passed += 1
             } catch Failure.evidence { trace("public=unverified") }
             try publicWeb.revalidate(for: cases[0].origin)

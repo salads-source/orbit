@@ -48,22 +48,22 @@ struct TrialCamera {
         let dir = base.appendingPathComponent(site.name)
         try FileManager.default.createDirectory(
             at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        let scope = ["name": site.name, "url": site.entry.url]
+        let scope = [
+            "name": site.name, "url": site.entry.url,
+            "scope": site.listOutcome == nil ? "site" : "document",
+        ]
         try JSONEncoder().encode(scope).write(
             to: base.appendingPathComponent("current.json"), options: .atomic)
         try Data().write(to: dir.appendingPathComponent("events.jsonl"))
     }
 
-    func action(_ site: InteractionSite, _ permit: InteractionPermit, source: DecisionSource?) throws {
-        var event = ["verb": permit.verb, "label": permit.text]
-        event["source"] = source?.rawValue
-        event["value"] = permit.value
+    func action(_ site: InteractionSite, _ event: InteractionDispatch) throws {
         try JSONEncoder().encode(event).write(
             to: base.appendingPathComponent(site.name).appendingPathComponent("permit.json"),
             options: .atomic)
     }
 
-    func finish(_ site: InteractionSite, passed: Bool) throws {
+    func finish(_ site: InteractionSite, passed: Bool, approvals: [InteractionDispatch]) throws {
         let dir = base.appendingPathComponent(site.name)
         guard FileManager.default.fileExists(atPath: dir.appendingPathComponent("frames.jsonl").path)
         else {
@@ -72,7 +72,9 @@ struct TrialCamera {
         }
         let events = try Data(contentsOf: dir.appendingPathComponent("events.jsonl"))
         let attempts = try TrialAttribution(events: events, live: live)
-        guard !passed || (live ? site.validInputCount(attempts.count) : attempts.count == 0) else {
+        guard InteractionDispatch.matches(events, approvals: approvals),
+            !passed || (live ? site.validInputCount(attempts.count) : attempts.count == 0)
+        else {
             throw OrbitOpenAICheck.Failure.evidence
         }
         let limits: String

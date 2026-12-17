@@ -60,6 +60,33 @@ package enum PracticeList {
         return state.items.isEmpty && state.draft == nil
     }
 
+    /// Corroborate the final rows with the verified editor operations. Each
+    /// permit's label came from a fresh pre-action observation. This check runs
+    /// only during grading and knows nothing about the time budget or optimum.
+    package static func commits(_ verified: [InteractionPermit], match end: InteractionPage) -> Bool {
+        guard verified.count <= budget, let state = State(end),
+            state.draft == nil, state.items.count == 2
+        else { return false }
+        var draft: String?
+        var saved: [String] = []
+        for operation in verified {
+            let label = field + (draft.map { ": " + $0 } ?? "")
+            guard operation.role == "textbox", operation.text == label else { return false }
+            switch operation.verb {
+            case "type":
+                guard let value = operation.value, names.contains(value) else { return false }
+                draft = value
+            case "press":
+                guard operation.value == "Enter", let name = draft else { return false }
+                saved.append(name)
+                draft = nil
+            default:
+                return false
+            }
+        }
+        return draft == nil && saved == state.items
+    }
+
     static func permit(_ approval: Confirmation, on view: InteractionPage, first: InteractionPage?)
         -> InteractionPermit?
     {

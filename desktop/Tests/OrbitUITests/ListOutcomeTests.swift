@@ -78,6 +78,9 @@ final class ListOutcomeTests: XCTestCase {
                         used.append(permit)
                     }
                     let end = page([first, second])
+                    // Evidence is independent of the score. Even suboptimal
+                    // or duplicate choices can have complete action evidence.
+                    XCTAssertTrue(PracticeList.commits(used, match: end))
                     let pair = Set([first, second])
                     let wanted =
                         site.entry.goal == tight.entry.goal
@@ -85,6 +88,76 @@ final class ListOutcomeTests: XCTestCase {
                     XCTAssertEqual(matches(site, end), pair == Set(wanted))
                 }
             }
+        }
+    }
+
+    func testFinalRowsNeedTwoMatchingCommitsAndAllowCorrections() throws {
+        let site = try XCTUnwrap(ListOutcome(minutes: [8, 13, 15, 20, 32], available: 28)).site
+        let start = page()
+        let a = names[3]
+        let b = names[0]
+        let steps = [
+            (proposal(.type, names[4]), start),
+            (proposal(.type, a, draft: names[4]), page(draft: names[4])),
+            (proposal(.press, "Enter", draft: a), page(draft: a)),
+            (proposal(.type, b), page([a])),
+            (proposal(.press, "Enter", draft: b), page([a], draft: b)),
+        ]
+        var used: [InteractionPermit] = []
+        for (approval, view) in steps {
+            let permit = try XCTUnwrap(
+                site.permit(approval, view: view, used: used, first: used.isEmpty ? nil : start))
+            used.append(permit)
+        }
+        let end = page([a, b])
+        XCTAssertTrue(matches(site, end))
+        XCTAssertTrue(PracticeList.commits(used, match: end))
+        // A mathematically optimal list is insufficient when one row
+        // appeared without a commit, or the observed draft was replaced.
+        for index in used.indices {
+            var missing = used
+            missing.remove(at: index)
+            XCTAssertFalse(PracticeList.commits(missing, match: end))
+        }
+        XCTAssertFalse(PracticeList.commits([], match: end))
+        XCTAssertFalse(PracticeList.commits(Array(used.prefix(3)), match: end))
+        XCTAssertFalse(PracticeList.commits(used, match: page([b, a])))
+        XCTAssertFalse(PracticeList.commits(used, match: page([names[2], names[1]])))
+        XCTAssertFalse(PracticeList.commits(used + [used[0]], match: end))
+        XCTAssertFalse(PracticeList.commits(used, match: page([a, b], draft: names[4])))
+    }
+
+    func testRecordingRequiresOrderedAgreementWithEveryApproval() throws {
+        let site = ListOutcome.random().site
+        let start = page()
+        let type = try XCTUnwrap(
+            site.permit(proposal(.type, names[0]), view: start, used: [], first: nil))
+        let enter = try XCTUnwrap(
+            site.permit(
+                proposal(.press, "Enter", draft: names[0]), view: page(draft: names[0]),
+                used: [type], first: start))
+        let approvals = [
+            InteractionDispatch(type, source: .model),
+            InteractionDispatch(enter, source: .orderedModel),
+        ]
+        let first =
+            #"{"verb":"type","label":"New Todo Input","source":"model","value":"Oil gate","x":16}"#
+        let second =
+            #"{"verb":"press","label":"New Todo Input: Oil gate","source":"ordered_model","value":"Enter","time":10}"#
+        func events(_ lines: [String]) -> Data {
+            Data((lines.joined(separator: "\n") + "\n").utf8)
+        }
+        XCTAssertTrue(InteractionDispatch.matches(events([first, second]), approvals: approvals))
+        XCTAssertTrue(InteractionDispatch.matches(Data(), approvals: []))
+        for incomplete in [
+            [], [first], [second], [second, first], [first, first], [first, second, second],
+            [first, "{}"], [first, "broken"],
+            [first, second.replacingOccurrences(of: "ordered_model", with: "model")],
+            [first, second.replacingOccurrences(of: "Enter", with: "Tab")],
+            [first, second.replacingOccurrences(of: "Oil gate", with: "Stack boxes")],
+            [first, second.replacingOccurrences(of: "press", with: "type")],
+        ] {
+            XCTAssertFalse(InteractionDispatch.matches(events(incomplete), approvals: approvals))
         }
     }
 

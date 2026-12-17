@@ -42,8 +42,9 @@ import OrbitIPC
 
     init(
         live: Bool, fresh: Bool = false, video: Bool = false, publicOnly: Bool = false,
-        standalone: [InteractionSite]? = nil
+        standalone: [InteractionSite]? = nil, consent: LunaConsent? = nil
     ) {
+        self.consent = consent
         self.standalone = standalone
         self.video = video
         self.publicOnly = publicOnly
@@ -106,12 +107,23 @@ import OrbitIPC
                 cases.append(InteractionSite.bookSearch())
                 cases += InteractionSite.additionalPublicCases()
             }
+            guard !cases.isEmpty else { throw Failure.target }
             for site in cases {
                 guard try site.entry.routed() else { throw Failure.target }
             }
             var provider = Provider()
             if live {
-                let grant = try LunaConsent.load(.browser(Set(cases.map(\.origin))))
+                let grant: LunaConsent
+                if standalone != nil {
+                    // A suite already checked its original configuration before
+                    // opening Keychain. A new profile must never renew that grant.
+                    guard let consent, consent.settings.activeProfile.model == OrbitOpenAICheck.luna
+                    else { throw Failure.settings }
+                    grant = consent
+                    for site in cases { try grant.revalidate(for: site.origin) }
+                } else {
+                    grant = try LunaConsent.load(.browser(Set(cases.map(\.origin))))
+                }
                 consent = grant
                 settings = grant.settings
                 trace("requesting_saved_credential")
@@ -190,6 +202,7 @@ import OrbitIPC
 
     struct Record {
         var used = [InteractionPermit]()
+        var approvals = [InteractionDispatch]()
         var nonces = Set<String>()
         var seen = Set<String>()
         var first, last: InteractionPage?
@@ -290,14 +303,17 @@ import OrbitIPC
                 record.rejected = true
                 return task
             }
-            try TrialAttribution.requirePlanner(prompt.proposedBy)
+            guard let source = prompt.proposedBy else { throw Failure.approval }
+            try TrialAttribution.requirePlanner(source)
+            let dispatch = InteractionDispatch(permit, source: source)
             if record.first == nil { record.first = page }
             record.last = page
             record.lastCalls = calls
-            record.used.append(permit)
-            try camera?.action(site, permit, source: prompt.proposedBy)
+            try camera?.action(site, dispatch)
             try check(site, starting: true)
             try await client.approve(id: id, nonce: prompt.nonce, allow: true)
+            record.used.append(permit)
+            record.approvals.append(dispatch)
         }
         throw Failure.timeout
     }
@@ -355,6 +371,11 @@ import OrbitIPC
                     && score.clicks == record.used.filter({ $0.verb == "click" }).count && correct
                     && (entry.followup == nil) == (score.answer == nil)
             } else if let primary {
+                if site.listOutcome != nil {
+                    let commitsMatch = ok && PracticeList.commits(record.used, match: primary)
+                    trace("commits=\(site.name) corroborated=\(commitsMatch)")
+                    ok = commitsMatch
+                }
                 if site.name == "hours" {
                     let firstMatches = InteractionSite.closingTime(
                         first.summary, friday: true, page: primary)
@@ -395,7 +416,7 @@ import OrbitIPC
             throw Failure.evidence
         }
         ok = ok && last.state == .completed
-        try camera?.finish(site, passed: ok)
+        try camera?.finish(site, passed: ok, approvals: record.approvals)
         done.insert(id)
         trace("result=\(site.name) ok=\(ok) elapsed=\(started.duration(to:.now))")
         return ok
