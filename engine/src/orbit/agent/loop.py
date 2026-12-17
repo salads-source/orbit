@@ -492,6 +492,16 @@ class Runner:
             description = describe(action, frame.view, t.spec.target, preview=preview)
             restriction = restriction_reason(action, frame.write_restrictions)
             if (
+                not restriction
+                and not t.replay
+                and t.spec.target.startswith("native:")
+                and t.effects.native_conflict(t.goal, action, frame)
+            ):
+                restriction = (
+                    "The proposed input doesn’t match a unique control or value in your request. "
+                    "Check the target and give a new instruction."
+                )
+            if (
                 action.value
                 and action.action not in READ
                 and not t.filter.permits_value(action.action, action.value)
@@ -547,8 +557,8 @@ class Runner:
             )
             return
         if restriction:
-            # A browser-scoped refusal is known before dispatch. Keep the tab and
-            # permit a different instruction, never approval or replay of this one.
+            # Keep the binding for a different instruction. Never offer
+            # approval or replay of a proposal already known to be unsafe.
             t.needs_instruction = True
             t.replay = None
             t.draft.discard()

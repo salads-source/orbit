@@ -258,9 +258,54 @@ def test_visibility_condition_is_neither_a_label_nor_permission_to_click_again(s
     assert success.detour(goal, click(0), view)
 
 
+@pytest.mark.parametrize(
+    ("verb", "name", "labels", "index", "value", "conflict"),
+    [
+        ("click", "Save copy", ["Save copy: 0.0", "Close"], 1, None, True),
+        ("click", "Save copy", ["Close", "Save copy: 0.0"], 1, None, False),
+        ("click", "Save copy", ["Save copy: 0.0", "Save copy"], 1, None, True),
+        ("click", "the first result", ["Orders", "Receipts"], 0, None, False),
+        ("click", "Save copy", ["File", "Edit"], 0, None, False),
+        ("type", "Cyan into Colour", ["Colour: Rose", "Quantity"], 0, "Cyan", False),
+        ("type", "Cyan into Colour", ["Colour: Rose", "Quantity"], 0, "Rose", True),
+        ("type", "Cyan into Colour", ["Colour: Rose", "Quantity"], 1, "Cyan", True),
+    ],
+)
+def test_an_explicit_visible_control_can_veto_but_never_choose_an_input(
+    verb: str, name: str, labels: list[str], index: int, value: str | None, conflict: bool
+) -> None:
+    effects = RequiredEffects()
+    goal = f"{verb} {name}"
+    role = "AXTextField" if verb == "type" else "AXButton"
+    frame = ax_view(*((role, label) for label in labels))
+    action = click(index).model_copy(update={"action": verb, "value": value})
+    assert effects.native_conflict(goal, action, frame) is conflict
+    assert effects.missing(goal) == verb
+    assert not effects.native_conflict(goal, action, snapshot(*labels))
+
+
+def test_native_conflict_uses_the_next_instruction_and_current_view_only() -> None:
+    goal = "Type Sable into Destination then click Display routes"
+    effects = RequiredEffects()
+    before = ax_view(("AXTextField", "Destination"), ("AXButton", "Display routes"))
+    # Do not assume an intermediate click before an edit is its submission.
+    assert not effects.native_conflict(goal, click(0), before)
+    edit = click(0).model_copy(update={"action": "type", "value": "Sable"})
+    effects.verified(goal, edit, before)
+    after = ax_view(
+        ("AXButton", "Display routes: 0.0"),
+        ("AXCheckBox", "Share: 0.0"),
+        ("AXTextField", "Destination: Sable"),
+    )
+    assert effects.native_conflict(goal, click(1), after)
+    assert not effects.native_conflict(goal, click(0), after)
+    assert effects.missing(goal) == "click"
+
+
+@pytest.mark.parametrize("visible", [True, False])
 @pytest.mark.parametrize("ending", ["finish", "ready", "early", "recheck"])
 async def test_verified_wrong_ax_button_cannot_finish_or_arm_a_recheck(
-    pool: Pool, ending: str
+    pool: Pool, ending: str, visible: bool
 ) -> None:
     class Panel(Fixture):
         async def observe(self) -> RawView:
@@ -269,7 +314,11 @@ async def test_verified_wrong_ax_button_cannot_finish_or_arm_a_recheck(
                 update={
                     "source": "accessibility",
                     "elements": [
-                        Element(id="submit", role="AXButton", text="Find records: 0.0"),
+                        Element(
+                            id="submit",
+                            role="AXButton",
+                            text="Find records: 0.0" if visible else "Menu",
+                        ),
                         Element(id="other", role="AXCheckBox", text=f"Flag: {self.writes}.0"),
                         Element(
                             id="notice",
@@ -306,6 +355,13 @@ async def test_verified_wrong_ax_button_cannot_finish_or_arm_a_recheck(
     task.backend = backend
     pool.submit(task)
     await settled(task)
+    if visible:
+        assert task.needs_instruction and not task.proposal and backend.writes == 0
+        assert "blocked before execution" in task.summary
+        assert not task.history and not await pool.runner.db.rows("SELECT * FROM journal")
+        return
+    # The requested control isn't visible. A preparatory step can be
+    # proposed, but approving it cannot establish the requested result.
     assert task.proposal and task.proposal.action.target == Target(type="element", id="other")
     pool.approve(task, task.proposal.nonce, True)
     await settled(task)

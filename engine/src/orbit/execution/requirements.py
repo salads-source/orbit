@@ -1,7 +1,7 @@
 """Necessary evidence for unambiguous, explicitly requested interactions.
 
-This does not infer steps, select controls or establish success. It can only
-veto a premature finish. Other goals still use the ordinary action verifier.
+These checks can veto a conflicting native input or a premature finish. They
+never choose or authorise a step. All goals still use the action verifier.
 """
 
 import re
@@ -111,6 +111,44 @@ class _Effect:
     obscured: bool = False
     native_name: str = ""
 
+    def candidates(
+        self, before: Frame, name: str, *, native: bool, allow_unnamed: bool = False
+    ) -> set[str]:
+        # If a literal label identifies a control in this exact view,
+        # an unrelated click cannot fulfil the request. Do not assume
+        # that IDs persist across document changes or a rerender.
+        # A local placeholder instruction specifies an exact field ID
+        # instead of a display name. The vault separately checks its grant.
+        by_id = native and self.verb == "type" and PlaceholderVault.contains(self.value)
+        wanted = name if by_id else name.casefold()
+        candidates = set()
+        inputs = set()
+        for item in before.view["elements"]:
+            text = item["text"].strip().casefold()
+            role = item["role"].casefold()
+            if self.verb == "type":
+                if role not in _TEXT_ROLES:
+                    continue
+                if native:
+                    inputs.add(item["id"])
+                text = item["id"] if by_id else text.partition(": ")[0]
+            elif native and role in {"axstatictext", "axwindow", "axapplication"}:
+                continue
+            elif native and role in _AX_BUTTONS and text != wanted:
+                text = _AX_STATE.sub("", text)
+            if text == wanted:
+                candidates.add(item["id"])
+        if (
+            native
+            and allow_unnamed
+            and inputs
+            and not by_id
+            and not candidates
+            and wanted in _UNNAMED_FIELD
+        ):
+            candidates = inputs
+        return candidates
+
     def matches(self, action: Action, before: Frame, *, exact: bool = False) -> bool:
         if action.action != self.verb:
             return False
@@ -131,43 +169,12 @@ class _Effect:
                 return False
         name = self.native_name if native and self.native_name else self.control
         if name:
-            # If a literal label identifies a control in this exact view,
-            # an unrelated click cannot fulfil the request. Do not assume
-            # that IDs persist across document changes or a rerender.
-            # A local placeholder instruction specifies an exact field ID
-            # instead of a display name. The vault separately checks its grant.
-            by_id = native and self.verb == "type" and PlaceholderVault.contains(self.value)
-            wanted = name if by_id else name.casefold()
-            candidates = set()
-            inputs = set()
-            for item in before.view["elements"]:
-                text = item["text"].strip().casefold()
-                role = item["role"].casefold()
-                if self.verb == "type":
-                    if role not in _TEXT_ROLES:
-                        continue
-                    if native:
-                        inputs.add(item["id"])
-                    text = item["id"] if by_id else text.partition(": ")[0]
-                elif native and role in {"axstatictext", "axwindow", "axapplication"}:
-                    continue
-                elif native and role in _AX_BUTTONS and text != wanted:
-                    text = _AX_STATE.sub("", text)
-                if text == wanted:
-                    candidates.add(item["id"])
             # A verified AX edit or press establishes a change to that
             # element only. A missing or ambiguous name cannot identify it.
             native_element = (
                 native and action.target is not None and action.target.type == "element"
             )
-            if (
-                native_element
-                and inputs
-                and not by_id
-                and not candidates
-                and wanted in _UNNAMED_FIELD
-            ):
-                candidates = inputs
+            candidates = self.candidates(before, name, native=native, allow_unnamed=native_element)
             if (exact or (native_element and self.native_name)) and len(candidates) != 1:
                 return False
             if candidates and (not action.target or action.target.id not in candidates):
@@ -336,6 +343,31 @@ class RequiredEffects:
     def selection_limit(self, goal: str) -> bool:
         bound = counted_selection(goal)
         return self._binding == hash(goal) and bound is not None and len(self._chosen) >= bound[1]
+
+    def native_conflict(self, goal: str, action: Action, frame: Frame) -> bool:
+        """Reject a proposal contradicting a visible, explicitly named control.
+
+        A missing label may require navigation first. Do not infer another
+        destination, reinterpret relative instructions or consume a receipt.
+        """
+        if (
+            action.action not in {"type", "click", "double_click"}
+            or not action.target
+            or action.target.type != "element"
+            or frame.view.get("source") not in {"accessibility", "native"}
+        ):
+            return False
+        effect = self._next(goal)
+        if not effect or effect.verb != action.action or not effect.native_name:
+            return False
+        visible = effect.candidates(frame, effect.native_name, native=True)
+        if not visible:
+            return False
+        return (
+            len(visible) != 1
+            or action.target.id not in visible
+            or (bool(effect.value) and action.value != effect.value)
+        )
 
     def detour(self, goal: str, action: Action, frame: Frame) -> bool:
         """Veto unrelated proposals after a new user-defined result.

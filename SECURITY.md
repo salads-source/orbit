@@ -42,6 +42,10 @@ When an inactive named app has no focused window, Orbit accepts one stable, non-
 
 ## Action gate
 
+For direct native clicks and text entry, Orbit can reject an input before review when a named control is visible in the filtered Accessibility tree. It compares the proposed action with the current step, including an explicit value where available. Conflicting targets and duplicate matches stop the proposal. This check cannot choose an alternative or grant access. It does not resolve every phrase, visual target or indirect reference. A step to reveal a control that is not yet visible may still be proposed for approval.
+
+The completion check runs separately. A changed control establishes that an input had an effect, but the wrong control cannot satisfy a recognised request that names a different one. Each verified step uses the filtered view immediately preceding that action. A missing or ambiguous label can leave the task unconfirmed even if an app visually changed.
+
 A web keyboard action must target an authorised, observed field. For the on-device planner, an explicit instruction can nominate Enter or Return on a uniquely named field. A preceding type must be verified and the expected value must still be present. The browser dispatches a DOM event to that element. It cannot create a trusted hardware event or send a system key. Enter can still submit data or invoke a page handler. Approval and postcondition checks apply independently, and an uncertain result stops the task.
 
 The engine accepts one complete action of a known kind, with a current observation ID. Unknown fields, malformed parameters, absent capabilities and ambiguous references are rejected. A proposal does not convey authority. The task checks its explicit target, policy, mode, expiry, resource identity and current observation before dispatch. Browser operations cannot silently become hardware input. Only companion mode can use the supported foreground fallback. The offline demo runs automatic writes on intercepted content.
