@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
+from typing import LiteralString
 
 from .base import Kind, ProviderError
 from .parsing import ObjectReader, invalid, load_object
@@ -60,12 +62,53 @@ class Tokens:
             self.saw_output = True
 
 
-def _conflict() -> ProviderError:
-    return ProviderError("The OpenAI stream contained conflicting output.", "invalid_response")
+def _conflict(reason: LiteralString) -> ProviderError:
+    # Never include an event, message identifier, or model output in a diagnostic.
+    return ProviderError(
+        f"OpenAI {reason}. Orbit blocked this step. Review the target.",
+        "invalid_response",
+    )
+
+
+def _validate_scalars(value: Json) -> None:
+    # json.loads permits lone surrogates and some exponents overflow to infinity.
+    try:
+        json.dumps(value, allow_nan=False, ensure_ascii=False).encode("utf-8")
+    except ValueError:
+        raise _conflict("returned an answer with invalid text or a nonfinite number") from None
+
+
+def _strict_copy(text: str) -> Json:
+    """Validate each alternate serialization with the same limits as the original."""
+    copy = ObjectReader()
+    copy.append(text)
+    _validate_scalars(copy.finish())
+    # Python equality merges False with 0, 1 with 1.0 and some high precision floats.
+    # Preserve number spellings as bytes, a type no other JSON value can produce.
+    return json.loads(text, parse_int=str.encode, parse_float=str.encode)
+
+
+def _compare_copies(previous: str, current: str) -> None:
+    if previous == current:
+        return
+    try:
+        equal = _strict_copy(previous) == _strict_copy(current)
+    except ProviderError:
+        raise _conflict("sent an incomplete or invalid copy of the streamed JSON") from None
+    if not equal:
+        raise _conflict("changed a JSON value between the streamed and final output")
 
 
 def _interrupted() -> ProviderError:
     return ProviderError("The OpenAI stream ended before completion.", "invalid_response")
+
+
+def _ambiguous_phase() -> ProviderError:
+    return ProviderError(
+        "OpenAI did not identify one final assistant answer. "
+        "Choose a model that returns a single structured result.",
+        "invalid_response",
+    )
 
 
 def _refused() -> ProviderError:
@@ -97,54 +140,141 @@ class _Responses:
     terminal_usage: bool = False
     incomplete_item: bool = False
     rejected: bool = False
+    streaming: bool | None = None
 
     @staticmethod
-    def _identity(previous: str | None, identifier: object) -> str:
-        if not isinstance(identifier, str) or not identifier:
+    def _identity(previous: str | None, identifier: object, reason: LiteralString) -> str:
+        if not isinstance(identifier, str) or not identifier.strip():
             raise invalid()
         if previous is not None and previous != identifier:
-            raise _conflict()
+            raise _conflict(reason)
         return identifier
 
     def identify_response(self, response: Json) -> None:
         if "id" in response:
-            self.response_id = self._identity(self.response_id, response["id"])
+            self.response_id = self._identity(
+                self.response_id, response["id"], "changed the response ID"
+            )
 
     def identify(self, event: Json) -> None:
         if "item_id" in event:
-            self.message_id = self._identity(self.message_id, event["item_id"])
+            self.message_id = self._identity(
+                self.message_id, event["item_id"], "changed the assistant message ID"
+            )
         if "output_index" in event:
             position = _count(event["output_index"])
             if self.index is not None and self.index != position:
-                raise _conflict()
+                raise _conflict("changed the assistant message position")
             self.index = position
         if "content_index" in event and _count(event["content_index"]) != 0:
-            raise _conflict()
+            raise _conflict("sent multiple content parts for a single response")
+
+    @staticmethod
+    def validate_output(item: Json) -> None:
+        if item.get("type") == "refusal" or item.get("refusal") is not None:
+            raise _refused()
+        if item.get("status") == "incomplete" or item.get("incomplete_details") is not None:
+            raise _incomplete(item)
+        if item.get("error") is not None:
+            raise _conflict("reported an error inside an output item")
+        if any(item.get(k) is not None for k in ("tool_calls", "tool_call", "function_call")):
+            raise ProviderError(
+                "OpenAI included a tool call. Orbit blocked this step. Review the target.",
+                "invalid_response",
+            )
+
+    @classmethod
+    def reasoning_part(cls, part: Json, expected: str) -> None:
+        cls.validate_output(part)
+        if (
+            part.get("type") != expected
+            or not isinstance(part.get("text"), str)
+            or part.get("status") not in (None, "completed")
+            or part.get("phase") is not None
+        ):
+            raise _conflict("included an unexpected part in its reasoning")
+
+    @classmethod
+    def reasoning(cls, item: Json, *, final: bool) -> None:
+        # Discard auxiliary reasoning, but never use its type to hide a failed
+        # result, refusal, embedded tool call or a second assistant message.
+        cls.validate_output(item)
+        statuses = (None, "completed") if final else (None, "in_progress", "completed")
+        if item.get("status") not in statuses or item.get("phase") is not None:
+            raise _conflict("did not confirm the reasoning item status")
+        for field, expected in (("content", "reasoning_text"), ("summary", "summary_text")):
+            parts = item.get(field)
+            if parts is None:
+                continue
+            if not isinstance(parts, list):
+                raise invalid()
+            for part in parts:
+                cls.reasoning_part(part, expected)
 
     def message(self, item: Json, *, final: bool) -> str:
-        if item.get("type") != "message" or item.get("role", "assistant") != "assistant":
-            raise _conflict()
+        self.validate_output(item)
+        if item.get("type") != "message":
+            raise _conflict("included an unsupported output instead of an assistant message")
+        if item.get("phase") == "commentary":
+            if self.streaming:
+                raise _conflict("included intermediate commentary in a single-message stream")
+            raise _ambiguous_phase()
+        if item.get("phase") not in (None, "final_answer"):
+            raise _ambiguous_phase()
+        if item.get("role", "assistant") != "assistant":
+            raise _conflict("returned a message with an unexpected role")
         if "id" in item:
-            self.message_id = self._identity(self.message_id, item["id"])
-        if item.get("status") == "incomplete":
-            raise _incomplete(item)
+            self.message_id = self._identity(
+                self.message_id, item["id"], "changed the assistant message ID"
+            )
         if item.get("status", "completed") not in (
             {"completed"} if final else {"in_progress", "completed"}
         ):
-            raise _conflict()
-        if item.get("refusal") or any(p.get("type") == "refusal" for p in item["content"]):
-            raise _refused()
-        if item.get("tool_calls") or item.get("function_call"):
-            raise _conflict()
+            raise _conflict("did not confirm the assistant message status")
+        for part in item["content"]:
+            self.validate_output(part)
+        if len(item["content"]) > 1:
+            raise _conflict("sent multiple content parts for a single response")
         return _message(item["content"], "output_text") if final or item["content"] else ""
+
+    def _final_item(self, messages: list[Json]) -> Json:
+        if len(messages) <= 1:
+            return _single(messages)
+        if self.streaming:
+            raise _conflict("sent multiple outputs for a single step")
+        # A complete non-streamed envelope gives us all message boundaries at
+        # once. Only explicit, ordered, independently identified phases qualify.
+        seen: set[str] = set()
+        for position, item in enumerate(messages):
+            self.validate_output(item)
+            last = position == len(messages) - 1
+            identifier = item.get("id")
+            if (
+                item.get("type") != "message"
+                or item.get("role") != "assistant"
+                or item.get("status") != "completed"
+                or item.get("phase") != ("final_answer" if last else "commentary")
+                or not isinstance(identifier, str)
+                or not identifier.strip()
+                or identifier in seen
+            ):
+                raise _ambiguous_phase()
+            seen.add(identifier)
+            if not last:
+                # Never feed commentary into ObjectReader, even if it resembles a valid action.
+                part = _single(item["content"])
+                self.validate_output(part)
+                if not _message([part], "output_text").strip():
+                    raise _ambiguous_phase()
+        return messages[-1]
 
     def check_text(self, text: str, reader: ObjectReader) -> None:
         if not isinstance(text, str):
             raise invalid()
-        if self.part_text is not None and self.part_text != text:
-            raise _conflict()
-        if self.saw_delta and reader.text != text:
-            raise _conflict()
+        if self.part_text is not None:
+            _compare_copies(self.part_text, text)
+        elif self.saw_delta:
+            _compare_copies(reader.text, text)
         self.part_text = text
 
     def terminal(self, response: Json, event: str, tokens: Tokens) -> str:
@@ -165,14 +295,17 @@ class _Responses:
         ):
             raise ProviderError("OpenAI could not complete this response.", "invalid_response")
         outputs = response["output"]
-        messages = [p for p in outputs if p.get("type") != "reasoning"]
-        if len(messages) > 1:
-            raise _conflict()
-        item = _single(messages)
+        messages = []
+        for output in outputs:
+            if output.get("type") == "reasoning":
+                self.reasoning(output, final=True)
+            else:
+                messages.append(output)
+        item = self._final_item(messages)
         if self.index is not None and (
             self.index >= len(outputs) or outputs[self.index] is not item
         ):
-            raise _conflict()
+            raise _conflict("changed the final assistant message position")
         return self.message(item, final=True)
 
 
@@ -266,17 +399,21 @@ class Decoder:
         state = self._responses
         assert state is not None
         if state.rejected:
-            raise _conflict()
+            raise _conflict("sent further events after a rejected response")
         # Make rejection sticky even if a caller catches an event error and calls finish().
         state.rejected = True
+        if state.streaming is None:
+            state.streaming = isinstance(data, bytes)
+        elif state.streaming != isinstance(data, bytes):
+            raise _conflict("mixed streamed events with a non-streamed response")
         if data == b"[DONE]":
             if not self._done:
                 raise _interrupted()
             if state.framed:
-                raise _conflict()
+                raise _conflict("sent multiple stream terminators")
             state.framed = True
         elif self._done:
-            raise _conflict()
+            raise _conflict("sent extra events after completion")
         else:
             try:
                 self._response_event(state, load_object(data) if isinstance(data, bytes) else data)
@@ -291,13 +428,16 @@ class Decoder:
         if "sequence_number" in event:
             number = _count(event["sequence_number"])
             if number <= state.sequence:
-                raise _conflict()
+                raise _conflict("repeated or reordered stream events")
             state.sequence = number
         if kind in {"response.created", "response.queued", "response.in_progress"}:
             response = event["response"]
             state.identify_response(response)
             if response.get("error") is not None:
                 raise invalid()
+            for item in response.get("output", []):
+                if item.get("type") == "reasoning":
+                    state.reasoning(item, final=False)
         elif kind in {"response.completed", "response.failed", "response.incomplete"}:
             text = state.terminal(event.get("response", {}), kind, self.tokens)
             state.check_text(text, self._json)
@@ -316,6 +456,7 @@ class Decoder:
                 state.incomplete_item = True
                 return
             if item["type"] == "reasoning":
+                state.reasoning(item, final=kind == "response.output_item.done")
                 return
             state.identify(event)
             final = kind == "response.output_item.done"
@@ -324,17 +465,17 @@ class Decoder:
                 state.check_text(text, self._json)
         elif kind in {"response.content_part.added", "response.content_part.done"}:
             if event["part"]["type"] == "reasoning_text":
+                state.reasoning_part(event["part"], "reasoning_text")
                 return
             state.identify(event)
-            if event["part"]["type"] == "refusal":
-                raise _refused()
+            state.validate_output(event["part"])
             text = _message([event["part"]], "output_text")
             if kind == "response.content_part.done" or text:
                 state.check_text(text, self._json)
         elif kind == "response.output_text.delta":
             state.identify(event)
             if state.part_text is not None:
-                raise _conflict()
+                raise _conflict("sent additional text after closing the output part")
             state.saw_delta = True
             self._accept(event["delta"])
         elif kind == "response.output_text.done":
@@ -342,7 +483,19 @@ class Decoder:
             state.check_text(event["text"], self._json)
         elif kind == "response.output_text.annotation.added":
             state.identify(event)
-        elif not kind.startswith(("response.reasoning_", "response.reasoning.")):
+        elif kind in {
+            "response.reasoning_summary_part.added",
+            "response.reasoning_summary_part.done",
+        }:
+            state.reasoning_part(event["part"], "summary_text")
+        elif kind in {
+            "response.reasoning_summary_text.delta",
+            "response.reasoning_summary_text.done",
+            "response.reasoning_text.delta",
+            "response.reasoning_text.done",
+        }:
+            state.validate_output(event)
+        else:
             # Tools and other output channels have no authority in this transport.
             raise invalid()
 
@@ -440,4 +593,7 @@ class Decoder:
             raise _interrupted()
         if not self._done:
             raise invalid()
-        return self._json.finish()
+        value = self._json.finish()
+        if self._responses:
+            _validate_scalars(value)
+        return value

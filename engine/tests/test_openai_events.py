@@ -60,6 +60,7 @@ def assert_blocked(decoder: Decoder, data: bytes, reason: str = "") -> None:
     assert caught.value.code == "invalid_response"
     assert reason in str(caught.value)
     assert PRIVATE not in str(caught.value)
+    assert "responses off" not in str(caught.value).lower()
     # A consumer catching a single event error cannot retrieve an earlier object.
     with pytest.raises(ProviderError):
         decoder.finish()
@@ -117,7 +118,7 @@ def test_framing_never_authorizes_or_reopens_a_stream() -> None:
     decoder = Decoder("openai")
     decoder.event(completed())
     decoder.event(b"[DONE]")
-    assert_blocked(decoder, b"[DONE]", "conflicting")
+    assert_blocked(decoder, b"[DONE]", "multiple stream terminators")
 
 
 def test_incomplete_item_cannot_be_promoted_by_later_success() -> None:
@@ -142,30 +143,31 @@ async def test_final_only_sse_with_optional_framing_uses_the_terminal_usage() ->
 
 
 @pytest.mark.parametrize(
-    ("first", "next_event"),
+    ("first", "next_event", "reason"),
     [
-        (delta(OUTPUT[:-1]), completed()),
-        (delta(""), completed()),
-        (delta(), completed(item=message(OUTPUT + " "))),
-        (delta(), event("output_text.done", text=PRIVATE)),
-        (delta(), event("content_part.done", part=message(PRIVATE)["content"][0])),
-        (delta(), event("output_item.done", item=message(PRIVATE))),
-        (event("output_text.done", text=PRIVATE), completed()),
-        (event("output_text.done", text=OUTPUT), delta()),
-        (delta(), completed(item=message(id="msg_2"))),
-        (delta(output_index=0), completed()),
-        (delta(item_id="msg_2"), delta(" ")),
-        (delta(), delta(" ", content_index=1)),
-        (delta(sequence_number=3), delta(" ", sequence_number=2)),
-        (event("created", response={"id": "other"}), completed()),
-        (completed(), completed()),
-        (completed(), delta()),
+        (delta(OUTPUT[:-1]), completed(), "incomplete or invalid copy"),
+        (delta(""), completed(), "incomplete or invalid copy"),
+        (delta(), event("output_text.done", text=PRIVATE), "invalid copy"),
+        (delta(), event("content_part.done", part=message(PRIVATE)["content"][0]), "invalid copy"),
+        (delta(), event("output_item.done", item=message(PRIVATE)), "invalid copy"),
+        (event("output_text.done", text=PRIVATE), completed(), "invalid copy"),
+        (event("output_text.done", text=OUTPUT), delta(), "additional text"),
+        (delta(), completed(item=message(id="msg_2")), "message ID"),
+        (delta(output_index=0), completed(), "final assistant message position"),
+        (delta(item_id=PRIVATE), delta(" "), "message ID"),
+        (delta(), delta(" ", content_index=1), "multiple content parts"),
+        (delta(sequence_number=3), delta(" ", sequence_number=2), "reordered stream events"),
+        (event("created", response={"id": PRIVATE}), completed(), "response ID"),
+        (completed(), completed(), "extra events"),
+        (completed(), delta(), "extra events"),
     ],
 )
-def test_inconsistent_stream_never_returns_an_object(first: bytes, next_event: bytes) -> None:
+def test_inconsistent_stream_never_returns_an_object(
+    first: bytes, next_event: bytes, reason: str
+) -> None:
     decoder = Decoder("openai")
     decoder.event(first)
-    assert_blocked(decoder, next_event, "conflicting")
+    assert_blocked(decoder, next_event, reason)
 
 
 @pytest.mark.parametrize(
