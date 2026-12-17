@@ -190,6 +190,16 @@ struct LiveRequest: Equatable {
         }
         if case .website(let url, nil) = try? CommandIntent.parse("Open " + destination) {
             guard play || named != nil else { return nil }
+            // A Live shorthand must not carry another destination's instruction
+            // into this site's goal. The ordinary path validates the full list,
+            // then resolves each destination under a separate grant.
+            if let sequence = try OrderedCommand.parse(text) {
+                guard case .website(let firstURL, _) = sequence.steps.first?.destination,
+                    firstURL == url, !play
+                else { throw multipleSites }
+                return nil
+            }
+            if try OrderedCommand.requiresToolReview(text) { return nil }
             return LiveRequest(
                 name: destination, address: url,
                 instruction: play ? nil : instruction, directions: play, needsLookupReview: false)
@@ -210,6 +220,11 @@ struct LiveRequest: Equatable {
                     #"\b(?:documents?|files?|folders?|notes?|desktops?|pdf|music|mail|send|delete|click|type|passwords?|login|accounts?|sign in|work|office|download|private|personal|secrets?|inbox|credentials?|tokens?|my|me|approve|submit|install|open|upload)\b"#,
                 options: options) == nil
         else { return nil }
+        // Never search a public name from a multi-destination command. Keep
+        // quoted words such as “then open” inside the user's text.
+        if try OrderedCommand.parse(text) != nil || OrderedCommand.requiresToolReview(text) {
+            throw multipleSites
+        }
         // "Go to <name>" may refer to a project in the current app. "Play
         // <name>" could be a recording. Resolve those locally with the user
         // before treating the name as a public search.
@@ -218,4 +233,7 @@ struct LiveRequest: Equatable {
             instruction: play ? nil : instruction, directions: play,
             needsLookupReview: title.review || (named == nil && !playClause))
     }
+
+    private static let multipleSites = UserIssue(
+        "Use an exact website address for each site or give one destination at a time.")
 }

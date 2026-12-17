@@ -423,6 +423,51 @@
             }
         #endif
 
+        func testLiveNamedSiteDoesNotReceiveTheLaterAppOrWebsiteInstruction() async throws {
+            try await fixture { studio, first, second in
+                var resolved = [String]()
+                studio.environment.installed = { name in
+                    resolved.append(name)
+                    XCTAssertEqual(try first.events(), "start\n")
+                    return CommandApp(
+                        name: "Fixture", bundle: "org.orbit.synthetic",
+                        url: first.root.appending(path: "Fixture.app"), pid: 42)
+                }
+                studio.live.start(studio, listen: false, window: false, lookup: false)
+                defer { studio.live.stop(studio) }
+                let original = try XCTUnwrap(studio.live.id)
+                studio.draft =
+                    "Okay, can we open the website \(first.url) and click Start practice, then open Fixture, then visit \(second.url) and read the heading"
+                studio.submit()
+                try await wait(studio, for: "first Live review") {
+                    studio.commandAgent?.confirmation != nil
+                        || (!studio.launching && studio.destinations == nil)
+                }
+                let batch = try XCTUnwrap(studio.orderedRun, studio.problem ?? "No ordered run")
+                XCTAssertEqual(batch.entries.count, 3)
+                let firstTask = try XCTUnwrap(studio.commandAgent)
+                XCTAssertTrue(studio.live.owns(firstTask.id))
+                XCTAssertEqual(firstTask.goal, "click Start practice")
+                XCTAssertEqual(firstTask.preview?["origin"]?.string, Studio.webOrigin(first.url))
+                XCTAssertTrue(resolved.isEmpty)
+                XCTAssertEqual(try first.events(), "")
+                XCTAssertEqual(try second.events(), "")
+                studio.decide(firstTask, allow: true)
+                try await wait(studio, for: "Live handoff") { studio.orderedRun == nil }
+                XCTAssertEqual(batch.phase, .completed, batch.reason ?? "")
+                XCTAssertEqual(resolved, ["Fixture"])
+                XCTAssertEqual(studio.live.id, original)
+                XCTAssertEqual(try first.events(), "start\n")
+                XCTAssertEqual(try second.events(), "")
+                let last = try XCTUnwrap(studio.commandAgent)
+                XCTAssertNotEqual(firstTask.id, last.id)
+                XCTAssertEqual(last.goal, "read the heading")
+                XCTAssertTrue(studio.live.owns(last.id))
+                XCTAssertEqual(last.preview?["origin"]?.string, Studio.webOrigin(second.url))
+                XCTAssertEqual(last.state, .completed)
+            }
+        }
+
         func testBudgetAndDeclinedReviewPreventAdditionalDestination() async throws {
             try await fixture { studio, first, second in
                 studio.preferences.maxSteps = 2

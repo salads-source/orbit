@@ -49,6 +49,8 @@ Press **Control–Option–Space → Live**. Switch off listening for keyboard-o
 
 Say the whole site name. A title such as `Parks and Recreation` can contain “and”. Orbit keeps both halves together and asks you to check an ambiguous name before a public lookup. When typing a title that sounds like two commands, use quotes, for example `Open the website “Pause and Play”, then read the heading`. Review the destination before continuing.
 
+For several destinations in one turn, give an address for each website. For example, `Open the website https://example.org and read the heading, then open Calculator and read the display`. Each destination gets its own instruction and permission check. Orbit checks the first result before starting the next step. Put literal text to enter in quotes. To look up a website by name, ask for it in a separate turn.
+
 | Request | Behavior during Live |
 | --- | --- |
 | `Open Calculator` followed by `Read the visible text` | Launch a stopped application after review or identify the running application's focused window. A confirmed window reference lasts up to two minutes. A follow-up starts its own normally permissioned task. A failed identity check cannot switch to another app. |

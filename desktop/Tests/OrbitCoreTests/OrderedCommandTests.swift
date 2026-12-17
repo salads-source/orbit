@@ -39,6 +39,21 @@ final class OrderedCommandTests: XCTestCase {
             XCTAssertFalse(CommandIntent.isMailAlias(text))
         }
     }
+    func testExplicitSiteCannotSilentlyBecomeAnAppAtAnyStep() throws {
+        for noun in ["website", "the website", "web site", "the site"] {
+            for phrase in [
+                "Open \(noun) River, then open Notes",
+                "Open Notes, then open \(noun) River",
+            ] {
+                XCTAssertThrowsError(try OrderedCommand.parse(phrase), phrase)
+            }
+            let command = "Open Notes, then open \(noun) river.example"
+            let steps = try XCTUnwrap(OrderedCommand.parse(command)).steps
+            XCTAssertEqual(
+                steps.last?.destination, .website(url: "https://river.example", instruction: nil))
+        }
+    }
+
     func testExplicitAppAndWebsite() throws {
         let plan = try XCTUnwrap(
             OrderedCommand.parse(

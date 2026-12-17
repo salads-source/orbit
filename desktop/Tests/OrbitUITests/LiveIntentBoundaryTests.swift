@@ -6,6 +6,59 @@ import XCTest
 
 /// Pure routing fixtures. No files, network requests, player or microphone.
 final class LiveIntentBoundaryTests: XCTestCase {
+    func testSiteShorthandYieldsToExplicitDestinations() throws {
+        for opening in [
+            "Open", "Open the website", "Visit the site", "Navigate to the website",
+        ] {
+            let first = opening + " https://river.example and read the heading"
+            let command = first + ", then open Calculator and read the display"
+            XCTAssertNil(try LiveRequest.site(command), command)
+            let steps = try XCTUnwrap(OrderedCommand.parse(command)).steps
+            XCTAssertEqual(steps.map(\.title), ["river.example", "Calculator"])
+            XCTAssertEqual(steps.map(\.instruction), ["read the heading", "read the display"])
+        }
+        let literal = "Open site https://river.example and type “then open Notes” in Search"
+        XCTAssertEqual(
+            try LiveRequest.site(literal)?.instruction, "type “then open Notes” in Search")
+        XCTAssertNil(try OrderedCommand.parse(literal))
+    }
+
+    func testNoLiveSiteRequestWhenADestinationIsInvalidOrNeedsLookup() {
+        for command in [
+            "Visit the site Rain and Snow, then open Calculator",
+            "Go to River View then visit example.org",
+            "Open the website Blue City and read the heading, then open Notes",
+            "Open website https://river.example and type Ready, then open Mail",
+            "Open website https://river.example and read it, then open that window",
+            "Open website https://river.example, then visit acc.example?token=blocked",
+            "Visit the website Blue Forest and find my travel document on my Mac",
+            "Open the website Blue Forest and draft an email",
+        ] {
+            XCTAssertThrowsError(try LiveRequest.site(command), command)
+        }
+    }
+
+    func testLiveSiteWithAnAdditionalToolKeepsFolderAndDraftReview() throws {
+        for body in [
+            "and find my notes file on this Mac",
+            "and read the headings, then find my draft document",
+            "and read the terms, then draft a reply",
+            "and visit https://hills.example",
+            "and open Calculator",
+        ] {
+            let command = "Open the website https://river.example " + body
+            XCTAssertNil(try LiveRequest.site(command), command)
+        }
+        for literal in [
+            "type “river and find my notes file on this Mac” in Search",
+            "search for \"Read and open Calculator\"",
+            "type “read the terms, then draft a reply” in the notes field",
+        ] {
+            let command = "Open site https://river.example and " + literal
+            XCTAssertEqual(try LiveRequest.site(command)?.instruction, literal)
+        }
+    }
+
     func testDictatedAudioSuffixStaysLocal() throws {
         for ext in LocalAudioRequest.formats {
             let name = "Rehearsal." + ext

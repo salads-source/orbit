@@ -32,8 +32,11 @@ public enum CommandIntent: Equatable, Sendable {
             #"(?:open(?:\s+up)?|launch|start|visit|go\s+to|browse\s+to|navigate\s+to|take\s+me\s+to|switch\s+to)\s+"#,
             from: next)
         let directed = action != next
-        let destination = removingPrefix(
-            #"(?:(?:the\s+)?(?:website|site|application|app)\s+)"#, from: action)
+        let site = removingPrefix(#"(?:the\s+)?(?:web\s*site|site)\s+"#, from: action)
+        let websiteRequested = site != action
+        let destination =
+            websiteRequested
+            ? site : removingPrefix(#"(?:the\s+)?(?:application|app)\s+"#, from: action)
         let (firstPart, remainder) = split(destination)
         var raw = firstPart
         if directed {
@@ -53,6 +56,9 @@ public enum CommandIntent: Equatable, Sendable {
             return .website(url: try website(spoken), instruction: remainder)
         }
         if directed {
+            // Do not turn an unresolved site title into an application name.
+            // Live handles a single public title before this ordinary route.
+            if websiteRequested { throw invalidSite }
             // Instructions like "Open the first result" operate on this view.
             if matches(
                 #"^(?:(?:the|an?|my|this|that|first|second|last|next|previous)\s+)+(?:\d+\s+)?(?:link|result|message|email|dialog|menu|item|button|file|folder|article|row|tab|page|window|document|attachment|draft)\b"#,

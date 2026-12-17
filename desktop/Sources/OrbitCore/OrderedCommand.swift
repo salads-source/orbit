@@ -49,6 +49,27 @@ public struct OrderedCommand: Equatable, Sendable {
 
     private init(steps: [Step]) { self.steps = steps }
 
+    /// A named Live site is a shortcut for a single destination. Test for
+    /// other tools using the same quote boundaries as ordered commands.
+    /// Never return stripped or reformatted words to use as an instruction.
+    package static func requiresToolReview(_ request: String) throws -> Bool {
+        func needsReview(_ body: String) -> Bool {
+            TaskOutline.needsDestinations(body) || TaskOutline.requestsDraft(body)
+        }
+        guard needsReview(request) else { return false }
+        let quotes = try quotedRanges(in: request)
+        guard !quotes.isEmpty else { return true }
+        var outside = ""
+        var start = request.startIndex
+        for quote in quotes {
+            outside += request[start..<quote.lowerBound]
+            outside += "…"
+            start = quote.upperBound
+        }
+        outside += request[start...]
+        return needsReview(outside)
+    }
+
     /// Validate independent fields. An instruction stays opaque and can
     /// neither supply a second destination nor be parsed into more steps.
     public init(destinations: [CommandIntent]) throws {

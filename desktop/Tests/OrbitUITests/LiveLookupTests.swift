@@ -162,6 +162,31 @@
             XCTAssertNil(try LiveRequest.site("Go to https://example.org"))
         }
 
+        func testUnsafeSequenceCannotStartAnAppOrSendAPublicLookup() async throws {
+            let app = studio()
+            defer { app.live.stop(app) }
+            app.environment.installed = { _ in
+                XCTFail("An unresolved web title cannot be a local app")
+                throw CommandEnvironment.MissingApplication()
+            }
+            for phrase in [
+                "Open the website Blue Forest and read its hours, then open Mail",
+                "Visit the site Blue Forest then open Notes",
+                "Open website https://green.example, then open the website Blue Forest",
+                "Open website https://green.example and type hello, then open Notes",
+                "Open website Blue Forest and read the title, then look for a file on my Mac",
+                "Visit the website Blue Forest and draft an email",
+            ] {
+                app.problem = nil
+                try await send(phrase, app)
+                XCTAssertNotNil(app.problem, phrase)
+                XCTAssertNil(app.destinations, phrase)
+                XCTAssertNil(app.inquiry, phrase)
+                XCTAssertTrue(app.live.choices.isEmpty, phrase)
+                XCTAssertTrue(names.isEmpty, phrase)
+            }
+        }
+
         func testExplicitSitesAndGamesKeepTheApprovedFastPath() async throws {
             let app = studio()
             defer { app.live.stop(app) }
