@@ -8,15 +8,22 @@ struct Frame: Decodable {
     let time: Double
 }
 struct Event: Decodable {
-    enum Verb: String, Decodable { case type, click, press, select, read }
+    enum Verb: String, Decodable {
+        case type, click, press, select, read, open, scroll, highlight, export
+        case play, pause, resume, stop, rename, undo, move, close
+    }
     let time: Double
     let verb: Verb
     let label: String
+    let source: String?
     let value: String?
     let x, y, width, height: CGFloat
 }
 struct Take: Decodable {
     let title, goal, site, model: String
+    let autonomousDirections: Bool?
+    let native: Bool?
+    let commandSession: Bool?
     let passed: Bool
     let ended: Double
 }
@@ -151,20 +158,30 @@ struct Replay {
         mark(c)
         text("Orbit", 71, 24, 90, 24, white, .semibold)
         text(take.title, 170, 25, 930, 22, white, .medium)
-        text("BROWSER REPLAY", rail, 30, 210, 15, accent, .semibold)
+        text(
+            take.native == true ? "APPKIT REPLAY" : "BROWSER REPLAY", rail, 30, 210, 15, accent,
+            .semibold)
         text(stamp(time - start), 1408, 25, 106, 22, white, .medium, mono: true)
-        text("SITE", rail, 87, column, 14, muted, .semibold)
+        text(take.native == true ? "MAC APP" : "SITE", rail, 87, column, 14, muted, .semibold)
         text(take.site, rail, 110, column, 20, white, .medium)
         text("MODEL", rail, 156, column, 14, muted, .semibold)
         text(take.model, rail, 179, column, 20, white, .medium)
-        text("GOAL", rail, 225, column, 14, muted, .semibold)
+        text(
+            take.commandSession == true ? "SESSION OUTLINE" : "TEST GOAL", rail, 225, column, 14, muted,
+            .semibold)
         let h = text(take.goal, rail, 249, column, 20, white, .regular, lines: 8)
         let top = 286 + h
         c.setFillColor(hairline.cgColor)
         c.fill(CGRect(x: rail, y: top, width: column, height: 1))
-        text("DISPATCHED ACTIONS", rail, top + 25, column, 14, muted, .semibold)
+        text(
+            take.commandSession == true ? "CHECKED RESULTS" : "DISPATCHED ACTIONS", rail, top + 25,
+            column, 14, muted, .semibold)
         let seen = events.prefix { $0.time <= time }
-        if seen.isEmpty { text("No action dispatched yet", rail, top + 61, column, 17, muted) }
+        if seen.isEmpty {
+            text(
+                take.commandSession == true ? "Waiting for first result" : "No action dispatched yet",
+                rail, top + 61, column, 17, muted)
+        }
         let rows = max(1, Int((page.maxY - top - 55) / 75))
         for (i, event) in seen.suffix(rows).enumerated() {
             let y = top + 57 + CGFloat(i * 75)
@@ -177,12 +194,18 @@ struct Replay {
                 verb += " “\(value)”"
             }
             text(verb, rail + 90, y, column - 90, 19, current ? accent : white, .semibold)
-            text(event.label, rail + 90, y + 26, column - 90, 17, muted)
+            let sources = [
+                "model": "Model", "ordered_model": "Ordered step", "cues": "Local tracking",
+                "command": "Local command", "apple": "On-device", "workflow": "Workflow", "mock": "Mock",
+            ]
+            let who = event.source.flatMap { sources[$0] }
+            let label = who.map { event.verb == .press ? $0 : $0 + " · " + event.label } ?? event.label
+            text(label, rail + 90, y + 26, column - 90, 17, muted)
         }
         // Annotate only the last captured view of the target. Its coordinates
         // are meaningless on a new page, even a single tick after a navigation.
         let nextFrame = index + 1 < frames.count ? frames[index + 1].time : .infinity
-        if !final,
+        if !final, take.commandSession != true,
             let e = events.first(where: {
                 $0.time >= frames[index].time && $0.time < nextFrame
                     && $0.time >= time - 0.30 && $0.time <= time + 0.38
@@ -208,10 +231,29 @@ struct Replay {
         }
         let cut = final && duration > 180 ? "   ·   Cut from 03:00 to final frame" : ""
         let detail: String
-        if syntheticSpeech {
+        if take.commandSession == true {
+            detail =
+                take.model == "Offline rehearsal"
+                ? "Offscreen Mac views   ·   Scripted instructions, approvals and model responses   ·   Muted audio"
+                : "Offscreen Mac views   ·   Scripted instructions and approvals   ·   Text-only model review   ·   Muted audio"
+        } else if take.native == true {
+            detail =
+                "Offscreen AppKit controls   ·   State captured after each action   ·   Test approvals"
+        } else if take.autonomousDirections == true {
+            if events.isEmpty {
+                detail = "Isolated practice   ·   No direction was dispatched"
+            } else if take.model.contains("Luna") {
+                detail =
+                    "Isolated practice   ·   Luna checks the start   ·   Local tracking for later keys"
+            } else {
+                detail =
+                    "Isolated practice   ·   Fixed offline start   ·   Local tracking for later keys"
+            }
+        } else if syntheticSpeech {
             detail = "Recorded page frames   ·   Generated speech   ·   Test driver chose the directions"
         } else if !events.isEmpty && events.allSatisfy({ $0.verb == .press }) {
-            detail = "Recorded page frames   ·   Key presses from the local test driver"
+            detail =
+                "Recorded page frames   ·   Verified key dispatches   ·   See gallery for decision source"
         } else {
             detail =
                 "Recorded page frames   ·   Dispatch targets outlined   ·   Approvals by the test harness"
@@ -295,7 +337,8 @@ struct Replay {
         }
         try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: temp.path)
         try fm.moveItem(at: temp, to: output)
-        print("Rendered \(total) frames at \(fps) fps. \(events.count) dispatches.")
+        let kind = take.commandSession == true ? "checkpoints" : "dispatches"
+        print("Rendered \(total) frames at \(fps) fps. \(events.count) \(kind).")
     }
 }
 

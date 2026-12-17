@@ -19,7 +19,7 @@ test-engine:
 	cd engine && .venv/bin/python -m pytest -q -m 'not integration'
 
 test: test-engine test-benchmark
-	$(PY) -B -m unittest scripts.test_prune_test_builds
+	$(PY) -B -m unittest scripts.test_prune_test_builds scripts.test_trial_gallery
 	npm --prefix extension test
 	$(SWIFT) test
 
@@ -28,7 +28,7 @@ test-integration: fixture-desktop test-rally
 	$(PY) -I -B benchmarks/session/browser_check.py
 	$(PY) -I -B benchmarks/play/browser_check.py
 	cd engine && .venv/bin/python -m pytest -q -m integration
-	$(SWIFT) test -Xswiftc -DORBIT_ENGINE_TEST --filter 'Engine(Integration)?Tests|testCommandBarProgressFitsInBothAppearances|ArrowControlsTests'
+	$(SWIFT) test -Xswiftc -DORBIT_ENGINE_TEST --filter 'Engine(Integration)?Tests|testCommandBarProgressFitsInBothAppearances|ArrowControlsTests|LiveSessionTests|LiveObservationTests|LiveNativeControlsTests'
 
 # Keep the independently authored suite byte-for-byte intact, including during formatting.
 .PHONY: test-rally
@@ -86,6 +86,30 @@ rehearse-board: fixtures/chess/node_modules/chess.js/package.json
 	$(SWIFT) run OrbitOpenAICheck --rehearse-board
 
 .PHONY: test-apple test-sources test-public
+.PHONY: test-live rehearse-everyday check-everyday-pages test-live-speech test-live-speech-strict
+LIVE_TEST_FLAGS := -Xswiftc -DORBIT_ENGINE_TEST -Xswiftc -DORBIT_OFFICE_TRIAL -Xswiftc -DORBIT_PUBLIC_DAY
+test-live:
+	$(SWIFT) test $(LIVE_TEST_FLAGS) --filter 'Live(Session|Observation|Request|Lookup|NativeControls|Files.*|Activity.*|IntentBoundary)Tests|DocumentOpening(Engine)?Tests|MusicPlayback(Protocol)?Tests|LocalAudio(Engine)?Tests|PDF.*Tests|OfficeDayEngineTests|MixedDraftTests|FileComparisonTests|ContinuousVoiceTests'
+	cd engine && .venv/bin/python -m pytest -q tests/test_live_*.py
+
+# Explicit opt-in. Synthetic speech only. A missing model is downloaded into
+# a private temporary directory unless ORBIT_VOICE_JOURNEY_MODELS is set.
+SPEECH_TEST_FLAGS := --scratch-path .build/live-speech -j 4 -Xswiftc -DORBIT_ENGINE_TEST -Xswiftc -DORBIT_LIVE_SPEECH
+test-live-speech test-live-speech-strict:
+	test -x build/whisper/whisper-cli || $(MAKE) whisper
+	ORBIT_VOICE_JOURNEY_RECOVERY=$(if $(filter test-live-speech,$@),1,0) $(SWIFT) test $(SPEECH_TEST_FLAGS) --filter 'LiveSpeech(Endpoint|Journey)Tests'
+
+rehearse-everyday:
+	$(SWIFT) test $(LIVE_TEST_FLAGS) --filter 'OfficeDayEngineTests'
+	$(SWIFT) run $(LIVE_TEST_FLAGS) OrbitOpenAICheck --check-appkit-day
+	$(SWIFT) run $(LIVE_TEST_FLAGS) OrbitOpenAICheck --check-appkit-free
+	$(SWIFT) run $(LIVE_TEST_FLAGS) OrbitOpenAICheck --rehearse-native-session
+
+# Optional public reads and a sealed solo practice tab. Never uses an API key.
+check-everyday-pages:
+	$(SWIFT) run $(LIVE_TEST_FLAGS) OrbitOpenAICheck --check-everyday-pages
+	$(SWIFT) run $(LIVE_TEST_FLAGS) OrbitOpenAICheck --check-direction-page
+
 test-sources:
 	$(SWIFT) test -Xswiftc -DORBIT_ENGINE_TEST -Xswiftc -DORBIT_APPLE_MODEL_TEST -Xswiftc -DORBIT_LOCAL_SYNTHESIS_TESTS --filter 'testAutomaticComparisonOfTwoIndependentNotices|AnswerOutlineTests/testApple|AnswerGroundingTests/testApple|MixedSourceEvaluationTests'
 

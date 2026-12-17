@@ -1,5 +1,6 @@
 import Foundation
 import InteractionSupport
+import OrbitCore
 import OrbitIPC
 
 /// Only linked into the developer executable. The app has no recording switch.
@@ -9,7 +10,7 @@ struct TrialCamera {
     let engine: EngineConfiguration
     let live: Bool
 
-    init(root: URL, config: EngineConfiguration, live: Bool) throws {
+    init(root: URL, config: EngineConfiguration, live: Bool, directions: Bool = false) throws {
         guard !config.bundled, root.path.hasPrefix("/private/tmp/orbit-x-"),
             config.data.deletingLastPathComponent().path == root.path
         else { throw OrbitOpenAICheck.Failure.settings }
@@ -33,7 +34,7 @@ struct TrialCamera {
         try fm.createSymbolicLink(
             at: scratch.appendingPathComponent("launch.py"),
             withDestinationURL: config.engineDirectory.appendingPathComponent(
-                "tests/record_interactions.py"))
+                directions ? "tests/record_direction_trial.py" : "tests/record_interactions.py"))
         engine = EngineConfiguration(
             python: scratch.appendingPathComponent(".venv/bin/python"),
             data: config.data, socketPath: config.socketPath)
@@ -53,8 +54,9 @@ struct TrialCamera {
         try Data().write(to: dir.appendingPathComponent("events.jsonl"))
     }
 
-    func action(_ site: InteractionSite, _ permit: InteractionPermit) throws {
+    func action(_ site: InteractionSite, _ permit: InteractionPermit, source: DecisionSource?) throws {
         var event = ["verb": permit.verb, "label": permit.text]
+        event["source"] = source?.rawValue
         event["value"] = permit.value
         try JSONEncoder().encode(event).write(
             to: base.appendingPathComponent(site.name).appendingPathComponent("permit.json"),
@@ -75,6 +77,8 @@ struct TrialCamera {
             "play": "Pilot four rounds", "todo": "Add two tasks in order",
             "form": "Fill a practice form", "catalogue": "Browse the travel catalogue",
             "search": "Search a public library",
+            "rounds": "Prioritize room visits", "switches": "Enable a delayed input",
+            "mystery": "Find a book from a clue",
         ]
         let result: [String: Any] = [
             "title": titles[site.name] ?? "Browser task",

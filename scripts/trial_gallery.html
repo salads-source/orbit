@@ -146,6 +146,11 @@
         font-size: 13px;
         color: var(--hint);
       }
+      .sample {
+        margin-top: 7px;
+        font-size: 12px;
+        color: var(--hint);
+      }
       .counts span,
       .verdict {
         display: inline-flex;
@@ -207,6 +212,23 @@
         color: var(--hint);
         margin: 7px 0 0;
         overflow-wrap: anywhere;
+      }
+      .provenance {
+        margin-top: 16px;
+        line-height: 1.6;
+        color: #d3dce4;
+        font-size: 14px;
+        overflow-wrap: anywhere;
+      }
+      #source {
+        display: inline-block;
+        margin-right: 6px;
+        padding: 1px 8px;
+        border-radius: 6px;
+        background: #18322f;
+        color: var(--mint);
+        font-size: 13px;
+        font-weight: 550;
       }
       .actions {
         display: flex;
@@ -303,6 +325,11 @@
         align-items: flex-start;
         gap: 14px;
       }
+      .provenance + .result {
+        border-left: 2px solid var(--amber);
+        margin: 14px 0 0;
+        padding: 3px 0 3px 12px;
+      }
       .verdict {
         flex-shrink: 0;
         font-size: 14px;
@@ -335,6 +362,11 @@
         font-size: 13px;
         color: var(--hint);
         line-height: 1.6;
+      }
+      #method {
+        margin-top: 8px;
+        font-size: 14px;
+        overflow-wrap: anywhere;
       }
       #file {
         display: inline-flex;
@@ -444,6 +476,10 @@
       .entry[aria-current]:hover {
         background: #18322f;
       }
+      .entry.bad[aria-current],
+      .entry.bad[aria-current]:hover {
+        background: #392e21;
+      }
       .entry .number {
         font-size: 13px;
         color: #8f9aa9;
@@ -481,7 +517,9 @@
         height: 15px;
         margin: 0 0 4px auto;
       }
-      #list .bad small {
+      #list .bad small,
+      #list .bad[aria-current] strong,
+      #list .bad[aria-current] .number {
         color: var(--amber);
       }
       .shortcuts {
@@ -720,6 +758,10 @@
             </button>
           </div>
         </div>
+        <p class="provenance" aria-live="polite">
+          <strong id="source"></strong>
+          <span id="decision"></span>
+        </p>
         <section class="player" id="player" aria-label="Video player">
           <div class="video">
             <video
@@ -728,7 +770,7 @@
               disableremoteplayback
               preload="auto"
               tabindex="0"
-              aria-describedby="method"
+              aria-describedby="source decision method verdict outcome"
               aria-keyshortcuts="Space ArrowLeft ArrowRight"
             ></video>
             <div id="fault" hidden>
@@ -758,7 +800,7 @@
             </button>
           </div>
         </section>
-        <div class="result">
+        <div class="result" id="result" role="status">
           <div class="verdict" id="verdict">
             <svg aria-hidden="true"><use /></svg>
             <span></span>
@@ -767,8 +809,9 @@
         </div>
         <div class="details">
           <div>
-            <h3>Instruction</h3>
+            <h3 id="goalTitle">Test goal</h3>
             <p id="goal"></p>
+            <h3>Test setup and limits</h3>
             <p id="method"></p>
             <a id="file" target="_blank" rel="noopener">
               Open MP4
@@ -789,14 +832,37 @@
           <h2 id="indexHeading">Recordings</h2>
           <span id="size"></span>
         </div>
-        <div
-          class="filter"
-          role="group"
-          aria-label="Filter by recording source"
-        >
+        <p class="sample">Each rerun counts as a separate attempt.</p>
+        <div class="filter" role="group" aria-label="Filter recordings">
           <button data-show="all" aria-pressed="true">All</button>
-          <button data-show="public" aria-pressed="false">Public sites</button>
-          <button data-show="local" aria-pressed="false">Local fixtures</button>
+          <button
+            data-show="public"
+            aria-pressed="false"
+            aria-label="Public sites"
+          >
+            Public
+          </button>
+          <button
+            data-show="local"
+            aria-pressed="false"
+            aria-label="Local fixtures"
+          >
+            Local
+          </button>
+          <button
+            data-show="native"
+            aria-pressed="false"
+            aria-label="Native Mac fixtures"
+          >
+            Mac
+          </button>
+          <button
+            data-show="failed"
+            aria-pressed="false"
+            aria-label="Failed tests"
+          >
+            Failed
+          </button>
         </div>
         <ol id="list"></ol>
         <div class="shortcuts">
@@ -827,45 +893,58 @@
         press: "Press",
         select: "Select",
         read: "Read",
+        open: "Open",
+        scroll: "Scroll",
+        highlight: "Highlight",
+        export: "Save copy",
+        play: "Play",
+        pause: "Pause",
+        resume: "Resume",
+        stop: "Stop",
+        rename: "Rename",
+        undo: "Undo",
+        move: "Move",
+        close: "Close",
       };
-      const summaries = {
-        "01-gutenberg-search.mp4":
-          "The results page opened for “Treasure Island”.",
-        "02-todo.mp4": "Both tasks were added in order and stayed active.",
-        "03-selenium-form.mp4":
-          "Orbit filled the search field and selected “Two”. The form stayed open without submission.",
-        "04-travel-catalogue.mp4":
-          "Orbit followed the Travel category to the product page for “See America”.",
-        "05-2048-voice.mp4":
-          "The test harness chose 12 legal moves and checked the board after each one. Whisper recognized the generated speech. Orbit sent the matching arrow keys.",
-        "06-flight-game.mp4":
-          "Orbit flew all four legs of Beacon Drift and met the landing fuel requirement.",
-        "07-archive.mp4":
-          "Orbit filed “Awake” under Interviews on the Teal rack and added the tag “Murmur”.",
-        "08-proof.mp4":
-          "Orbit inspected Harrier, chose the recommended Canvas paper and saved the proof.",
-        "09-workshops.mp4":
-          "Orbit shortlisted Textiles and Basketry while keeping the earlier choices.",
-        "10-rehearsal.mp4":
-          "Orbit moved Peregrine to Copper, the smallest available studio that fit the cast.",
-        "11-shelf-unconfirmed.mp4":
-          "Orbit opened the Adventure category, then stopped because it could not verify the navigation. Clip 13 shows the successful retest.",
-        "12-documentation.mp4":
-          "Orbit followed two documentation links to the first chapter. A fresh read verified the selected language as English.",
-        "13-shelf-verified.mp4":
-          "Orbit opened the Adventure category, typed Treasure Island without submitting it and checked the sort order. The page showed Popularity.",
-        "14-private-reaction.mp4":
-          "Both seats matched all ten cues. Direct input won 10–0. The median response took 46 ms for direct input and 951 ms for speech, including the phrase.",
-        "15-arrow-hero.mp4":
-          "Orbit delivered ten verified keys and the public game showed 51 points. Repeated prompts can score multiple points without another press.",
+      const sources = {
+        model: "Model decisions",
+        mixed: "Model + local controls",
+        hybrid: "Model start",
+        tracking: "Local tracking",
+        speech: "Generated speech",
+        script: "Test script",
+        local: "Local automation",
+        manual: "Human input",
       };
+      const proposal = {
+        model: "Model planner",
+        ordered_model: "Model within a requested step",
+        apple: "On-device planner",
+        mock: "Offline mock",
+        command: "Local command",
+        cues: "Local tracking",
+        startup: "Workspace setup",
+        verifier: "Local verification",
+        workflow: "Saved workflow",
+        other: "Other planner",
+      };
+      function matches(key, filter) {
+        if (filter === "all") return true;
+        if (filter === "failed") return !data[key].passed;
+        if (filter === "native") return data[key].native === true;
+        return data[key].fixture === (filter === "local");
+      }
       const count = files.filter((key) => data[key].passed).length;
-      $("passCount").textContent = count + " verified";
-      $("unknownCount").textContent = files.length - count + " unconfirmed";
+      $("passCount").textContent = count + " passed";
+      $("unknownCount").textContent = files.length - count + " failed";
       const clock = (t) =>
         Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0");
       const source = (trial) =>
-        trial.fixture ? "Local fixture" : trial.site.replace(/^www\./, "");
+        trial.native
+          ? "Mac fixture"
+          : trial.fixture
+            ? "Local fixture"
+            : trial.site.replace(/^www\./, "");
       const selectedHash = () =>
         files.find((key) => "#" + key.slice(0, -4) === location.hash);
       let active,
@@ -882,20 +961,24 @@
         if (on) element.setAttribute("aria-current", role);
         else element.removeAttribute("aria-current");
       }
-      function revealPlayer() {
+      function revealPlayer(withContext = false) {
         const box = $("player").getBoundingClientRect();
+        const top = withContext
+          ? $("title").getBoundingClientRect().top
+          : box.top;
         if (
           !document.fullscreenElement &&
-          (box.top < 0 || box.bottom > innerHeight)
+          (top < 0 || box.bottom > innerHeight)
         ) {
-          $("player").scrollIntoView({ block: "nearest" });
+          if (withContext) $("title").scrollIntoView({ block: "start" });
+          else $("player").scrollIntoView({ block: "nearest" });
         }
       }
       function navigate(offset) {
         const key = visible[visible.indexOf(active) + offset];
         if (key) {
           select(key);
-          revealPlayer();
+          revealPlayer(true);
         }
       }
       function intoList(element) {
@@ -919,9 +1002,7 @@
         if (active) intoList(entries.get(active));
       }
       function filter(kind) {
-        visible = files.filter(
-          (key) => kind === "all" || data[key].fixture === (kind === "local"),
-        );
+        visible = files.filter((key) => matches(key, kind));
         filters.forEach((item) =>
           item.setAttribute("aria-pressed", String(item.dataset.show === kind)),
         );
@@ -930,9 +1011,7 @@
       }
       for (const item of filters) {
         const kind = item.dataset.show;
-        item.disabled =
-          kind !== "all" &&
-          !files.some((key) => data[key].fixture === (kind === "local"));
+        item.disabled = !files.some((key) => matches(key, kind));
         item.onclick = () => filter(kind);
       }
       files.forEach((key, i) => {
@@ -943,10 +1022,13 @@
         b.innerHTML =
           '<span class="number"></span><span><strong></strong><small></small></span>' +
           '<span class="length"><svg aria-hidden="true"><use/></svg><span></span></span>';
-        b.querySelector(".number").textContent = String(i + 1).padStart(2, "0");
+        b.querySelector(".number").textContent =
+          key.match(/^\d+(?=-)/)?.[0] ?? String(i + 1).padStart(2, "0");
         b.querySelector("strong").textContent = trial.title;
         b.querySelector("small").textContent =
-          source(trial) + (trial.passed ? "" : " · Unconfirmed");
+          (trial.passed ? "" : "Failed · ") +
+          source(trial) +
+          (trial.evidence ? " · " + sources[trial.evidence.kind] : "");
         b.querySelector(".length span").textContent = clock(
           Math.round(trial.duration),
         );
@@ -956,7 +1038,8 @@
           [
             trial.title,
             source(trial),
-            trial.passed ? "Verified" : "Unconfirmed",
+            trial.passed ? "Passed" : "Failed",
+            sources[trial.evidence?.kind] ?? "Source unknown",
             clock(Math.round(trial.duration)),
           ].join(", "),
         );
@@ -965,7 +1048,7 @@
           if (matchMedia("(max-width:840px)").matches) {
             $("play").focus({ preventScroll: true });
             window.scrollTo(0, 0);
-          } else revealPlayer();
+          } else revealPlayer(true);
         };
         li.append(b);
         $("list").append(li);
@@ -990,7 +1073,13 @@
         if (voice && step.verb === "press")
           return "“" + step.label + "” → " + step.value;
         if (!step.value) return action + " · " + step.label;
-        if (step.verb === "press") return action + " " + step.value;
+        if (step.verb === "press")
+          return (
+            action +
+            " " +
+            step.value +
+            (step.source || !step.label ? "" : " · " + step.label)
+          );
         return action + " “" + step.value + "” · " + step.label;
       }
       function select(key) {
@@ -1009,33 +1098,45 @@
         $("title").textContent = t.title;
         document.title = t.title + " · Orbit";
         $("context").textContent =
-          (t.fixture ? "Local fixture" : "Public site · " + source(t)) +
+          (t.fixture ? source(t) : "Public site · " + source(t)) +
           "  /  " +
           t.model;
+        $("goalTitle").textContent = t.commandSession
+          ? "Session outline"
+          : "Test goal";
         $("goal").textContent = t.goal;
+        const note = t.evidence;
+        $("source").textContent = sources[note?.kind] ?? "Source unknown";
+        $("decision").textContent =
+          note?.decision ??
+          "This recording does not identify who chose each action.";
         $("method").textContent =
-          key === "14-private-reaction.mp4"
-            ? "Two isolated Orbit sessions followed their own visible cues. A test controller spoke to A through local Whisper and entered directions directly on B. The private server scored the match. No human opponents or planner calls."
-            : key === "15-arrow-hero.mp4"
-              ? "The local test driver read the moving arrows in recorded browser frames. Orbit checked each direction on the live site. Site recording was turned off and uploads were blocked. No planner calls."
-              : t.voice
-                ? "macOS generated the spoken commands. Whisper recognized them locally and Orbit converted each transcript into a key press."
-                : "The model received filtered text only. The test harness approved the permitted actions and checked the result.";
+          note?.limits ??
+          "The test controls and approval rules were not documented.";
         $("verdict").className = "verdict " + (t.passed ? "good" : "bad");
         $("verdict").querySelector("span").textContent = t.passed
-          ? "Verified"
-          : "Unconfirmed";
+          ? "Test passed"
+          : "Test failed";
         icon($("verdict"), t.passed ? "verified" : "unknown");
         $("outcome").textContent =
-          (t.passed || key === "11-shelf-unconfirmed.mp4") && summaries[key]
-            ? summaries[key]
-            : t.passed
-              ? "The harness verified the final state."
-              : "The requested result could not be verified.";
-        $("stepsTitle").textContent = "Dispatched actions · " + t.steps.length;
-        $("stepsHelp").textContent = t.steps.length
-          ? "Choose an action to jump to its dispatch frame."
-          : "No actions were dispatched.";
+          note?.result ??
+          (t.passed
+            ? "The test reported a pass without further detail."
+            : "The test did not confirm the requested result.");
+        // Failed attempts should be identifiable before playback, even on a small screen.
+        if (t.passed) $("player").after($("result"));
+        else $("player").before($("result"));
+        $("stepsTitle").textContent =
+          (t.commandSession ? "Verified checkpoints" : "Dispatched actions") +
+          " · " +
+          t.steps.length;
+        $("stepsHelp").textContent = t.commandSession
+          ? t.steps.length
+            ? "Choose a checkpoint to see the recorded result."
+            : "No result was verified."
+          : t.steps.length
+            ? "Choose an action to jump to its dispatch frame."
+            : "No actions were dispatched.";
         $("steps").replaceChildren();
         for (const step of t.steps) {
           const li = document.createElement("li"),
@@ -1044,7 +1145,9 @@
           b.innerHTML = "<span></span><span></span>";
           b.firstChild.textContent =
             clock(step.at) + "." + Math.floor((step.at % 1) * 10 + 0.00001);
-          b.lastChild.textContent = stepText(step, t.voice);
+          b.lastChild.textContent =
+            stepText(step, t.voice) +
+            (proposal[step.source] ? " · " + proposal[step.source] : "");
           b.disabled = step.at >= 180;
           b.onclick = () => {
             // Display the first frame at or after the dispatch, even between ticks.

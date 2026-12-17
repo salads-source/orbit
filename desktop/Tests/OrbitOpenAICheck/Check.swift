@@ -1,4 +1,5 @@
 import Foundation
+import InteractionSupport
 import OrbitCore
 import OrbitIPC
 import OrbitKeychain
@@ -29,6 +30,60 @@ enum OrbitOpenAICheck {
     static func main() async {
         do {
             let args = Array(CommandLine.arguments.dropFirst())
+            #if DEBUG && ORBIT_OFFICE_TRIAL && ORBIT_PUBLIC_DAY
+                if args == [EverydayCheck.nativeSession] {
+                    let session = CredentialSession()
+                    session.reuseEnabled = true
+                    combinedCredential = session
+                    defer { session.lock(); combinedCredential = nil }
+                    try await EverydayCheck().native()
+                    return
+                }
+                if args == ["--rehearse-native-session"] {
+                    let outcome = try await PaperTrial.rehearse()
+                    print(
+                        "Offline synthetic transport · \(outcome.calls) replies · \(outcome.events) verified events"
+                    )
+                    return
+                }
+                if args == ["--check-appkit-free"] {
+                    try await AppKitFree(live: false).run()
+                    return
+                }
+                if args == ["--check-direction-page"] {
+                    try await DirectionTrial().run(live: false)
+                    return
+                }
+                if args == ["--check-everyday-pages"] {
+                    try await InteractionTrial(
+                        live: false, video: true, publicOnly: true,
+                        standalone: InteractionSite.everyday()
+                    ).run()
+                    return
+                }
+                if args == [EverydayCheck.flag] || args == [EverydayCheck.recheck] {
+                    let session = CredentialSession()
+                    session.reuseEnabled = true
+                    combinedCredential = session
+                    defer { session.lock(); combinedCredential = nil }
+                    try await EverydayCheck().run(extended: args == [EverydayCheck.recheck])
+                    return
+                }
+            #endif
+            #if DEBUG && ORBIT_OFFICE_TRIAL
+                if args == ["--check-native-recording"] {
+                    try await AppKitDispatch(live: false, video: true).run()
+                    return
+                }
+                if args == ["--check-appkit-dispatch"] {
+                    try await AppKitDispatch(live: false).run()
+                    return
+                }
+                if args == ["--check-appkit-day"] {
+                    try await AppKitDay(live: false).run()
+                    return
+                }
+            #endif
             defer {
                 if let summary = usage.summary {
                     FileHandle.standardError.write(Data((summary + "\n").utf8))

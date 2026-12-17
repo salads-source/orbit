@@ -8,6 +8,7 @@ import OrbitCore
     enum Scope {
         case browser(Set<String>)
         case nativeFixture
+        case syntheticFiles
     }
 
     private let scope: Scope
@@ -46,6 +47,8 @@ import OrbitCore
                     key.hasPrefix("display:") && set.enabled && set.count > 0
                 })
             else { throw OrbitOpenAICheck.Failure.settings }
+        case .syntheticFiles:
+            guard settings.masks["files"] == nil else { throw OrbitOpenAICheck.Failure.settings }
         }
         self.settings = settings
         self.scope = scope
@@ -56,6 +59,7 @@ import OrbitCore
         switch scope {
         case .browser(let origins): matches = origins.contains(target)
         case .nativeFixture: matches = target == FixtureChannel.target
+        case .syntheticFiles: matches = target == "files"
         }
         guard matches, current == settings else { throw OrbitOpenAICheck.Failure.settings }
     }

@@ -36,6 +36,9 @@ STATIC = {
     "https://books.toscrape.com/",
     "https://docs.python.org/3/",
     "https://www.gutenberg.org/",
+    "https://todomvc.com/examples/react/dist/",
+    "https://the-internet.herokuapp.com/dynamic_controls",
+    "https://books.toscrape.com/catalogue/category/books/poetry_23/index.html",
 }
 LOCAL = {"/play", "/shelves", "/proofs", "/workshops", "/rehearsals"}
 
@@ -141,6 +144,7 @@ class TrialPage(PlaywrightBackend):
                 time=time(),
                 verb=action.action,
                 label=meta["label"],
+                source=meta.get("source"),
                 value=meta.get("value"),
                 **(rect or {"x": 0, "y": 0, "width": 0, "height": 0}),
             )

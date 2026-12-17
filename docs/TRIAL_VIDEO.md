@@ -1,19 +1,44 @@
-# Browser trial replays
+# Orbit trial recordings
 
-On the development Mac, run `open recordings/index.html` from the repository. The index opens offline and offers a filter, playback speed and dispatch timestamps. Click an action to jump to its frame. The recordings themselves live outside Git and outside Orbit.app. A clean clone contains the tools only.
+On the development Mac, run `open recordings/index.html` from the repository. The offline index provides filters, playback speed and a timeline. Select **Mac** for the native trials. Each clip identifies who supplied the actions, what the harness controlled and what the grader checked. Choose an input or a checkpoint to jump to its frame. The recordings live outside Git and outside Orbit.app. A clean clone contains the tools only.
 
-## Interpreting this set
+## What counts as model choice?
+
+A paid call proves that the model was invoked. It says little about how much freedom it had. The strongest evidence comes from a single high-level goal where several controls can be used in different orders, wrong choices can actually run in a safe fixture, and an independent check grades the resulting state. In the public trials, test code vetoed proposals outside a narrow list of permitted controls. It never replaced a rejected model choice with the expected one. This is a narrower test of action selection.
+
+When the engine records the source of a proposal, new recordings can display it on that step. Older runs rely on the harness, journal and usage evidence at clip level. The 16 and 25 opening labels were corrected from that evidence. The captions for 20 and 25 were corrected to match the actual prompt. No page images, directions, timestamps or pass/fail outcomes changed. The old caption incorrectly described checking a score after every round.
+
+## Interpreting the first 25 clips
+
+Each clip counts as one attempt. These 25 recordings include 22 passes and three failures, with reruns of related tasks. The counts describe this collection. They cannot predict success on an arbitrary request. **Failed** isolates the attempts that missed a check. The gallery shows their results before playback.
+
+The [browser test driver](../desktop/Tests/OrbitOpenAICheck/InteractionTrial.swift) started a fresh browser with a chosen site and goal. GPT-6 Luna received filtered text. The driver approved permitted proposals and checked the resulting state separately. The [public task rules](../desktop/Tests/InteractionSupport/InteractionSites.swift) limited actions to the expected controls and values. Several tasks included a scripted follow-up question. The [local exercises](../benchmarks/session/scoring.py) allowed incorrect choices too.
 
 | Clips | How the action was chosen | What was measured |
 | --- | --- | --- |
-| 01–04, 12–13 | Luna, supplied with filtered text and bounded action proposals | Form input, navigation, state changes and follow-ups on public sites |
-| 05 | Synthetic utterances, transcribed by local Whisper | Twelve real moves on the public 2048 board. A separate checker validated the merge and random spawn after every move |
-| 06–10 | Luna with the same guarded action loop | Private flight, archive, proof, workshop and studio tasks with independent scoring |
-| 11 | Earlier Luna attempt | An unconfirmed category navigation. Clip 13 shows the successful retest |
-| 14 | Two private browser tasks received matching commands from independent test controllers | Server timing of ten rounds. Both seats handled all cues. The direct seat won 10–0 against the spoken seat |
-| 15 | A local test driver read coloured shapes in the public game frames | Orbit dispatched ten verified directions on Arrow Hero. The final visible score was 51 |
+| 01–04, 12–13 | Luna located controls for named steps | Public catalogue search, tasks, form edits and navigation. The tests also asked for the author, language or sort order in 01, 12 and 13 |
+| 05 | A [test script](../engine/tests/voice_direction_trial.py) rotated through legal directions. Whisper transcribed generated speech | The checker verified tile movement and a new tile after each of 12 moves on the public 2048 board |
+| 06 | Luna chose each route in a turn-based [flight exercise](../benchmarks/play/server.py) | All headings were available, including losing choices. The server checked four legs and the landing reserve |
+| 07–10 | Luna used the return slip, proof recommendation, schedule or studio capacity | The server checked saved records. In 08 it also checked the answer about the collection |
+| 11 | Luna proposed two category links | **Failed.** Orbit could not verify the Adventure click and stopped before typing. Clip 13 is a new attempt |
+| 14 | Two [test controllers](../engine/tests/reaction_trial.py) read visible cues. The recorded seat used generated speech and Whisper | Both matched all ten cues. Direct input arrived first on every round and won 10–0 |
+| 15 | A game-specific test script pressed Right and then read coloured shapes from recorded frames | Ten verified keys and 51 visible points on Arrow Hero |
+| 16 | A [name lookup](../engine/tests/record_live_directions.py) had to match the approved page. The demo opened with Right, then Orbit’s [local tracker](../engine/src/orbit/browser/cues.py) chose directions | 14 verified keys, 92 visible points and zero planner calls |
+| 17, 22 | Luna chose two rooms. The driver knew the sorted pair and approved only those exact entries | Both lists were correct. The prompt in 17 already listed rooms in ascending order. Clip 22 shuffled them |
+| 18, 23 | Luna proposed edits to delayed controls | **18 failed.** Orbit detected a conflict before dispatch and sent nothing. In 23 the controls changed as intended and Luna read “Disable” |
+| 19, 24 | Luna chose a title from a clue. The [test](../desktop/Tests/InteractionSupport/EverydaySites.swift) allowed only the expected links | Both attempts opened the same book and reported 18 copies |
+| 20, 25 | The [driver](../desktop/Tests/OrbitOpenAICheck/DirectionTrial.swift) set the URL and allowed one Luna call for the opening direction. The harness disabled site recording and scrolled to the game | **20 failed.** No key was sent. In 25 Orbit detected a prompt, Luna chose Up from four directions and the local tracker chose the next nine. The test checked each key and read a final score of 66 |
+| 21 | The [fixture](../desktop/Tests/OrbitOpenAICheck/AppKitDispatch.swift) required entering the exact code, clicking Show times, then choosing one of five slots. Luna proposed the correct slot | A synthetic AppKit window confirmed 13:00 at Park. The test used in-process controls directly and made no booking |
 
-The clips reproduce the isolated browser viewport at the original pace. They do not show a physical Mac desktop. No real microphone, human opponent or signed-in profile was used. The test controllers in 05, 14 and 15 are not shipped as autonomous game solvers. The local speech tests replay the duration of each generated phrase before recognition. A separate Swift test exercises the native command and interruption controls.
+The videos reproduce the isolated browser viewport or, in clip 21, the offscreen AppKit fixture. There was no real microphone, human opponent or signed-in profile. The controllers in 05, 14 and 15 exist only in tests. The speech trials waited for the duration of each generated phrase before recognition. The direction tracker in 16 and 25 runs locally and responds to visible cues. It does not plan a general game strategy.
+
+## Additional Mac trials
+
+**26 · Desktop rehearsal** starts with a blank command bar. [PaperTrial](../desktop/Tests/InteractionSupport/PaperTrial.swift) supplies each instruction and test approval. The offline transport supplies two synthetic answers. The 13 checkpoints include actual PDFKit navigation, highlighting and copy inspection, muted AVPlayer playback, and a file move and undo. The test renders private, offscreen views without observing the user's desktop. The recording includes short deliberate reading holds. Its caption describes the whole session. Those actions were never planned from one prompt.
+
+The [inventory trial](../desktop/Tests/OrbitOpenAICheck/AppKitFree.swift) has two separate paths. In the rehearsal, code chooses a sequence to exercise both wrong and correct edits. In the paid path, the test gives the planner one outcome and filtered controls on a shuffled native desk. The model can choose the control order and propose different short values. Approval is confined to safe inputs in this one in-process test. A separate grader inspects the saved synthetic record. No cross-application input, personal files, actual orders or physical microphone are involved.
+
+Run `make rehearse-everyday` for the local checks. No make target starts a paid recording.
 
 ## Reproducing the input tests
 
@@ -56,7 +81,8 @@ All timestamps use Unix seconds on the same clock. Each JSONL entry occupies one
 
 - `take.json` stores the strings `title`, `goal`, `site` and `model`, the boolean `passed` and the numeric `ended`. The end time must cover the last frame and event.
 - `frames.jsonl` lists `file` and `time` in chronological order. Include at least one frame. Filenames contain digits and a lowercase `.jpg` extension, such as `00001.jpg`. Each image is 1080 × 800.
-- `events.jsonl` lists `time`, `verb`, `label`, optional `value`, `x`, `y`, `width` and `height`. Supported verbs are `type`, `click`, `press`, `select` and `read`. Use top-left coordinates in the recorded viewport. Set the dimensions to zero for a page-wide read or unknown target. No dispatch may precede the first frame. An empty file represents a trial with no dispatches.
+- `events.jsonl` lists `time`, `verb`, `label`, optional `value` and `source`, `x`, `y`, `width` and `height`. See [the renderer](../scripts/render_trial.swift) for the verb vocabulary. Use top-left coordinates in the recorded viewport. Set the dimensions to zero for a page-wide read or unknown target. No dispatch may precede the first frame. Use `source` only with recorded [decision provenance](../engine/src/orbit/execution/provenance.py). An empty file represents a trial with no dispatches.
+- Native walkthroughs set both `native` and `commandSession` to true. In these recordings the rail shows checked results after each change. Their timestamps are checkpoint times. Ordinary captured inputs use dispatch times.
 
 ## Optional synthetic speech
 
@@ -70,11 +96,26 @@ Use a private take directory owned by the current user with mode `0700`. Each li
 
 The helper rejects links, overlapping clips, speech outside the replay window and videos with existing audio. It places each clip once relative to the first frame, preserves the H.264 track, adds mono AAC and keeps the final hold silent. Label the resulting audio as synthetic when presenting a trial.
 
-To include a new MP4 in the index, put only the finished movie in `recordings/`, give it a new basename and use the take that produced it.
+## Adding a recording
+
+Put the finished MP4 in `recordings/`, give it a new basename and use the take that produced it. Include an `evidence` object in `take.json` describing who chose the actions, what the test controlled and what it established. The four fields below illustrate clip 25.
+
+```json
+{
+  "kind": "hybrid",
+  "decision": "Luna chose Up. Orbit’s local tracker chose the next nine keys.",
+  "limits": "The test fixed the URL and allowed one planner call on filtered text.",
+  "result": "Orbit verified ten keys and the final visible score of 66."
+}
+```
+
+Use `model` for model decisions, `hybrid` for a model start followed by local control, `tracking` for a local tracker, `speech` for generated speech, `script` for a test script, `local` for other local automation or `manual` for a human operator. The index labels a new recording with no review as **Source unknown**. The `passed` boolean in the take determines its verdict independently of the note.
 
 ```sh
-engine/.venv/bin/python -I -B scripts/trial_gallery.py --add "16-example.mp4=$TAKE_DIRECTORY"
+engine/.venv/bin/python -I -B scripts/trial_gallery.py --add "26-example.mp4=$TAKE_DIRECTORY"
 open recordings/index.html
 ```
 
-The index contains the task title, site, model, goal, action labels and test inputs. Review the page pixels and text before sharing anything. If the repository is on a synced Desktop, the system may copy files into the user's cloud storage. Choose a non-synced location for local experiments.
+To add or revise a note separately, save the four fields as a JSON object and pass `--evidence "26-example.mp4=$NOTE_FILE"`. This also works for an existing entry. Running the generator without options rebuilds an existing index from its embedded data. The original 25 notes match the exact filenames and a digest of the recorded summary and events. A new attempt needs its own review. This check prevents accidental reuse of notes and does not authenticate the MP4.
+
+The index contains the task title, site, model, goal, action labels, test inputs and evidence note. Review the page pixels and text before sharing anything. If the repository is on a synced Desktop, the system may copy files into the user's cloud storage. Choose a non-synced location for local experiments.

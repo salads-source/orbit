@@ -1,0 +1,87 @@
+"""Check the offline index's evidence handling without videos or browser access."""
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from scripts import trial_gallery as gallery
+
+
+class TrialEvidence(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.info = {
+            "site": "Local fixture",
+            "title": "Synthetic test",
+            "model": "Local",
+            "goal": "Observe",
+            "ended": 20,
+            "passed": False,
+        }
+        self.note = {
+            "kind": "script",
+            "decision": "A test picked the input.",
+            "limits": "No changes allowed.",
+            "result": "No evidence of success.",
+        }
+        (self.root / "frames.jsonl").write_text('{"time": 19}\n')
+        (self.root / "events.jsonl").write_text("")
+
+    def take(self, **changes):
+        (self.root / "take.json").write_text(json.dumps(self.info | changes))
+        return gallery.take(self.root)
+
+    def test_note_is_display_only(self):
+        extra = {"passed": True, "private_path": "ignored"}
+        trial = self.take(evidence=self.note | extra)
+        self.assertIs(trial["passed"], False)
+        self.assertEqual(trial["steps"], [])
+        self.assertEqual(trial["evidence"], self.note)
+
+    def test_legacy_runs_do_not_guess_from_model_or_filename(self):
+        take = self.take(model="GPT-6 Luna", autonomousDirections=True)
+        self.assertNotIn("evidence", take)
+        self.assertIsNone(gallery.reviewed("25-solo-direction.mp4", take))
+
+    def test_reused_filenames_cannot_inherit_reviewed_results(self):
+        take = self.take()
+        note = (gallery.summary_id(take), *self.note.values())
+        with patch.dict(gallery.NOTES, {"attempt.mp4": note}):
+            self.assertEqual(gallery.reviewed("attempt.mp4", take), self.note)
+            for changed in ({"passed": True}, {"goal": "Edit"}, {"steps": [{"at": 0.5}]}):
+                self.assertIsNone(gallery.reviewed("attempt.mp4", take | changed))
+
+    def test_malformed_notes_rejected(self):
+        for change in ({"kind": "maybe"}, {"result": " "}, {"limits": 5}, {"decision": None}):
+            with self.assertRaises(ValueError):
+                self.take(evidence=self.note | change)
+        with self.assertRaises(ValueError):
+            self.take(passed="false")
+
+    def test_command_session_checkpoints_are_distinct_from_input(self):
+        self.assertFalse(self.take()["commandSession"])
+        self.assertTrue(self.take(native=True, commandSession=True)["commandSession"])
+        with self.assertRaises(ValueError):
+            self.take(commandSession=True)
+
+    def test_per_action_source_is_explicit_not_inferred_from_trial_model(self):
+        def read(source):
+            event = {"verb": "click", "label": "Next", "time": 19.4, "source": source}
+            (self.root / "events.jsonl").write_text(json.dumps(event) + "\n")
+            return self.take(model="Luna")["steps"][0]
+
+        self.assertNotIn("source", read(None))
+        for choice in gallery.SOURCES:
+            self.assertEqual(read(choice)["source"], choice)
+        with self.assertRaises(ValueError):
+            read("title from page")
+
+    def test_reviewed_clips(self):
+        self.assertTrue({f"{i:02}" for i in range(1, 26)} <= {key[:2] for key in gallery.NOTES})
+        for _, kind, decision, limits, result in gallery.NOTES.values():
+            self.assertIn(kind, gallery.KINDS)
+            self.assertTrue(decision and limits and result)

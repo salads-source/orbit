@@ -1,0 +1,118 @@
+"""Opt-in local QA of the generated recording index and its real media files.
+
+Uses a new offline Playwright profile. No Chrome account, installed extension
+or developer profile. The files must come from the private Orbit test folder.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from playwright.sync_api import Page, sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1] / "recordings"
+
+
+def check(page: Page) -> None:
+    assert not ROOT.is_symlink() and not (ROOT / "index.html").is_symlink()
+    page.set_default_timeout(7000)
+    errors: list[str] = []
+    page.on("pageerror", lambda _: errors.append("gallery script error"))
+    page.on(
+        "request",
+        lambda request: (
+            errors.append("external request") if urlsplit(request.url).scheme != "file" else None
+        ),
+    )
+    page.goto((ROOT / "index.html").as_uri())
+    catalogue = json.loads(page.locator("#trials").text_content() or "{}")
+    assert catalogue and all(
+        re.fullmatch(r"[\w-]+\.mp4", name)
+        and (ROOT / name).is_file()
+        and not (ROOT / name).is_symlink()
+        for name in catalogue
+    )
+    assert page.locator("#list button").count() == len(catalogue)
+    clip = page.locator("#clip")
+    seeks = 0
+    for index, (name, trial) in enumerate(catalogue.items()):
+        page.locator("#list button").nth(index).click()
+        page.wait_for_function(
+            """name => {
+              const clip = document.querySelector("#clip")
+              return clip.currentSrc.endsWith('/' + name) && clip.readyState >= 2
+                && !clip.seeking && !clip.error && clip.videoWidth > 0
+            }""",
+            arg=name,
+        )
+        assert page.locator("#title").text_content() == trial["title"]
+        assert page.locator("#goal").text_content() == trial["goal"]
+        checked = trial.get("commandSession") is True
+        assert ("checkpoints" in page.locator("#stepsTitle").inner_text().lower()) == checked
+        assert page.locator("#steps button").count() == len(trial["steps"])
+        assert page.locator("#verdict").inner_text().lower() == (
+            "test passed" if trial["passed"] else "test failed"
+        )
+        assert page.locator("#fault").is_hidden()
+        if trial.get("evidence"):
+            assert page.locator("#decision").text_content() == trial["evidence"]["decision"]
+            assert page.locator("#method").text_content() == trial["evidence"]["limits"]
+        duration = clip.evaluate("el => el.duration")
+        assert abs(duration - trial["duration"]) < 0.15, name
+        for step, item in enumerate(trial["steps"]):
+            button = page.locator("#steps button").nth(step)
+            if item["at"] >= 180:
+                assert button.is_disabled()
+                continue
+            button.click()
+            page.wait_for_function(
+                """t => {
+                    const v = document.getElementById('clip')
+                    return !v.seeking && v.readyState >= 2 && v.currentTime >= t - .001 &&
+                         v.currentTime <= t + .10
+                }""",
+                arg=item["at"],
+            )
+            seeks += 1
+        print(name, len(trial["steps"]), round(duration, 2))
+    for width, height in [(1180, 780), (838, 980), (390, 844), (320, 620)]:
+        page.set_viewport_size(dict(width=width, height=height))
+        for category, predicate in (
+            ("native", lambda t: bool(t.get("native"))),
+            ("failed", lambda t: not t["passed"]),
+            ("public", lambda t: not t["fixture"]),
+            ("local", lambda t: t["fixture"]),
+            ("all", lambda t: True),
+        ):
+            expected = sum(predicate(t) for t in catalogue.values())
+            button = page.locator(f'[data-show="{category}"]')
+            if not expected:
+                assert button.is_disabled()
+                continue
+            button.click()
+            assert page.locator("#list button:visible").count() == expected
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"), (
+                width,
+                category,
+            )
+            assert page.locator(".filter").evaluate("e=>e.scrollWidth<=e.clientWidth+1"), (
+                width,
+                category,
+            )
+    assert not errors, errors
+    print(
+        f"{len(catalogue)} media files decoded, {seeks} timestamps checked, four widths, no external requests."
+    )
+
+
+if __name__ == "__main__":
+    with sync_playwright() as automation:
+        browser = automation.chromium.launch(headless=True, channel="chrome")
+        try:
+            context = browser.new_context(offline=True, service_workers="block")
+            check(context.new_page())
+        finally:
+            browser.close()

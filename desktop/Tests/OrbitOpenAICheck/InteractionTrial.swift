@@ -14,7 +14,7 @@ import OrbitIPC
     static let paid = "--approve-one-luna-interaction-session-usd-0.04"
     // Quarters of a microdollar. Reserve one entire in-flight response
     // (49,152 UTF-8 request bytes + 8,192 overhead + 4,096 output tokens).
-    private var limit: Int { fresh ? 120_000 : 160_000 }
+    private var limit: Int { standalone != nil ? 96_000 : fresh ? 120_000 : 160_000 }
     static let reserve = 40_000
     var charged = 0
     var calls = 0
@@ -30,16 +30,21 @@ import OrbitIPC
 
     private let video: Bool
     private let publicOnly: Bool
+    private let standalone: [InteractionSite]?
     private var camera: TrialCamera?
 
-    init(live: Bool, fresh: Bool = false, video: Bool = false, publicOnly: Bool = false) {
+    init(
+        live: Bool, fresh: Bool = false, video: Bool = false, publicOnly: Bool = false,
+        standalone: [InteractionSite]? = nil
+    ) {
+        self.standalone = standalone
         self.video = video
         self.publicOnly = publicOnly
         self.live = live
         self.fresh = fresh
         // Freeze just the previous suite's randomisation, never the answers.
         // URLs, document identities, handles and public text inputs stay fresh.
-        if publicOnly {
+        if publicOnly || standalone != nil {
             fixtures = []
         } else if !fresh, let first = UUID(uuidString: "AACB5F72-F578-4D36-AF5B-0E9267873905"),
             let second = UUID(uuidString: "53616BA1-AEB1-4A11-AF91-6A030573A78D")
@@ -82,10 +87,15 @@ import OrbitIPC
                     InteractionSite(entry: $0, origin: catalog.origin, fixture: fixture)
                 }
             }
-            if !fresh {
+            if let standalone {
+                guard !standalone.isEmpty, standalone.count <= 5, video, publicOnly,
+                    standalone.allSatisfy({ $0.fixture == nil && $0.entry.url.hasPrefix("https://") })
+                else { throw Failure.target }
+                cases = standalone
+            } else if !fresh {
                 cases += InteractionSite.publicCases().filter { !publicOnly || !$0.entry.readOnly }
             }
-            if video {
+            if video && standalone == nil {
                 cases.append(InteractionSite.bookSearch())
                 cases += InteractionSite.additionalPublicCases()
             }
@@ -277,7 +287,7 @@ import OrbitIPC
             record.last = page
             record.lastCalls = calls
             record.used.append(permit)
-            try camera?.action(site, permit)
+            try camera?.action(site, permit, source: prompt.proposedBy)
             try check(site, starting: true)
             try await client.approve(id: id, nonce: prompt.nonce, allow: true)
         }
