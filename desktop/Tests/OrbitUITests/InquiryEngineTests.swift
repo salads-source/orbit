@@ -123,6 +123,95 @@
                 }
             }
 
+            func testFilteredFilesAreSelectedInOrderAndMustAllStillMatch() async throws {
+                try await fixture { studio, folder in
+                    let names = ["North", "East", "South", "West", "Reserve"].shuffled()
+                    for (index, name) in names.enumerated() {
+                        let text =
+                            "Region,Slots\n\(name),\(index + 2)\n"
+                            + (index == 1 ? "keep-private-token,forest@example.invalid" : "")
+                        try text.write(
+                            to: folder.appending(path: "\(name).csv"), atomically: true, encoding: .utf8)
+                    }
+                    studio.customPatterns = "keep-private-token"
+                    studio.draft = "Find my CSV files"
+                    studio.submit()
+                    let review = try XCTUnwrap(studio.inquiry)
+                    studio.searchFolder(folder, review: review)
+                    try await wait(review)
+                    let matches = try XCTUnwrap(review.results?.matches)
+                    let files = try names.map { name in
+                        try XCTUnwrap(matches.first { $0.relative == "\(name).csv" })
+                    }
+                    XCTAssertTrue(review.availableFiles.isEmpty)
+                    studio.inspectMatch(files[0], in: review, read: true)
+                    try await wait(review)
+                    XCTAssertEqual(review.availableFiles.count, 4)
+                    studio.includeFile(files[0], in: review)
+                    XCTAssertTrue(review.extraFiles.isEmpty)
+                    for file in files[1...3] {
+                        studio.includeFile(file, in: review)
+                        try await wait(review)
+                        studio.includeFile(file, in: review)
+                        XCTAssertFalse(review.busy)
+                    }
+                    XCTAssertTrue(review.availableFiles.isEmpty)
+                    studio.includeFile(files[4], in: review)
+                    XCTAssertEqual(review.extraFiles.map(\.match), Array(files[1...3]))
+                    let selected = try XCTUnwrap(studio.selectedEvidence(review))
+                    XCTAssertTrue(selected.labels.contains("PERSONAL"))
+                    XCTAssertFalse(selected.excerpt.contains("forest"))
+                    XCTAssertFalse(selected.excerpt.contains("keep-private-token"))
+                    XCTAssertFalse(selected.excerpt.contains(".csv"))
+                    XCTAssertFalse(selected.excerpt.contains(names[4]))
+                    for (offset, name) in names.prefix(4).enumerated() {
+                        XCTAssertTrue(
+                            selected.excerpt.contains("[\(offset + 1)]\nRegion,Slots\n\(name)"))
+                    }
+                    try await studio.validateEvidence(review)
+                    try await render(studio, page: "additional")
+                    try "Revised by user".write(
+                        to: folder.appending(path: files[2].relative), atomically: true, encoding: .utf8)
+                    do {
+                        try await studio.validateEvidence(review)
+                        XCTFail("Do not send any source after even one approved input changed.")
+                    } catch {}
+                    studio.endCommandEntry()
+                    XCTAssertNil(studio.inquiry)
+                    XCTAssertTrue(review.extraFiles.isEmpty)
+                    XCTAssertNil(review.folder)
+                }
+            }
+
+            func testOversizedSelectionRequiresExplicitRemovalInsteadOfSilentClipping() async throws {
+                try await fixture { studio, folder in
+                    for region in ["Spring", "Autumn", "Summer", "Winter"] {
+                        let text = String(repeating: "Plan,Window\n\(region),Morning\n", count: 300)
+                        try text.write(
+                            to: folder.appending(path: "\(region).csv"), atomically: true,
+                            encoding: .utf8)
+                    }
+                    studio.draft = "Find my CSV files"
+                    studio.submit()
+                    let review = try XCTUnwrap(studio.inquiry)
+                    studio.searchFolder(folder, review: review)
+                    try await wait(review)
+                    let matches = try XCTUnwrap(review.results?.matches)
+                    studio.inspectMatch(try XCTUnwrap(matches.first), in: review, read: true)
+                    try await wait(review)
+                    for file in matches.dropFirst() {
+                        studio.includeFile(file, in: review)
+                        try await wait(review)
+                    }
+                    XCTAssertThrowsError(try studio.selectedEvidence(review))
+                    review.extraFiles.removeAll()
+                    let single = try XCTUnwrap(studio.selectedEvidence(review))
+                    XCTAssertTrue(single.truncated)
+                    XCTAssertEqual(single.excerpt, review.evidence?.excerpt)
+                    XCTAssertTrue(studio.snapshot.tasks.isEmpty)
+                }
+            }
+
             func testCancellingReviewWhileLoadingDoesNotPresentALateResult() async throws {
                 try await fixture { studio, folder in
                     studio.draft = "Find my CSV files"

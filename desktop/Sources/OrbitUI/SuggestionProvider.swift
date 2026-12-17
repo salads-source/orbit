@@ -18,6 +18,7 @@ struct SuggestionReview {
     let revision: UUID
     let selectedSources: Set<String>
     let fileStamp: String?
+    let otherStamps: [String]
     let requestOnly: Bool
     // Kept on this Mac. The provider receives only the exact text reviewed.
     let grounding: AnswerGrounding?
@@ -78,7 +79,8 @@ extension Studio {
             operation: operation, instruction: instruction, evidence: evidence, aliases: aliases,
             provider: review.planner, profile: profile, labels: review.dataLabels.sorted(),
             revision: credentials.revision, selectedSources: review.included,
-            fileStamp: review.selection?.stamp, requestOnly: review.requestOnly,
+            fileStamp: review.selection?.stamp, otherStamps: review.extraFiles.map(\.id),
+            requestOnly: review.requestOnly,
             grounding: grounding)
         review.phase = .provider
     }
@@ -107,6 +109,7 @@ extension Studio {
                     && offered.labels == review.dataLabels.sorted()
                     && offered.selectedSources == review.included
                     && offered.fileStamp == review.selection?.stamp
+                    && offered.otherStamps == review.extraFiles.map(\.id)
                     && offered.requestOnly == review.requestOnly
                     && review.answering == (offered.operation == .answer)
                     && (!offered.remote

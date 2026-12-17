@@ -35,6 +35,18 @@ public struct TaskOutline: Equatable, Sendable {
     }
 
     public init(steps: [GoalStep], userText: String) throws {
+        if let requested = MixedSourceQuestion.draftSources(userText) {
+            // Validate the model's choice and order of tools. The same set
+            // of sources never implies permission to type or click on them.
+            guard steps.map(\.tool) == requested.steps.map(\.tool) else { throw Self.invalid }
+            for (step, source) in zip(steps, requested.steps) where source.tool == .website {
+                guard try CommandIntent.website(step.target) == source.target,
+                    step.instruction.isEmpty || Self.directRead(step.instruction)
+                else { throw Self.invalid }
+            }
+            try self.init(steps: requested.steps, userText: userText, fileFilter: requested.filter)
+            return
+        }
         try self.init(steps: steps, userText: userText, fileFilter: nil)
     }
 
@@ -198,6 +210,14 @@ public struct TaskOutline: Equatable, Sendable {
     /// independent read whether it precedes or follows the folder choice.
     public static func explicitMixedQuestion(_ userText: String) throws -> TaskOutline? {
         guard let sources = MixedSourceQuestion(userText) else { return nil }
+        return try TaskOutline(steps: sources.steps, userText: userText, fileFilter: sources.filter)
+    }
+
+    /// When the person names every source and asks for a draft, planning is
+    /// deterministic. No source is opened by this constructor. Selecting a
+    /// folder, reading each page and sharing excerpts still need review.
+    public static func explicitMixedDraft(_ userText: String) throws -> TaskOutline? {
+        guard let sources = MixedSourceQuestion.draftSources(userText) else { return nil }
         return try TaskOutline(steps: sources.steps, userText: userText, fileFilter: sources.filter)
     }
 

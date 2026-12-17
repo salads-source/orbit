@@ -6,7 +6,46 @@ struct MixedSourceQuestion {
     let steps: [GoalStep]
     let filter: LocalFileQuery
 
-    init?(_ request: String) {
+    /// A complete set of explicitly named, read-only sources followed by a
+    /// request to compose. Never infer an app from a file type, writing style
+    /// or recipient. An additional requested operation stays on the normal
+    /// multi-tool path. No provider sees a path or gets a folder grant here.
+    static func draftSources(_ request: String) -> Self? {
+        guard request.unicodeScalars.count <= 4096, TaskOutline.requestsDraft(request),
+            !request.unicodeScalars.contains(where: {
+                CharacterSet.controlCharacters.contains($0) && !$0.properties.isWhitespace
+            })
+        else {
+            return nil
+        }
+        let text = CommandIntent.requestBody(
+            request.split(whereSeparator: \.isWhitespace).joined(separator: " "))
+        let boundary =
+            #"(?i)(?:, | (?:and|then|to) )(?:(?:and|then) )?(?=(?:draft|compose|write|prepare) )"#
+        guard let split = text.range(of: boundary, options: .regularExpression) else { return nil }
+        let writing = String(text[split.upperBound...])
+        guard singleDraft(writing) else { return nil }
+        return MixedSourceQuestion(String(text[..<split.lowerBound]), sourceList: true)
+    }
+
+    /// Keep only a final writing request. Conditions, external delivery,
+    /// other tools and source references need a separate reviewed plan.
+    private static func singleDraft(_ text: String) -> Bool {
+        let prefix =
+            #"(?i)^(?:draft|compose|write|prepare) (?:[\p{L}-]+ ){0,4}?(?:e-?mail|message|reply|response|draft)\b"#
+        guard let match = text.range(of: prefix, options: .regularExpression),
+            text.range(of: #"^[\p{L}\p{M}\p{N} ,’'&-]+[.!?]?$"#, options: .regularExpression) != nil
+        else { return false }
+        let modifiers = text[..<match.upperBound].split(separator: " ").dropFirst().dropLast()
+        let description = (modifiers.joined(separator: " ") + text[match.upperBound...])
+            .replacingOccurrences(of: #"['’]"#, with: " ", options: .regularExpression)
+        let additional =
+            #"(?i)\b(?:also|using|from|according to|based on|in|via|through|inside|on (?:my|the|this)|deliver|read|review|consult|inspect|check|look up|print|call|e-mail|compose|prepare|websites?)\b"#
+        return safeRead("Read " + description)
+            && description.range(of: additional, options: .regularExpression) == nil
+    }
+
+    init?(_ request: String, sourceList: Bool = false) {
         guard request.unicodeScalars.count <= 4096, request.contains("."),
             TaskOutline.mentionsFile(request),
             !TaskOutline.requestsDraft(request),
@@ -16,7 +55,14 @@ struct MixedSourceQuestion {
         else { return nil }
         let text = CommandIntent.requestBody(
             request.split(whereSeparator: \.isWhitespace).joined(separator: " "))
-        guard let list = Self.sources(in: text) else { return nil }
+        let list: String
+        if sourceList {
+            guard let lead = text.range(of: Self.lookup, options: .regularExpression) else { return nil }
+            list = String(text[lead.upperBound...])
+        } else {
+            guard let sources = Self.sources(in: text) else { return nil }
+            list = sources
+        }
         // Separate only whole clauses. A word or comma inside a URL path
         // cannot introduce a destination.
         let clauses = list.replacingOccurrences(
@@ -26,7 +72,10 @@ struct MixedSourceQuestion {
         var steps: [GoalStep] = []
         var file: LocalFileQuery?
         var sites = Set<String>()
-        for clause in clauses {
+        for var clause in clauses {
+            if sourceList, let prefix = clause.range(of: Self.lookup, options: .regularExpression) {
+                clause.removeSubrange(prefix)
+            }
             if let last = clause.split(separator: " ").last, let address = TaskOutline.site(last) {
                 let label = String(clause[..<last.startIndex].dropLast())
                 // A bare origin and its slash spelling load the same root.
@@ -46,13 +95,14 @@ struct MixedSourceQuestion {
             return nil
         }
         self.filter = file
-        self.steps = steps + [GoalStep(tool: .answer)]
+        self.steps = steps + [GoalStep(tool: sourceList ? .draft : .answer)]
     }
+
+    private static let lookup =
+        #"(?i)^(?:read|review|check|inspect|consult|find|locate|use|using|look at|look up) "#
 
     private static func sources(in text: String) -> String? {
         let comparison = #"(?i)^(?:compare|contrast|summari[sz]e|synthesi[sz]e) "#
-        let lookup =
-            #"(?i)^(?:read|review|check|inspect|consult|find|locate|use|using|look at|look up) "#
         let ending =
             #"(?i)(?:, | (?:and|then|to) )(?:(?:and|then) )?(?=(?:tell me|answer|explain|compare|contrast|summari[sz]e|synthesi[sz]e|which|what|when|where|why|how|who)\b)"#
         if let lead = text.range(of: comparison, options: .regularExpression)

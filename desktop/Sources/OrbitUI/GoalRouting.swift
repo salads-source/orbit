@@ -48,19 +48,23 @@ struct ProtectedText: Decodable, Sendable {
     /// after recognizing a file or cross-app task.
     func consultTools(_ instruction: String, preview: Bool) -> Bool {
         do {
-            let sources = try TaskOutline.explicitMixedQuestion(instruction)
+            let compose = TaskOutline.requestsDraft(instruction)
+            let sources =
+                try compose
+                ? TaskOutline.explicitMixedDraft(instruction)
+                : TaskOutline.explicitMixedQuestion(instruction)
             let search =
                 sources == nil
                 ? try LocalFileQuery.parse(instruction) ?? TaskOutline.explicitFileQuestion(instruction)
                 : nil
-            let compose = TaskOutline.requestsDraft(instruction)
             let answer = !compose && (sources != nil || TaskOutline.requestsAnswer(instruction))
             let fileRequest = search.map { _ in RoutingText(instruction) }
             // An unsafe second reference is not the same as a file-only
             // request. Do not silently drop it while choosing the shortcut.
             if answer || compose { try fileRequest?.requireSafe() }
             let separateSite = fileRequest?.addresses.isEmpty == false
-            let mixed = separateSite || answer || TaskOutline.benefitsFromPlan(instruction)
+            let mixed =
+                sources != nil || separateSite || answer || TaskOutline.benefitsFromPlan(instruction)
             if let search, !separateSite,
                 !mixed || ((compose || answer) && !TaskOutline.needsDestinations(instruction))
             {
@@ -90,10 +94,24 @@ struct ProtectedText: Decodable, Sendable {
                     "Review a plan before opening any destination. No model was contacted and no window was read."
                 return true
             }
-            if answer, let reading = try sources ?? TaskOutline.explicitWebsiteQuestion(instruction) {
+            if let reading = try sources
+                ?? (answer ? TaskOutline.explicitWebsiteQuestion(instruction) : nil)
+            {
                 // The user supplied the full list. Show the actual order and
                 // permissions without asking a model to restate the addresses.
-                try RoutingText(instruction).requireSafe()
+                let routing = RoutingText(instruction)
+                try routing.requireSafe()
+                if reading.compose {
+                    let steps = (reading.beforeSearch?.steps ?? []) + (reading.command?.steps ?? [])
+                    guard steps.count == routing.addresses.count,
+                        steps.allSatisfy({ step in
+                            guard case .website(let url, _) = step.destination else { return false }
+                            return routing.addresses.values.contains(url)
+                        })
+                    else {
+                        throw UserIssue("Name each website with its complete address before drafting.")
+                    }
+                }
                 if let review = startInquiry(instruction) { review.configure(reading) }
             } else if preferences.provider == .mock {
                 problem = "Choose a model or use Plan on this Mac to review a multi-tool request."

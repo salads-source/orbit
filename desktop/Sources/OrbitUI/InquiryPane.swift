@@ -135,7 +135,7 @@ struct InquiryPane: View {
                         if let match = review.selection {
                             Text(
                                 verbatim:
-                                    "Only the final response can use \(match.relative). Other steps receive no file contents."
+                                    "Only the final response can use \(([match.relative] + review.extraFiles.map { $0.match.relative }).joined(separator: ", ")). Other steps receive no file contents."
                             )
                             .font(.caption).foregroundStyle(.secondary)
                         }
@@ -224,9 +224,13 @@ struct InquiryPane: View {
         if review.evidence != nil || !review.sources.isEmpty {
             let ready =
                 review.evidence?.excerpt.isEmpty == false || !review.included.isEmpty
+                || review.extraFiles.contains { !$0.detail.excerpt.isEmpty }
                 || (!review.answering && review.requestOnly)
             ScrollView {
                 VStack(alignment: .leading, spacing: 7) {
+                    if !review.extraFiles.isEmpty || !review.availableFiles.isEmpty {
+                        FileSourcePicker(studio: studio, review: review)
+                    }
                     if let detail = review.evidence {
                         if let match = review.selection {
                             Text(verbatim: match.relative).fontWeight(.medium).lineLimit(1)
@@ -239,6 +243,9 @@ struct InquiryPane: View {
                         )
                         .font(.caption).foregroundStyle(.secondary)
                     }
+                    if !review.extraFiles.isEmpty {
+                        AdditionalExcerpts(review: review)
+                    }
                     sourceChoices
                 }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
             }.frame(height: 150)
@@ -247,6 +254,7 @@ struct InquiryPane: View {
                     Button("Back to files") {
                         review.phase = .matches
                         review.evidence = nil
+                        review.extraFiles.removeAll()
                         review.selection = nil
                         review.error = nil
                     }

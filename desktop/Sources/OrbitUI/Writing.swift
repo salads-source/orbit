@@ -45,6 +45,7 @@ extension Studio {
             // Keep trusted receipt boundaries separate from the filtered
             // text. A source cannot claim to be a second reviewed result.
             var clipping = review.evidence.map { [$0.truncated] } ?? []
+            clipping += review.extraFiles.map { $0.detail.truncated }
             for source in review.sources where included.contains(source.id) {
                 guard let task = reviewedResult(source) else {
                     throw UserIssue("A source changed. Review the selection again.")

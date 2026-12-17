@@ -15,6 +15,7 @@ struct NextReview {
         case compose(Reference?)
     }
     let operation: Operation
+    private var additionalReferences = [Reference]()
     let request: String
     let session: UUID
     let planner: ProviderKind
@@ -39,6 +40,13 @@ struct NextReview {
                     .init(
                         folder: folder, result: match,
                         digest: SHA256.hash(data: Data(detail.excerpt.utf8))))
+                for item in review.extraFiles {
+                    guard review.results?.matches.contains(item.match) == true else { return nil }
+                    additionalReferences.append(
+                        Reference(
+                            folder: folder, result: item.match,
+                            digest: SHA256.hash(data: Data(item.detail.excerpt.utf8))))
+                }
             } else {
                 operation = .compose(nil)
             }
@@ -55,6 +63,8 @@ struct NextReview {
         requestsText = plan.compose || plan.answer
         answering = plan.answer
     }
+
+    var otherFiles: [Reference] { additionalReferences }
 }
 
 extension Studio {
@@ -102,11 +112,23 @@ extension Studio {
                 review.selection = reference.result
                 review.phase = .excerpt
                 performLocal(review) { [self] in
+                    var verified = [ReviewedFile]()
+                    for item in next.otherFiles {
+                        try review.budget.consumeLocalStep()
+                        let source = try await inspectReference(
+                            folder: item.folder, match: item.result, read: true, in: review)
+                        guard SHA256.hash(data: Data(source.excerpt.utf8)) == item.digest else {
+                            throw UserIssue("A selected file changed. Review the sources again.")
+                        }
+                        verified.append(ReviewedFile(match: item.result, detail: source))
+                    }
                     let detail = try await fileDetails(reference.result, in: review, read: true)
                     guard SHA256.hash(data: Data(detail.excerpt.utf8)) == reference.digest else {
                         throw UserIssue("The selected text changed. Search for the file again.")
                     }
                     review.evidence = detail
+                    review.extraFiles = verified
+                    for item in verified { review.dataLabels.formUnion(item.detail.labels) }
                     review.dataLabels.formUnion(detail.labels)
                 }
             } else if !review.sources.isEmpty {

@@ -44,16 +44,45 @@ extension Studio {
     {
         guard review.current(self), let folder = review.folder,
             review.results?.matches.contains(match) == true
-                || (review.results == nil && read && review.selection == match),
+                || (review.results == nil && read
+                    && (review.selection == match
+                        || review.extraFiles.contains { $0.match == match })),
             !read || match.canPreview,
             mode != .dryRun
         else { throw UserIssue("Choose a current result.") }
+        return try await inspectReference(folder: folder, match: match, read: read, in: review)
+    }
+
+    func inspectReference(folder: URL, match: FileMatch, read: Bool, in review: LocalInquiry)
+        async throws -> FilteredExcerpt
+    {
+        guard review.current(self), mode != .dryRun, review.folder == folder, !read || match.canPreview
+        else {
+            throw UserIssue("Review this folder again.")
+        }
         let request = FileCheck(
             folder: folder.path, relative: match.relative, stamp: match.stamp,
             excerpt: read, policy: textPolicy("files"))
         let result = try await client.call("inspect_file", request, as: FilteredExcerpt.self)
-        guard review.current(self), !Task.isCancelled else { throw CancellationError() }
+        guard review.current(self), !Task.isCancelled, review.folder == folder else {
+            throw CancellationError()
+        }
         return result
+    }
+
+    func includeFile(_ match: FileMatch, in review: LocalInquiry) {
+        guard review.phase == .excerpt, review.availableFiles.contains(match), !review.unusable,
+            review.pending == nil, let primary = review.selection
+        else { return }
+        performLocal(review) { [self] in
+            try review.budget.consumeLocalStep()
+            let detail = try await fileDetails(match, in: review, read: true)
+            guard review.phase == .excerpt, review.selection == primary,
+                review.availableFiles.contains(match), review.pending == nil
+            else { throw CancellationError() }
+            review.dataLabels.formUnion(detail.labels)
+            review.extraFiles.append(ReviewedFile(match: match, detail: detail))
+        }
     }
 
     var canRevealMatch: Bool {
@@ -71,6 +100,7 @@ extension Studio {
             try review.budget.consumeLocalStep()
             let detail = try await fileDetails(match, in: review, read: read)
             if read {
+                review.extraFiles.removeAll()
                 review.selection = match
                 review.evidence = detail
                 review.dataLabels.formUnion(detail.labels)
@@ -89,11 +119,18 @@ extension Studio {
     }
 
     func validateEvidence(_ review: LocalInquiry) async throws {
+        let selected = review.extraFiles
         if let match = review.selection {
             guard try await fileDetails(match, in: review, read: true) == review.evidence else {
                 throw UserIssue("The file changed. Search again and review a fresh excerpt.")
             }
         }
+        for file in selected {
+            guard try await fileDetails(file.match, in: review, read: true) == file.detail else {
+                throw UserIssue("A selected file changed. Review the sources again.")
+            }
+        }
+        guard review.extraFiles == selected else { throw UserIssue("The chosen files changed.") }
         _ = try selectedEvidence(review)
     }
 }

@@ -21,6 +21,7 @@ public enum LocalPlanner {
                 let (generated, tokens) = try await propose(
                     text,
                     hasWebsite: !addresses.isEmpty,
+                    explicitDraft: MixedSourceQuestion.draftSources(original ?? text) != nil,
                     wantsAnswer: TaskOutline.requestsAnswer(original ?? text), maxTokens: maxTokens)
                 let sources = try TaskOutline.websiteReadSteps(
                     generated, userText: original ?? text, aliases: addresses)
@@ -148,7 +149,7 @@ public enum LocalPlanner {
         private typealias Shape = DynamicGenerationSchema
 
         private static func propose(
-            _ text: String, hasWebsite: Bool, wantsAnswer: Bool, maxTokens: Int
+            _ text: String, hasWebsite: Bool, explicitDraft: Bool, wantsAnswer: Bool, maxTokens: Int
         ) async throws -> ([GoalStep], Int) {
             // Keep a local filesystem tool out of a mail or web query unless
             // the person is actually looking for something on the Mac.
@@ -159,10 +160,12 @@ public enum LocalPlanner {
             guard !draft || !wantsAnswer else {
                 throw UserIssue("Ask for an answer or a draft in separate requests.")
             }
-            var tools: [GoalStep.Tool] = [.application]
+            var tools: [GoalStep.Tool] = explicitDraft ? [] : [.application]
             var rules = [
                 "Split the user's request into the fewest necessary destinations in the requested order. Group work within one destination into one step.",
-                "Use application to open or work in a Mac app. Use Mail for the email inbox.",
+                explicitDraft
+                    ? "Use each file search and website in the user's order, then draft. The Mac is the file location."
+                    : "Use application to open or work in a Mac app. Use Mail for the email inbox.",
             ]
             if hasWebsite {
                 tools.append(.website)

@@ -78,6 +78,17 @@ struct DraftSource: Identifiable {
             partial = detail.truncated
             categories.formUnion(detail.labels)
         }
+        if !review.extraFiles.isEmpty {
+            guard let primary = review.selection, review.evidence != nil, review.folder != nil,
+                review.directSource == nil, !review.requestOnly, review.extraFiles.count <= 3,
+                Set(review.extraFiles.map(\.id) + [primary.stamp]).count == review.extraFiles.count + 1
+            else { throw UserIssue("Choose each file once from this folder.") }
+            for file in review.extraFiles {
+                pieces.append(file.detail.excerpt)
+                categories.formUnion(file.detail.labels)
+                partial = partial || file.detail.truncated
+            }
+        }
         guard chosen.count == review.included.count else {
             throw UserIssue("A result was removed. Check the selected sources.")
         }

@@ -28,6 +28,14 @@ struct FilteredExcerpt: Decodable, Equatable, Sendable {
     let labels: [String]
 }
 
+/// One deliberate selection from this review's folder. Never serialized
+/// into model context, which receives only numbered filtered excerpts.
+struct ReviewedFile: Equatable, Identifiable {
+    let match: FileMatch
+    let detail: FilteredExcerpt
+    var id: String { match.stamp }
+}
+
 struct FileSearch: Encodable, Sendable {
     let folder: String
     let query: String
@@ -65,6 +73,14 @@ struct FileCheck: Encodable, Sendable {
     var results: FileResults?
     var selection: FileMatch?
     var evidence: FilteredExcerpt?
+    var extraFiles = [ReviewedFile]()
+    var availableFiles: [FileMatch] {
+        guard let selection, evidence != nil, directSource == nil, extraFiles.count < 3,
+            let results, results.matches.contains(selection)
+        else { return [] }
+        let taken = Set(extraFiles.map(\.id) + [selection.stamp])
+        return results.matches.filter { $0.canPreview && !taken.contains($0.stamp) }
+    }
     var body = ""
     var error: String?
     var reviewedBody: String?
@@ -129,6 +145,7 @@ struct FileCheck: Encodable, Sendable {
         results = nil
         selection = nil
         evidence = nil
+        extraFiles.removeAll()
         body = ""
         reviewedBody = nil
         phase = .filters

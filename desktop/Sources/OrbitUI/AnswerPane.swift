@@ -24,6 +24,10 @@ struct AnswerPane: View {
                             source(title: file.relative, text: excerpt.excerpt)
                             if excerpt.truncated { Caption("Partial file excerpt") }
                         }
+                        ForEach(review.extraFiles) { file in
+                            source(title: file.match.relative, text: file.detail.excerpt)
+                            if file.detail.truncated { Caption("Partial file excerpt") }
+                        }
                         ForEach(review.sources.filter { review.included.contains($0.id) }) { item in
                             if let task = studio.reviewedResult(item) {
                                 source(title: item.title, text: task.summary)
