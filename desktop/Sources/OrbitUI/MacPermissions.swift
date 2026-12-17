@@ -1,4 +1,5 @@
 import AVFoundation
+import AppKit
 import ApplicationServices
 import CoreGraphics
 import Speech
@@ -78,24 +79,36 @@ struct PermissionList: View {
                     }
                 }
             }
-            HStack {
-                Button("Refresh access") { refresh() }
-                Button("Open Privacy & Security") {
-                    if let url = URL(
-                        string: "x-apple.systempreferences:com.apple.preference.security?Privacy")
-                    {
-                        NSWorkspace.shared.open(url)
-                    }
-                }.disabled(studio.isTesting)
+            ViewThatFits(in: .horizontal) {
+                HStack { controls }
+                VStack(alignment: .leading) { controls }
             }
             Text(
-                "You can skip each request. Reopen Orbit if macOS asks you to restart after a permission change."
+                "Requests are optional. If macOS shows multiple copies, reveal this app in Finder to identify the one you opened. Reopen it if macOS requests a restart."
             )
             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .onAppear { refresh() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification))
         { _ in refresh() }
+    }
+
+    @ViewBuilder private var controls: some View {
+        Button("Refresh access") { refresh() }
+        Button("Open Privacy & Security") {
+            if let url = URL(
+                string: "x-apple.systempreferences:com.apple.preference.security?Privacy")
+            {
+                NSWorkspace.shared.open(url)
+            }
+        }.disabled(studio.isTesting)
+        Button("Reveal this app") {
+            guard !studio.isTesting, Bundle.main.bundleURL.pathExtension == "app" else { return }
+            NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+        }
+        .disabled(studio.isTesting || Bundle.main.bundleURL.pathExtension != "app")
+        .help("Show the running application in Finder. This does not change its permissions.")
+        .accessibilityLabel("Reveal the running application in Finder")
     }
 
     private func refresh() {

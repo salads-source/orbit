@@ -191,6 +191,7 @@ For isolated engine debugging use the [v1 protocol](shared/protocol/v1.md) and t
 
 ## Troubleshooting
 
+- **Orbit and Orbit 2 in System Settings** — Open **Orbit → Settings → Permissions → Reveal this app**. Finder selects the running bundle. Check that specific copy in **System Settings → Privacy & Security → Accessibility**, then reopen it if requested and choose **Refresh access** in Orbit. A new local build can need a fresh grant even at the same path. Chrome’s own tab controls do not require macOS Accessibility.
 - **Offline engine** — Quit duplicate instances and run `make bootstrap && make build`. Check that your Xcode installation is complete. Set `DEVELOPER_DIR` if Xcode is installed outside the default path.
 - **Browser missing** — Rerun `make bootstrap` as the account that opens Orbit. Keep the Playwright browser cache. A browser started with empty storage may need different site permissions.
 - **Extension disconnected** — Confirm the host registration, reload the unpacked extension, open a normal web page and reconnect. Closing DevTools or ending an existing debugger may be necessary.
