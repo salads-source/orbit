@@ -7,11 +7,14 @@ import plistlib
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "scripts"))
-from metadata_macos import preserve_quarantine  # noqa: E402
+if not __package__:
+    sys.path.insert(0, str(ROOT))
+from scripts.metadata_macos import preserve_quarantine  # noqa: E402
 
 DESKTOP = ROOT / "desktop"
 BUILD = ROOT / "build"
@@ -68,11 +71,11 @@ def install(signed: Path, identifier: str) -> None:
     print(target)
 
 
-def assemble(product: str, binary: Path, bundled: bool, *, check: str | None = None) -> None:
+@contextmanager
+def signed_bundle(product: str, binary: Path, bundled: bool) -> Iterator[Path]:
+    """Yield a private signed copy for packaging or tests. Never install it here."""
     if product not in {"Orbit", "OrbitFixture"}:
         raise ValueError("Unknown local bundle")
-    if check is not None and (product != "Orbit" or check not in {"ui-check", "fixture-check"}):
-        raise ValueError("Unknown test mode")
     info = (DESKTOP / "Resources" if product == "Orbit" else FIXTURE) / "Info.plist"
     metadata = plistlib.loads(info.read_bytes())
     with tempfile.TemporaryDirectory(prefix="orbit-sign-", dir="/private/tmp") as work:
@@ -105,6 +108,14 @@ def assemble(product: str, binary: Path, bundled: bool, *, check: str | None = N
         (contents / "Info.plist").write_bytes(plistlib.dumps(metadata))
         sign(bundle)
         run("/usr/bin/codesign", "--verify", "--deep", "--strict", bundle)
+        yield bundle
+
+
+def assemble(product: str, binary: Path, bundled: bool, *, check: str | None = None) -> None:
+    if check is not None and (product != "Orbit" or check not in {"ui-check", "fixture-check"}):
+        raise ValueError("Unknown test mode")
+    with signed_bundle(product, binary, bundled) as bundle:
+        contents = bundle / "Contents"
         if check:
             # A smoke test must not swap out the running app, change its Keychain
             # identity, or leave another Orbit in Launch Services.
@@ -117,7 +128,8 @@ def assemble(product: str, binary: Path, bundled: bool, *, check: str | None = N
                 # Preserve the standard skip code for an absent OS grant.
                 raise SystemExit(result.returncode)
         else:
-            install(bundle, metadata["CFBundleIdentifier"])
+            info = plistlib.loads((contents / "Info.plist").read_bytes())
+            install(bundle, info["CFBundleIdentifier"])
 
 
 if __name__ == "__main__":

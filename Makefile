@@ -23,7 +23,7 @@ test: test-engine test-benchmark
 	npm --prefix extension test
 	$(SWIFT) test
 
-test-integration: fixture-desktop test-rally
+test-integration: test-rally
 	npm --prefix extension run build
 	$(PY) -I -B benchmarks/session/browser_check.py
 	$(PY) -I -B benchmarks/play/browser_check.py

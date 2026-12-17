@@ -5,6 +5,9 @@ from __future__ import annotations
 import asyncio
 import json
 import plistlib
+import subprocess
+import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -20,9 +23,31 @@ from orbit.scheduler.pool import Pool
 
 pytestmark = pytest.mark.integration
 ROOT = Path(__file__).resolve().parents[2]
-APP = ROOT / "build/OrbitFixture.app/Contents"
 BUNDLE = "org.orbit.fixture"
 TARGET = "native:" + BUNDLE
+
+
+@pytest.fixture(scope="module")
+def fixture_binary() -> Iterator[Path]:
+    """Build current source and keep the user's existing test window untouched."""
+    if sys.platform != "darwin":
+        pytest.skip("AppKit requires macOS")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.syspath_prepend(ROOT)
+        from desktop.scripts.assemble import signed_bundle
+
+    subprocess.run(
+        [ROOT / "fixtures/desktop/build.sh", "--compile-only"], cwd=ROOT, check=True, timeout=120
+    )
+    compiled = ROOT / "desktop/.build/fixture/OrbitFixture"
+    with signed_bundle("OrbitFixture", compiled, False) as bundle:
+        contents = bundle / "Contents"
+        assert (
+            plistlib.loads((contents / "Info.plist").read_bytes())["CFBundleIdentifier"] == BUNDLE
+        )
+        binary = contents / "MacOS/OrbitFixture"
+        subprocess.run([binary, "--self-test"], cwd=bundle, check=True, timeout=20)
+        yield binary
 
 
 class AppKitFixture:
@@ -30,7 +55,8 @@ class AppKitFixture:
 
     capabilities = frozenset({"open_application", "type", "click", "read"})
 
-    def __init__(self) -> None:
+    def __init__(self, binary: Path) -> None:
+        self.binary = binary
         self.process: asyncio.subprocess.Process | None = None
         self.actions: list[Verb] = []
 
@@ -67,7 +93,7 @@ class AppKitFixture:
             assert generation == 0 and fingerprint == "not-running" and not self.process
             assert action.target.id == BUNDLE
             self.process = await asyncio.create_subprocess_exec(
-                APP / "MacOS/OrbitFixture",
+                self.binary,
                 "--fixture-api",
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
@@ -135,12 +161,7 @@ class SearchFixture(MockProvider):
         )
 
 
-async def pending_button(pool: Pool, mode: Mode) -> tuple[Task, AppKitFixture, str]:
-    if not (APP / "MacOS/OrbitFixture").exists():
-        build = await asyncio.create_subprocess_exec(ROOT / "fixtures/desktop/build.sh", cwd=ROOT)
-        assert await build.wait() == 0
-    info = plistlib.loads((APP / "Info.plist").read_bytes())
-    assert info["CFBundleIdentifier"] == BUNDLE
+async def pending_button(pool: Pool, mode: Mode, binary: Path) -> tuple[Task, AppKitFixture, str]:
     task = Task(
         Run(
             goal="Open the test app and search for Nebula",
@@ -153,7 +174,7 @@ async def pending_button(pool: Pool, mode: Mode) -> tuple[Task, AppKitFixture, s
         pool.changed,
         SearchFixture(),
     )
-    desk = AppKitFixture()
+    desk = AppKitFixture(binary)
     task.backend = desk
     pool.submit(task)
     for count, verb in enumerate(("open_application", "type")):
@@ -173,8 +194,8 @@ async def pending_button(pool: Pool, mode: Mode) -> tuple[Task, AppKitFixture, s
 
 
 @pytest.mark.parametrize("mode", ["companion", "background"])
-async def test_open_and_operate_real_appkit_fixture(pool, mode):
-    task, desk, nonce = await pending_button(pool, mode)
+async def test_open_and_operate_real_appkit_fixture(pool, mode, fixture_binary):
+    task, desk, nonce = await pending_button(pool, mode, fixture_binary)
     pool.approve(task, nonce, True)
     await until(task, State.COMPLETED)
     await pool.drain()
@@ -190,8 +211,8 @@ async def test_open_and_operate_real_appkit_fixture(pool, mode):
     assert len(await pool.runner.db.rows("SELECT * FROM dependencies")) == 3
 
 
-async def test_background_button_review_cannot_outlive_an_appkit_edit(pool):
-    task, desk, nonce = await pending_button(pool, "background")
+async def test_background_button_review_cannot_outlive_an_appkit_edit(pool, fixture_binary):
+    task, desk, nonce = await pending_button(pool, "background", fixture_binary)
     # Simulate an out-of-band edit using the fixture's own API. The agent
     # never receives an instruction or permission to submit this new text.
     before = await desk.observe()
