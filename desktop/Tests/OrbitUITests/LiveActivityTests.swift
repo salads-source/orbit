@@ -90,6 +90,41 @@
             }
         }
 
+        func testHistoricalActionsDoNotInheritAControllerFromTheConfiguredProvider() async throws {
+            _ = NSApplication.shared
+            // An isolated legacy payload is passed to the view directly. No
+            // entry is inserted into an app snapshot or persisted history.
+            let record = """
+                {"id":"old","goal":"Read the selection","state":"COMPLETED","mode":"background",
+                 "target":"native:org.orbit.fixture","provider":"openai","summary":"Visible text",
+                 "created_at":1,"updated_at":2,"priority":5,"history":["read · VERIFIED"],"metrics":{}}
+                """
+            let original = try Wire.decode(Agent.self, Data(record.utf8))
+            XCTAssertNil(original.decisions)
+            for dark in [false, true] {
+                let studio = Studio(testDirectory: FileManager.default.temporaryDirectory)
+                var task = original
+                if dark { task.decisions = [] }
+                let host = NSHostingView(rootView: AgentInspector(studio: studio, task: task))
+                host.sizingOptions = .minSize
+                let frame = NSRect(x: 0, y: 0, width: 390, height: 460)
+                let window = NSWindow(
+                    contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                defer { window.close() }
+                window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                window.contentView = host
+                host.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(80))
+                let label = try XCTUnwrap(studio.setupBounds["inspector.unattributed"])
+                XCTAssertTrue(frame.contains(label))
+                XCTAssertGreaterThan(label.height, 10)
+                XCTAssertNil(studio.setupBounds["inspector.sources"])
+                XCTAssertTrue(studio.snapshot.tasks.isEmpty)
+                XCTAssertFalse(window.isVisible)
+            }
+        }
+
         func testLocalChoiceProducesNoLookupOrPayloadUntilReviewed() async throws {
             let app = start(lookup: true)
             defer { app.live.stop(app) }

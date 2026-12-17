@@ -21,6 +21,8 @@ import OrbitUI
     func press(_ identifier: String, in window: NSWindow) throws {
         let scoped =
             (window === windows.onboarding && identifier.hasPrefix("setup."))
+            || (window === windows.workspace && studio.page == .agents
+                && identifier == "inspector.sources")
             || (window === windows.command
                 && ["live.offer", "live.begin", "live.end", "live.activity"].contains(identifier))
             || (identifier == "live.activity.done" && studio.liveActive

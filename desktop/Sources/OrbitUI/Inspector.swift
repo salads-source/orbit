@@ -79,7 +79,7 @@ struct AgentInspector: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     switch tab {
-                    case 0: Activity(task: task)
+                    case 0: Activity(studio: studio, task: task)
                     case 1: PreviewPanel(studio: studio, task: task)
                     default: Metrics(task: task)
                     }
@@ -142,7 +142,9 @@ struct NewTaskGuidance: View {
 }
 
 private struct Activity: View {
+    let studio: Studio
     let task: Agent
+    @State private var showingSources = false
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
             if !task.summary.isEmpty {
@@ -159,7 +161,7 @@ private struct Activity: View {
                 }
             }
             if let steps = task.decisions, !steps.isEmpty {
-                DisclosureGroup("Who chose each action?") {
+                DisclosureGroup(isExpanded: $showingSources) {
                     VStack(alignment: .leading, spacing: 9) {
                         Text(
                             "Up to 40 checked actions, including earlier instructions in this workspace. Review records a separate approval."
@@ -184,12 +186,25 @@ private struct Activity: View {
                                     )
                                     .font(.caption).foregroundStyle(.secondary)
                                 }
-                            }.accessibilityElement(children: .combine)
+                            }
+                            .accessibilityElement(children: .combine)
+                            .setupControl(
+                                "inspector.\(step.proposedBy.rawValue).\(index)", studio: studio)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .font(.callout).padding(.vertical, 6)
+                } label: {
+                    Text("Who chose each action?")
+                        .contentShape(Rectangle())
+                        .onTapGesture { showingSources.toggle() }
+                        .setupControl("inspector.sources", studio: studio)
                 }
+            } else if !task.history.isEmpty {
+                Text("This history doesn’t record who chose each action.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .setupControl("inspector.unattributed", studio: studio)
             }
             if task.mode == .dryRun {
                 Label("Dry run leaves the target unchanged.", systemImage: "shield")

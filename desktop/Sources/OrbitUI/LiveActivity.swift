@@ -116,7 +116,7 @@ struct LiveActivityPanel: View {
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
-                        ForEach(events) { event in
+                        ForEach(Array(events.enumerated()), id: \.element.id) { index, event in
                             let label = event.outcome.label
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 Image(
@@ -132,7 +132,10 @@ struct LiveActivityPanel: View {
                                 Spacer(minLength: 0)
                                 Text(event.time, format: .dateTime.hour().minute().second())
                                     .monospacedDigit().font(.caption).foregroundStyle(.secondary)
-                            }.accessibilityElement(children: .combine)
+                                    .fixedSize()
+                            }
+                            .accessibilityElement(children: .combine)
+                            .setupControl("live.activity.row.\(index)", studio: studio)
                         }
                     }.padding(.trailing, 4)
                 }
@@ -155,6 +158,10 @@ struct LiveActivityPanel: View {
                     }.controlSize(.small)
                 }
             }
-        }.frame(width: 330, alignment: .leading).padding(15)
+        }
+        .frame(width: 330, alignment: .leading).padding(15)
+        // Reset the secondary tint inherited from the command bar's status line.
+        .foregroundStyle(Color.primary, Color.secondary)
+        .background(Color(nsColor: .windowBackgroundColor))
     }
 }

@@ -59,6 +59,9 @@ import SwiftUI
                 throw UserIssue("The text-only Live session did not start safely.")
             }
             try await render(windows.command, "live-command", output)
+            try await inspectLiveActivity("live-activity-empty", in: output)
+            try await studio.checkLiveReceipts(in: temporary)
+            try await settle()
             try await inspectLiveActivity("live-activity", in: output)
             try press("live.end", in: windows.command)
             try await settle()
@@ -76,6 +79,8 @@ import SwiftUI
                 throw UserIssue("The Live session wasn't active in Dark Mode.")
             }
             try await render(windows.command, "live-command-dark", output)
+            try await studio.checkLiveReceipts(in: temporary)
+            try await settle()
             try await inspectLiveActivity("live-activity-dark", in: output)
             try press("live.end", in: windows.command)
             try await settle()
@@ -144,10 +149,12 @@ import SwiftUI
                 studio.commandAgent?.summary.contains("Results for Orbit") == true
             else { throw UserIssue("Final text verification failed") }
             windows.show(.dismissCommand)
+            try await inspectAttribution(.mock, name: "controller-demo", output: output)
             try await render(windows.workspace, "agents-light", output)
             studio.preferences.appearance = .dark
             try await render(windows.workspace, "agents-dark", output)
             try await studio.checkLibrary(in: temporary)
+            try await inspectAttribution(.workflow, name: "controller-workflow", output: output)
             for page in [Destination.privacy, .browser, .library, .diagnostics] {
                 studio.page = page
                 try await render(windows.workspace, page.rawValue.lowercased(), output)
@@ -532,11 +539,55 @@ import SwiftUI
         guard shown.count == 1, let panel = shown.first, studio.liveActive,
             panel.frame.width <= 420, panel.frame.height < 500
         else { throw UserIssue("Live activity did not present a single, bounded popover.") }
+        let count = name.hasSuffix("empty") ? 0 : 3
+        if count == 0 {
+            guard panel.frame.height < 250 else { throw UserIssue("Unexpected empty panel size.") }
+        } else {
+            try checkVisibleRows((0..<count).map { "live.activity.row.\($0)" }, in: panel)
+        }
         try await render(panel, name, output)
         try press("live.activity.done", in: panel)
         try await settle()
         guard !panel.isVisible, studio.liveActive, !studio.microphoneActive else {
             throw UserIssue("Closing Activity did not return to the original Live session.")
+        }
+    }
+
+    private func inspectAttribution(_ source: DecisionSource, name: String, output: URL) async throws {
+        guard
+            let task = studio.snapshot.tasks.first(where: { $0.decisions?.first?.proposedBy == source }),
+            task.state == .completed, task.provider == "mock", task.target == "demo",
+            let decisions = task.decisions, decisions.map(\.verb) == [.type, .click, .read],
+            decisions.allSatisfy({ $0.proposedBy == source && $0.outcome == .verified && !$0.reviewed })
+        else { throw UserIssue("Unexpected action attribution in the verified local demo.") }
+        let previous = studio.selected
+        let priorTheme = studio.preferences.appearance
+        defer {
+            studio.selected = previous
+            studio.preferences.appearance = priorTheme
+        }
+        studio.selected = task.id
+        try await settle()
+        try press("inspector.sources", in: windows.workspace)
+        try await settle()
+        for theme in [Preferences.Appearance.light, .dark] {
+            studio.preferences.appearance = theme
+            try await render(windows.workspace, "\(name)-\(theme.rawValue.lowercased())", output)
+            try checkVisibleRows(
+                decisions.indices.map { "inspector.\(source.rawValue).\($0)" }, in: windows.workspace)
+        }
+        try press("inspector.sources", in: windows.workspace)
+        try await settle()
+    }
+
+    private func checkVisibleRows(_ rows: [String], in window: NSWindow) throws {
+        var bottom = CGFloat.zero
+        for name in rows {
+            guard let box = studio.setupBounds[name], box.minY >= bottom,
+                box.height >= 20, box.width >= 260, box.minX >= 0,
+                box.maxX <= window.frame.width, box.maxY <= window.frame.height
+            else { throw UserIssue("Activity row missing, overlapping or clipped (\(name)).") }
+            bottom = box.maxY
         }
     }
 
@@ -550,6 +601,12 @@ import SwiftUI
         guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)
         else { throw UserIssue("Could not allocate bitmap") }
         view.cacheDisplay(in: view.bounds, to: bitmap)
+        if name.hasPrefix("live-activity") {
+            guard let surface = bitmap.colorAt(x: 10, y: 10)?.usingColorSpace(.sRGB),
+                surface.alphaComponent > 0.98,
+                (surface.brightnessComponent < 0.5) == (studio.preferences.appearance == .dark)
+            else { throw UserIssue("The Live activity surface is transparent or has the wrong theme.") }
+        }
         guard let png = bitmap.representation(using: .png, properties: [:]) else {
             throw UserIssue("Could not encode \(name)")
         }
