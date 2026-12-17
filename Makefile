@@ -179,6 +179,11 @@ package:
 	npm --prefix extension run build
 	desktop/scripts/build-app.sh release
 
+.PHONY: verify-recordings
+# Optional. The reviewed gallery lives on the test Mac, outside Git and the app.
+verify-recordings:
+	$(PY) -I -B scripts/check_gallery.py --manifest benchmarks/results/v0110-recordings.json
+
 .PHONY: prune-test-builds
 # Run when tests have stopped. Does not remove the app or the main Swift build.
 prune-test-builds:

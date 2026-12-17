@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from scripts import trial_gallery as gallery
+from scripts.check_gallery import fingerprint, verify_recordings
 
 
 class TrialEvidence(unittest.TestCase):
@@ -41,6 +42,38 @@ class TrialEvidence(unittest.TestCase):
         self.assertIs(trial["passed"], False)
         self.assertEqual(trial["steps"], [])
         self.assertEqual(trial["evidence"], self.note)
+
+    def test_report_binds_video_bytes_verdict_limits_and_individual_sources(self):
+        name = "brief.mp4"
+        clip = self.root / name
+        clip.write_bytes(b"synthetic video")
+        trial = self.take(evidence=self.note)
+        trial["steps"] = [{"at": 0.2, "verb": "click", "source": "mock"}]
+        reviewed = {name: fingerprint(self.root, name, trial)}
+        self.assertNotIn(self.note["decision"], json.dumps(reviewed))
+        self.assertEqual(reviewed[name]["tagged_events"], 1)
+        verify_recordings(self.root, {name: dict(reversed(list(trial.items())))}, reviewed)
+        for edit in [
+            {"passed": True},
+            {"evidence": self.note | {"limits": "Any control"}},
+            {"steps": [trial["steps"][0] | {"source": "model"}]},
+            {"steps": [trial["steps"][0] | {"at": 0.5}]},
+        ]:
+            with self.assertRaises(ValueError):
+                verify_recordings(self.root, {name: trial | edit}, reviewed)
+        clip.write_bytes(b"another video")
+        with self.assertRaises(ValueError):
+            verify_recordings(self.root, {name: trial}, reviewed)
+
+    def test_unreviewed_missing_and_linked_media_are_rejected(self):
+        trial = self.take()
+        for catalogue, manifest in [({}, {}), ({"new.mp4": trial}, {}), ({}, {"old.mp4": {}})]:
+            with self.assertRaises(ValueError):
+                verify_recordings(self.root, catalogue, manifest)
+        (self.root / "linked.mp4").symlink_to(self.root / "frames.jsonl")
+        for path in ["linked.mp4", "missing.mp4", "../other.mp4"]:
+            with self.assertRaises(ValueError):
+                fingerprint(self.root, path, trial)
 
     def test_legacy_runs_do_not_guess_from_model_or_filename(self):
         take = self.take(model="GPT-6 Luna", autonomousDirections=True)

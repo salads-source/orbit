@@ -64,6 +64,8 @@ Choose **Arrows… → Enable and listen for 2 minutes**, then say “move left�
 
 See the [measured interaction trials](BENCHMARKS.md) for live sites, a ten-minute Chrome session, local workflows and games. Local recordings, if present, open with `open recordings/index.html`. The [recording guide](docs/TRIAL_VIDEO.md) explains which actions came from a model, a synthetic speaker or a test driver. Videos are excluded from source and release archives.
 
+On the Mac with the original recordings, run `make verify-recordings` to check the videos and timelines against the reviewed set and test playback offline in a clean Chrome profile.
+
 ### Work across apps and files
 
 With **Automatic** and **Background** selected, try one of these from the command bar.

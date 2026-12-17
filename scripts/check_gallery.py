@@ -6,6 +6,8 @@ or developer profile. The files must come from the private Orbit test folder.
 
 from __future__ import annotations
 
+import argparse
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -16,7 +18,35 @@ from playwright.sync_api import Page, sync_playwright
 ROOT = Path(__file__).resolve().parents[1] / "recordings"
 
 
-def check(page: Page) -> None:
+def fingerprint(root: Path, name: str, trial: dict) -> dict:
+    """Bind a local video to its complete published timeline, including limitations."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]+\.mp4", name):
+        raise ValueError("Expected a local recording basename")
+    path = root / name
+    if root.is_symlink() or path.is_symlink() or not path.is_file():
+        raise ValueError("The recording is missing or linked")
+    with path.open("rb") as stream:
+        media = hashlib.file_digest(stream, "sha256").hexdigest()
+    timeline = json.dumps(trial, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return {
+        "media_sha256": media,
+        "timeline_sha256": hashlib.sha256(timeline.encode()).hexdigest(),
+        "decision": trial.get("evidence", {}).get("kind"),
+        "passed": trial["passed"],
+        "events": len(trial["steps"]),
+        "tagged_events": sum("source" in step for step in trial["steps"]),
+    }
+
+
+def verify_recordings(root: Path, catalogue: dict, manifest: dict) -> None:
+    if not catalogue or set(catalogue) != set(manifest):
+        raise ValueError("The indexed recordings differ from the reviewed set")
+    for name, trial in catalogue.items():
+        if fingerprint(root, name, trial) != manifest[name]:
+            raise ValueError(f"Video or timeline changed for {name}")
+
+
+def check(page: Page, manifest: dict | None = None) -> None:
     assert not ROOT.is_symlink() and not (ROOT / "index.html").is_symlink()
     page.set_default_timeout(7000)
     errors: list[str] = []
@@ -29,6 +59,9 @@ def check(page: Page) -> None:
     )
     page.goto((ROOT / "index.html").as_uri())
     catalogue = json.loads(page.locator("#trials").text_content() or "{}")
+    if manifest is not None:
+        verify_recordings(ROOT, catalogue, manifest)
+        print(f"{len(manifest)} videos and timelines match the reviewed set.")
     assert catalogue and all(
         re.fullmatch(r"[\w-]+\.mp4", name)
         and (ROOT / name).is_file()
@@ -131,10 +164,14 @@ def check(page: Page) -> None:
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--manifest", type=Path, help="Reviewed media and timeline hashes")
+    args = parser.parse_args()
+    manifest = json.loads(args.manifest.read_text(encoding="utf-8")) if args.manifest else None
     with sync_playwright() as automation:
         browser = automation.chromium.launch(headless=True, channel="chrome")
         try:
             context = browser.new_context(offline=True, service_workers="block")
-            check(context.new_page())
+            check(context.new_page(), manifest)
         finally:
             browser.close()
