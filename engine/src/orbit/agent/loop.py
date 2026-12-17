@@ -209,6 +209,22 @@ class Runner:
                 t.stats["preview_samples"] = t.stats.get("preview_samples", 0) + 1
                 if previous is None or frame.signature != previous.signature:
                     t.stats["preview_changes"] = t.stats.get("preview_changes", 0) + 1
+            elif (
+                t.spec.target.startswith("native:")
+                and not t.replay
+                and not t.in_flight
+                and REPLACEMENT in filtered_goal.casefold()
+                and (not t.answer_requested or not has_content(filtered_goal))
+            ):
+                # A mask can hide a verb or operand and leave other controls
+                # visible. Never ask a model to guess the hidden instruction.
+                # Recheck on approval too, but let an input already sent get
+                # its verification receipt before blocking further planning.
+                t.needs_instruction = True
+                raise Denied(
+                    "The privacy filter hid all or part of the instruction. "
+                    "Check the target window and give a new instruction."
+                )
         if (
             not previous
             or previous.signature != frame.signature
@@ -855,14 +871,6 @@ class Runner:
                 raise Denied(
                     "The target window is unavailable. Name the app in your command "
                     "or open it before trying again."
-                )
-            # A masked transcript can conceal the entire instruction even
-            # when unrelated controls remain visible. Resume cannot restore it.
-            if REPLACEMENT in t.goal.casefold() and not has_content(t.goal):
-                t.needs_instruction = True
-                raise Denied(
-                    "The privacy filter hid the instruction. "
-                    "Check the target window and give a new instruction."
                 )
             if not await native_evidence(frame):
                 raise Denied(

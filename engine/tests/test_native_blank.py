@@ -165,6 +165,70 @@ async def test_hidden_instruction_cannot_send_unrelated_visible_controls(
         pool.resume(task)
 
 
+@pytest.mark.parametrize("masked", ["run", "mango", "type", "click"])
+@pytest.mark.parametrize("source", ["pattern", "observation"])
+async def test_partly_hidden_native_command_never_requests_a_guess(
+    pool: Pool, wire: Wire, masked: str, source: str
+) -> None:
+    window = Window()
+    wire.click = True
+    policy = Policy(allowed_targets=[APP])
+    if source == "pattern":
+        policy = Policy(allowed_targets=[APP], patterns=[masked])
+    else:
+        window.override["elements"] = [
+            {"id": "hidden", "role": "AXTextArea", "text": masked, "sensitive": True},
+            {"id": "advance", "role": "AXButton", "text": "Advance"},
+        ]
+    task = submit(pool, window, policy=policy)
+    await settled(task, State.PAUSED)
+    assert task.goal.casefold() == GOAL.casefold().replace(masked, "[redacted]")
+    assert task.needs_instruction and "privacy" in task.summary
+    assert not task.proposal and not window.executed and not wire.calls
+    assert not await pool.runner.db.rows("SELECT * FROM journal")
+    with pytest.raises(Fault, match="new instruction"):
+        pool.resume(task)
+
+
+@pytest.mark.parametrize("during", ["review", "dispatch"])
+async def test_mask_first_seen_after_proposal_stops_further_native_work(
+    pool: Pool, wire: Wire, during: str
+) -> None:
+    window = Window()
+    wire.click = True
+    task = submit(pool, window, goal="Click Advance then click Confirm")
+    await settled(task)
+    assert task.proposal and wire.calls == ["decision", "action"]
+
+    def hide() -> None:
+        window.override["elements"] = [
+            {"id": "hidden", "role": "AXTextArea", "text": "Confirm", "sensitive": True},
+            {"id": "advance", "role": "AXButton", "text": "Advance"},
+        ]
+
+    if during == "review":
+        hide()
+    else:
+        window.on_write = hide
+    pool.approve(task, task.proposal.nonce, True)
+    await settled(task, State.PAUSED)
+    assert task.needs_instruction and "privacy" in task.summary and "[redacted]" in task.goal
+    assert not task.proposal and wire.calls == ["decision", "action"]
+    assert len(window.executed) == int(during == "dispatch")
+    assert list(task.history) == (["click · VERIFIED"] if during == "dispatch" else [])
+
+
+async def test_partly_filtered_read_only_question_remains_read_only(pool: Pool, wire: Wire) -> None:
+    window = Window()
+    task = submit(
+        pool, window, goal="What colour is selected for person@example.invalid?", ready=False
+    )
+    await settled(task, State.COMPLETED)
+    assert task.text_question and "[redacted]" in task.goal
+    assert wire.calls == ["decision", "view_answer"] and not window.executed
+    assert task.history[0].startswith("read · VERIFIED")
+
+
 @pytest.mark.parametrize(
     ("role", "label"),
     [("AXButton", ""), ("AXButton", "▶"), ("AXTextField", ""), ("AXStaticText", "Ready")],
