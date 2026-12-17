@@ -34,16 +34,25 @@ let package = Package(
             name: "NativeTests",
             dependencies: [
                 "OrbitCore", "OrbitAccessibility", "OrbitPrivacy", "OrbitCapture", "OrbitOverlay",
-                "OrbitIPC",
+                "OrbitIPC", "InteractionSupport",
             ]),
         .executableTarget(name: "OrbitApp", dependencies: ["OrbitCore", "OrbitUI", "OrbitIPC"]),
+        .target(
+            name: "InteractionSupport", dependencies: ["OrbitCore", "OrbitIPC"],
+            path: "Tests/InteractionSupport"),
         // Developer check only. Never installed inside Orbit.app, run by XCTest or invoked by CI.
         .executableTarget(
-            name: "OrbitOpenAICheck", dependencies: ["OrbitCore", "OrbitKeychain", "OrbitIPC"],
+            name: "OrbitOpenAICheck",
+            dependencies: [
+                "OrbitCore", "OrbitKeychain", "OrbitIPC", "InteractionSupport", "OrbitAccessibility",
+            ],
             path: "Tests/OrbitOpenAICheck"),
         .testTarget(
             name: "OrbitUITests",
-            dependencies: ["OrbitCore", "OrbitUI", "OrbitAudio", "OrbitWhisper", "SpeechFixtureSupport"]),
+            dependencies: [
+                "OrbitCore", "OrbitUI", "OrbitAudio", "OrbitWhisper", "SpeechFixtureSupport",
+                "InteractionSupport",
+            ]),
         .target(name: "OrbitIPC", dependencies: ["OrbitCore"]),
         .testTarget(name: "OrbitCoreTests", dependencies: ["OrbitCore"]),
         .testTarget(name: "OrbitIPCTests", dependencies: ["OrbitIPC", "OrbitCore"]),

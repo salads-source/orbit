@@ -1,5 +1,6 @@
 .DS_Store
 .local/
+recordings/
 *.log
 *.sock
 *.sqlite*

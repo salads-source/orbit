@@ -13,8 +13,10 @@ from test_loop import until
 from orbit.agent.state import State
 from orbit.agent.task import Task
 from orbit.configuration.run import Run
-from orbit.contracts import Action, RawView, Receipt, Target, Verb
+from orbit.contracts import Action, Mode, RawView, Receipt, Target, Verb
+from orbit.ipc.control import Fault
 from orbit.providers import MockProvider
+from orbit.scheduler.pool import Pool
 
 pytestmark = pytest.mark.integration
 ROOT = Path(__file__).resolve().parents[2]
@@ -41,6 +43,7 @@ class AppKitFixture:
             await proc.stdin.drain()
             view = RawView.model_validate_json(await proc.stdout.readline())
         assert view.target == TARGET and view.source == "application"
+        assert view.image is None
         assert "dummy-fixture-only" not in str(view) and len(view.elements) == 3
         return view
 
@@ -50,7 +53,7 @@ class AppKitFixture:
         return RawView(
             target=TARGET,
             generation=0,
-            fingerprint="stopped",
+            fingerprint="not-running",
             width=1,
             height=1,
             source="application",
@@ -61,7 +64,7 @@ class AppKitFixture:
         assert action.target
         self.actions.append(action.action)
         if action.action == "open_application":
-            assert generation == 0 and fingerprint == "stopped" and not self.process
+            assert generation == 0 and fingerprint == "not-running" and not self.process
             assert action.target.id == BUNDLE
             self.process = await asyncio.create_subprocess_exec(
                 APP / "MacOS/OrbitFixture",
@@ -106,17 +109,20 @@ class SearchFixture(MockProvider):
         controls = {e["id"]: e["text"] for e in observation["elements"]}
         assert observation["source"] == "application"
         verb: Verb
-        if not history:
-            assert not controls
+        # A reviewed background launch isn't part of the planner context.
+        # Let the controls, rather than a step count, select the next action.
+        if not controls:
+            assert not history
             verb, target, value = "open_application", Target(type="application", id=BUNDLE), None
-        elif len(history) == 1:
-            assert controls["fixture-search"] == "Search"
+        elif controls["fixture-search"] == "Search":
+            assert controls["fixture-result"] == "Ready"
             verb, target, value = "type", Target(type="element", id="fixture-search"), "Nebula"
-        elif len(history) == 2:
+        elif controls["fixture-result"] == "Ready":
+            assert history[-1] == "type · VERIFIED"
             assert controls["fixture-search"] == "Nebula"
             assert controls["fixture-submit"] == "Run search"
             verb, target, value = "click", Target(type="element", id="fixture-submit"), None
-        elif len(history) == 3:
+        elif history[-1] == "click · VERIFIED":
             assert controls["fixture-result"] == "Results for Nebula"
             verb, target, value = "read", Target(type="element", id="fixture-result"), None
         else:
@@ -131,7 +137,7 @@ class SearchFixture(MockProvider):
         )
 
 
-async def test_open_and_operate_real_appkit_fixture(pool):
+async def pending_button(pool: Pool, mode: Mode) -> tuple[Task, AppKitFixture, str]:
     if not (APP / "MacOS/OrbitFixture").exists():
         build = await asyncio.create_subprocess_exec(ROOT / "fixtures/desktop/build.sh", cwd=ROOT)
         assert await build.wait() == 0
@@ -141,8 +147,10 @@ async def test_open_and_operate_real_appkit_fixture(pool):
         Run(
             goal="Open the test app and search for Nebula",
             target=TARGET,
-            mode="companion",
+            mode=mode,
+            launch_if_needed=mode == "background",
             verify_text="Results for Nebula",
+            max_retries=0,
         ),
         pool.changed,
         SearchFixture(),
@@ -150,12 +158,23 @@ async def test_open_and_operate_real_appkit_fixture(pool):
     desk = AppKitFixture()
     task.backend = desk
     pool.submit(task)
-    for count, verb in enumerate(("open_application", "type", "click")):
+    for count, verb in enumerate(("open_application", "type")):
         await until(task, State.WAITING_FOR_USER)
         assert task.proposal and task.proposal.action.action == verb
         assert TARGET in task.proposal.description
         assert len(desk.actions) == count
         pool.approve(task, task.proposal.nonce, True)
+    await until(task, State.WAITING_FOR_USER)
+    assert task.proposal and task.proposal.action.action == "click"
+    assert TARGET in task.proposal.description
+    assert desk.actions == ["open_application", "type"]
+    return task, desk, task.proposal.nonce
+
+
+@pytest.mark.parametrize("mode", ["companion", "background"])
+async def test_open_and_operate_real_appkit_fixture(pool, mode):
+    task, desk, nonce = await pending_button(pool, mode)
+    pool.approve(task, nonce, True)
     await until(task, State.COMPLETED)
     await pool.drain()
     assert task.summary == "Results for Nebula"
@@ -168,3 +187,27 @@ async def test_open_and_operate_real_appkit_fixture(pool):
     assert [e["category"] for e in outcomes] == desk.actions + ["read"]
     assert all(e["verification"] == "VERIFIED" for e in outcomes)
     assert len(await pool.runner.db.rows("SELECT * FROM dependencies")) == 3
+
+
+async def test_background_button_review_cannot_outlive_an_appkit_edit(pool):
+    task, desk, nonce = await pending_button(pool, "background")
+    # Simulate an out-of-band edit using the fixture's own API. The agent
+    # never receives an instruction or permission to submit this new text.
+    before = await desk.observe()
+    assert any(e.id == "fixture-search" and e.text == "Nebula" for e in before.elements)
+    changed = await desk.request(
+        operation="type", id="fixture-search", value="Aurora", fingerprint=before.fingerprint
+    )
+    assert changed.fingerprint != before.fingerprint
+    pool.approve(task, nonce, True)
+    await until(task, State.PAUSED)
+    assert task.stats["conflicts"] == 1
+    assert desk.actions == ["open_application", "type"]
+    with pytest.raises(Fault):
+        pool.approve(task, nonce, True)
+    state = {e.id: e.text for e in (await desk.observe()).elements}
+    assert state["fixture-search"] == "Aurora"
+    assert state["fixture-result"] == "Ready"
+    pool.revoke(task)
+    await pool.drain()
+    assert desk.process is not None and desk.process.returncode == 0

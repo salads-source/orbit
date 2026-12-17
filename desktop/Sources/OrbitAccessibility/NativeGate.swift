@@ -61,7 +61,7 @@ public final class NativeGate: Sendable {
         state.withLock { if !$0.revoked { $0.paused = false } }
     }
 
-    func begin(_ verb: Action.Verb? = nil, nonce: String? = nil) throws -> Int {
+    package func begin(_ verb: Action.Verb? = nil, nonce: String? = nil) throws -> Int {
         guard active, !Task.isCancelled else { throw CancellationError() }
         return try state.withLock { current in
             guard !current.paused && !current.revoked else { throw CancellationError() }
@@ -82,7 +82,7 @@ public final class NativeGate: Sendable {
         }
     }
 
-    func check(_ epoch: Int) throws {
+    package func check(_ epoch: Int) throws {
         guard active, !Task.isCancelled,
             state.withLock({ current in
                 current.epoch == epoch

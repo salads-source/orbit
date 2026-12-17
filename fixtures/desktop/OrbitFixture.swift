@@ -10,6 +10,7 @@ final class OrbitFixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
   let button = NSButton()
   let secret = NSSecureTextField()
   let toggle = NSButton(checkboxWithTitle: "Flag result", target: nil, action: nil)
+  private(set) var becameActive = false
 
   static func main() {
     let app = NSApplication.shared
@@ -90,6 +91,8 @@ final class OrbitFixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     result.stringValue =
       search.stringValue.isEmpty ? "Enter a search" : "Results for " + search.stringValue
   }
+
+  func applicationDidBecomeActive(_ notification: Notification) { becameActive = true }
 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }

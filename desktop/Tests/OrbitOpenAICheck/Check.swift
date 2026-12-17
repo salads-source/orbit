@@ -17,10 +17,68 @@ enum OrbitOpenAICheck {
     static let checked = ["type · VERIFIED", "click · VERIFIED", "click · VERIFIED"]
     static let paid = "--approve-three-paid-openai-steps"
     static let offline = "--rehearse"
+    static let liveSuite = "--approve-one-luna-suite-usd-0.10"
+    static let activeChecks = "--approve-luna-interactions-and-app-usd-0.05"
+    static let luna = "gpt-6-luna"
+    static let lunaInput = 0.125
+    static let lunaOutput = 0.50
+    static let usage = LunaUsage()
+    static func trialProfile(_ name: String) -> Bool { [GeneralCheck.model, luna].contains(name) }
+    private static var combinedCredential: CredentialSession?
 
     static func main() async {
         do {
             let args = Array(CommandLine.arguments.dropFirst())
+            defer {
+                if let summary = usage.summary {
+                    FileHandle.standardError.write(Data((summary + "\n").utf8))
+                }
+            }
+            if args == [liveSuite] || args == [activeChecks] {
+                // Each independent check reserves its own final call. Bounded
+                // all-in totals in US cents are 4 + 1 + 3 + 2. No paid retry.
+                let credential = CredentialSession()
+                credential.reuseEnabled = true
+                combinedCredential = credential
+                defer { credential.lock(); combinedCredential = nil }
+                var failed = false
+                do { try await InteractionTrial(live: true).run() } catch Failure.evidence {
+                    failed = true
+                }
+                do { try await NativeTrial(live: true).run() } catch Failure.evidence { failed = true }
+                if args == [liveSuite] {
+                    do { try await InteractionTrial(live: true, fresh: true).run() } catch Failure
+                        .evidence
+                    { failed = true }
+                    try await SustainedTrial(live: true).run()
+                }
+                if failed { throw Failure.evidence }
+                return
+            }
+            if args == [NativeTrial.paid] || args == [NativeTrial.preflight] {
+                try await NativeTrial(live: args == [NativeTrial.paid]).run()
+                return
+            }
+            if args == [SustainedTrial.paid] || args == [SustainedTrial.preflight] {
+                try await SustainedTrial(live: args == [SustainedTrial.paid]).run()
+                return
+            }
+            if args == [InteractionTrial.publicVideo] {
+                try await InteractionTrial(live: true, video: true, publicOnly: true).run()
+                return
+            }
+            if args == [InteractionTrial.recorded] || args == [InteractionTrial.cameraCheck] {
+                try await InteractionTrial(live: args == [InteractionTrial.recorded], video: true).run()
+                return
+            }
+            if args == [InteractionTrial.preflight] || args == [InteractionTrial.paid] {
+                try await InteractionTrial(live: args == [InteractionTrial.paid]).run()
+                return
+            }
+            if args == [BookQuestion.paid] || args == [BookQuestion.preflight] {
+                try await BookQuestion().run(live: args == [BookQuestion.paid])
+                return
+            }
             if args == [CatalogueCheck.local] || args == [CatalogueCheck.paid] {
                 try await CatalogueCheck().run(live: args == [CatalogueCheck.paid])
                 return
@@ -47,32 +105,49 @@ enum OrbitOpenAICheck {
         }
     }
 
-    static func approvedProfile(for origin: String = site) async throws -> Provider {
-        let comparison = origin == CatalogueCheck.origin
-        guard Brand.bundleIdentifier == "org.orbit.local",
-            let bytes = UserDefaults.standard.persistentDomain(forName: Brand.bundleIdentifier)?[
-                "orbit.preferences.v1"] as? Data,
-            let settings = try? PreferencesArchive.decode(bytes),
-            settings.provider == .openai, !settings.localOnly, !settings.readOnly,
-            !settings.excludedApps.contains("com.google.Chrome"),
-            settings.sites.isEmpty || settings.sites.contains(origin), settings.masks[origin] == nil,
-            let saved = settings.profiles[.openai],
+    static func approvedProfile(
+        for origin: String = site, comparison: Bool = false, consent: LunaConsent? = nil
+    ) async throws
+        -> Provider
+    {
+        let lunaTrial = consent != nil
+        guard !comparison || (!lunaTrial && origin == CatalogueCheck.origin) else {
+            throw Failure.settings
+        }
+        let saved: Profile
+        if let consent {
+            try consent.revalidate(for: origin)
+            saved = consent.settings.activeProfile
+        } else {
+            guard Brand.bundleIdentifier == "org.orbit.local",
+                let bytes = UserDefaults.standard.persistentDomain(forName: Brand.bundleIdentifier)?[
+                    "orbit.preferences.v1"] as? Data,
+                let settings = try? PreferencesArchive.decode(bytes),
+                settings.provider == .openai, !settings.localOnly, !settings.readOnly,
+                !settings.excludedApps.contains("com.google.Chrome"),
+                settings.sites.isEmpty || settings.sites.contains(origin), settings.masks[origin] == nil,
+                let profile = settings.profiles[.openai]
+            else { throw Failure.settings }
+            saved = profile
+        }
+        guard
             saved.destination(.openai) == "https://api.openai.com/v1",
             saved.approvedEndpoint == saved.destination(.openai),
-            comparison || saved.model == "gpt-5.4-mini"
+            comparison || (lunaTrial ? trialProfile(saved.model) : saved.model == GeneralCheck.model)
         else { throw Failure.settings }
         // The catalogue comparison has separately priced fixed arms. Other
         // experiments use the saved mini profile and its own approved rates.
         var profile = Profile()
-        profile.model = comparison ? "gpt-6-luna" : saved.model
+        profile.model = comparison || lunaTrial ? luna : saved.model
         profile.approvedEndpoint = saved.approvedEndpoint
-        profile.inputUsdPerMillion = comparison ? 0.1 : 0.75
-        profile.outputUsdPerMillion = comparison ? 0.5 : 4.5
-        let session = CredentialSession()
-        defer { session.lock() }
+        profile.inputUsdPerMillion = lunaTrial ? lunaInput : comparison ? 0.1 : 0.75
+        profile.outputUsdPerMillion = lunaTrial || comparison ? lunaOutput : 4.5
+        let session = combinedCredential ?? CredentialSession()
+        defer { if combinedCredential == nil { session.lock() } }
         guard let key = try? await session.get(profile.account(.openai)) else {
             throw Failure.credential
         }
+        try consent?.revalidate(for: origin)
         return try profile.configuration(.openai, key: key, localOnly: false)
     }
 

@@ -67,7 +67,7 @@ import OrbitIPC
             guard samples.count == 3 else { throw Failure.evidence }
             if live {
                 trace("requesting_saved_credential")
-                let base = try await OrbitOpenAICheck.approvedProfile(for: Self.origin)
+                let base = try await OrbitOpenAICheck.approvedProfile(for: Self.origin, comparison: true)
                 try await compare(samples, base: base)
             }
             if OnDeviceModel.unavailable == nil {

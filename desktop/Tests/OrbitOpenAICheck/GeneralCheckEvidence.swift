@@ -29,9 +29,15 @@ struct GeneralUsage: Encodable {
     let calls: Int
     let inputTokens: Int
     let outputTokens: Int
-    var cost: Int { 3 * inputTokens + 18 * outputTokens }
+    // In the dedicated Luna trials account for *every* input at the higher
+    // cache-write price and round the aggregate up to a quarter microdollar.
+    let luna: Bool
+    var cost: Int {
+        luna ? (inputTokens + 1) / 2 + 2 * outputTokens : 3 * inputTokens + 18 * outputTokens
+    }
 
-    init(_ metrics: [String: JSONValue]) throws {
+    init(_ metrics: [String: JSONValue], luna: Bool = false) throws {
+        self.luna = luna
         func count(_ key: String) throws -> Int {
             guard let x = metrics[key]?.double, let n = Int(exactly: x),
                 (0...4_000_000).contains(n)
@@ -41,7 +47,8 @@ struct GeneralUsage: Encodable {
         calls = try count("llm_calls")
         inputTokens = try count("input_tokens")
         outputTokens = try count("output_tokens")
-        let expected = Double(cost) / Double(GeneralBudget.units)
+        let exactUnits = luna ? Double(inputTokens) / 2 + 2 * Double(outputTokens) : Double(cost)
+        let expected = exactUnits / Double(GeneralBudget.units)
         guard (1...10).contains(calls), (calls...400_000 * calls).contains(inputTokens),
             (calls...4096 * calls).contains(outputTokens),
             try count("combined_model_calls") == calls,
@@ -160,5 +167,56 @@ struct GeneralResult: Encodable {
             task.state == .completed && task.confirmation == nil && !history.isEmpty
             && mutations.map(\.rawValue) == approvals && history.count == task.history.count
             && journalCount == history.count * 2 && correct && (response ?? !readOnly)
+    }
+}
+
+extension GeneralUsage {
+    /// Diagnostics must still work when accounting is incomplete. Only exact
+    /// engine errors, closed enums and bounded aggregate counters may leave.
+    static func diagnostics(_ task: Agent) -> String {
+        let outcome: String
+        switch task.summary {
+        case "The provider declined the configured credential": outcome = "auth"
+        case "The provider rate or spending limit was reached": outcome = "rate_limit"
+        case "The model service is unavailable": outcome = "unavailable"
+        case "Check the provider URL, model and supported features": outcome = "rejected_request"
+        case "The model request timed out": outcome = "provider_timeout"
+        case "Could not contact the configured provider": outcome = "connection"
+        case "The provider returned an unexpected response format. No step ran.": outcome = "format"
+        case "The model did not return a single valid JSON object. No step ran.": outcome = "json"
+        case "OpenAI declined this request.": outcome = "refused"
+        case "OpenAI returned an incomplete response.": outcome = "incomplete"
+        case "OpenAI reached the output token limit, including reasoning. Try a shorter request or lower reasoning effort.":
+            outcome = "output_limit"
+        case "The planner proposed an invalid step. No step ran.": outcome = "invalid_step"
+        case "Model usage unavailable. Cannot enforce the estimated cost limit.": outcome = "no_usage"
+        case "Estimated task cost limit reached. No further inference is allowed.":
+            outcome = "cost_limit"
+        case "Task token budget reached. No further inference is allowed.": outcome = "token_limit"
+        case "The filtered request exceeds the size limit. Choose a smaller view.":
+            outcome = "request_limit"
+        case "Target unavailable. Check permissions and reassign.": outcome = "lost"
+        case "Privacy check failed. Revalidate the masks and target.": outcome = "privacy"
+        default:
+            outcome = task.confirmation != nil ? "review" : task.state == .completed ? "done" : "other"
+        }
+        let counts = [
+            "llm_calls", "combined_model_calls", "input_tokens", "output_tokens", "combined_tokens",
+            "missing_usage", "incomplete_usage", "retries", "screenshots_transmitted", "steps_used",
+            "conflicts", "privacy_redactions", "unverified_completions", "clarifications",
+            "negative_feedback", "extra_writes_blocked",
+        ].map { key in
+            guard let raw = task.metrics[key]?.double, let number = Int(exactly: raw),
+                (0...4_000_000).contains(number)
+            else { return key + "=na" }
+            return "\(key)=\(number)"
+        }
+        let costs = ["estimated_cost_usd", "combined_estimated_cost_usd"].map { key in
+            guard let raw = task.metrics[key]?.double, (0...1).contains(raw) else { return "na" }
+            return String(Int((raw * Double(GeneralBudget.units)).rounded()))
+        }
+        return
+            ("stage=snapshot state=\(task.state.rawValue) outcome=\(outcome) history=\(task.history.count) preview=\(task.preview != nil) "
+            + "units=\(costs.joined(separator: "/")) " + counts.joined(separator: " "))
     }
 }

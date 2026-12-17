@@ -19,6 +19,11 @@ private struct ViewState: Encodable {
   let fingerprint: String
 
   @MainActor init(_ app: OrbitFixture) throws {
+    // Check only the fixture's own activation history. A test must also fail
+    // if it briefly took focus and gave it back between commands.
+    guard !app.becameActive, !NSApp.isActive, !app.window.isKeyWindow else {
+      throw CocoaError(.userCancelled)
+    }
     width = Int(app.window.frame.width)
     height = Int(app.window.frame.height)
     elements = [
