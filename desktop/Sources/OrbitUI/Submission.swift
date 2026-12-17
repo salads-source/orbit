@@ -88,7 +88,7 @@ extension Studio {
     }
 
     func selectTarget(_ value: String) {
-        if target != value { endCommandEntry() }
+        if target != value { endCommandEntry(keepVisible: true) }
         target = value
         adjustMode()
         present(.resizeCommand)
@@ -143,6 +143,9 @@ extension Studio {
                 return "\(binding.origin) · Tab \(binding.tabId)"
             }
             return task?.state.isTerminal == true ? "Chrome tab" : "Chrome · Assignment ended"
+        }
+        if let task, task.target == id, let name = nativeTitles[task.id] {
+            return name + " · " + String(id.dropFirst("native:".count))
         }
         if id == nativeApp.map({ "native:" + $0 }), let nativeName { return nativeName }
         return String(id.dropFirst(id.hasPrefix("native:") ? 7 : 0))
@@ -595,11 +598,13 @@ extension Studio {
                 problem = "The task changed. Review the instruction and destination again."
                 return
             }
+            do { try validateOpenApp(route) } catch { report(error); return }
         } else if !local && !offlineDemo && !excerptOnly && directScroll == nil
-            && !localLaunch && !live.allows(self, scope: context)
-            && !context.endpoints.isEmpty
+            && !localLaunch
+            && (route?.openApp != nil
+                || (!context.endpoints.isEmpty && !live.allows(self, scope: context)))
         {
-            guard !preferences.localOnly else {
+            guard context.endpoints.isEmpty || !preferences.localOnly else {
                 problem = "Local-only mode is on. Choose a local provider in Models."
                 return
             }
@@ -744,6 +749,8 @@ extension Studio {
                     && (batch?.authorized(self) ?? true)
                     && ((local && route == nil) || context == CommandScope(self, route: route))
             }
+            // A Keychain prompt can outlive an application or its process.
+            try validateOpenApp(route)
             let selected = request.provider
             var binding = context.tab
             if route?.openInChrome == true {
@@ -809,6 +816,7 @@ extension Studio {
             if target.hasPrefix("native:"), let chosen {
                 native.install(
                     id, assignment: chosen, request: request, preferences: settings, client: client)
+                nativeTitles[id] = chosen.application.deletingPathExtension().lastPathComponent
             }
             if let display {
                 native.installDisplay(id, assignment: display, request: request, client: client)

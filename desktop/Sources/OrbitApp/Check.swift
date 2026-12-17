@@ -45,6 +45,14 @@ import SwiftUI
             try await finishSetup(skipping: false)
             guard studio.snapshot.tasks.isEmpty else { throw UserIssue("Onboarding launched a task.") }
             try await render(windows.command, "automatic", output)
+            // Draft only. No application lookup, window selection or launch.
+            studio.draft = "In Paper Studio, type Cedar into Search then click Find"
+            try await settle()
+            guard studio.automaticAppHint == "Requested · Paper Studio",
+                studio.activeCommand == nil, !studio.launching
+            else { throw UserIssue("The local destination hint did not match the draft.") }
+            try await render(windows.command, "automatic-named", output)
+            studio.draft = ""
             // Use only text and synthesized views inside the test process.
             // Real microphone, capture and network permissions stay untouched.
             studio.preferences.liveStartup = .init(

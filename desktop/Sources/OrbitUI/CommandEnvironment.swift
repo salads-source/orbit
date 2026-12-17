@@ -21,6 +21,8 @@ struct CommandApp: Equatable, Sendable {
     var foreground: () throws -> CommandApp
     var installed: (String) async throws -> CommandApp
     var focusedWindow: (NativeTarget, pid_t) async throws -> WindowChoice
+    var backgroundWindow: ((NativeTarget, pid_t) async throws -> WindowChoice)?
+    var runningMatch: (String) throws -> CommandApp? = { _ in nil }
     var sealLaunch: (WindowChoice) async throws -> WindowChoice = { try await $0.forLiveLaunch() }
     var runningPreview: (app: CommandApp, message: String)?
 
@@ -51,7 +53,7 @@ struct CommandApp: Equatable, Sendable {
                     bundle != Brand.bundleIdentifier
                 else {
                     throw UserIssue(
-                        "Bring the app forward and use the command shortcut, or name a website.")
+                        "Name an app or website, or use the command shortcut over the intended window.")
                 }
                 return CommandApp(
                     name: process.localizedName ?? url.deletingPathExtension().lastPathComponent,
@@ -61,7 +63,24 @@ struct CommandApp: Equatable, Sendable {
                 // Never run a path, URL scheme, executable or a fuzzy match from speech.
                 let url = try await Task.detached { try installedURL(named: name) }.value
                 return try app(at: url)
-            }, focusedWindow: { target, pid in try await target.focusedWindow(pid: pid) })
+            }, focusedWindow: { target, pid in try await target.focusedWindow(pid: pid) },
+            backgroundWindow: { target, pid in
+                try await target.focusedWindow(pid: pid, allowSingleInactive: true)
+            },
+            runningMatch: { name in
+                let apps = NSWorkspace.shared.runningApplications.compactMap { app -> CommandApp? in
+                    guard !app.isTerminated, app.activationPolicy == .regular,
+                        let url = app.bundleURL, url.isFileURL, url.pathExtension == "app",
+                        let bundle = app.bundleIdentifier
+                    else { return nil }
+                    return CommandApp(
+                        name: url.deletingPathExtension().lastPathComponent, bundle: bundle,
+                        url: url, pid: app.processIdentifier)
+                }
+                guard let match = try RunningAppChoice.unique(name, among: apps) else { return nil }
+                guard try app(at: match.url) == match else { throw RunningAppChoice.changed }
+                return match
+            })
     }
 
     static func app(at url: URL) throws -> CommandApp {

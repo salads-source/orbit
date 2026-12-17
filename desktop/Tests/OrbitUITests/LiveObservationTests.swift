@@ -180,7 +180,8 @@ import XCTest
     func testUnknownRestrictedAndBrowserWindowsNeverOpen() async throws {
         for bundle in [
             "", "test.OtherHandler", "com.google.Chrome", "com.apple.Safari",
-            "com.apple.keychainaccess", "com.apple.SecurityAgent", "org.orbit.local",
+            "com.apple.keychainaccess", "com.apple.SecurityAgent", "com.apple.Passwords",
+            "com.apple.Terminal", "com.googlecode.iTerm2", "org.orbit.local",
             "test.Excluded", "test/invalid", "test.MaskedDisplay",
         ] {
             let f = Fixture()
@@ -195,9 +196,30 @@ import XCTest
             defer { live.stop() }
             try await wait { live.status != "Checking the front window" }
             XCTAssertTrue(f.opened.isEmpty, bundle)
+            XCTAssertTrue(f.requests.isEmpty, bundle)
             XCTAssertTrue(f.samples.isEmpty)
             XCTAssertNil(live.preview)
         }
+    }
+
+    func testSwitchToTerminalRetiresWindowWithoutTextOrImageCapture() async throws {
+        let f = Fixture()
+        f.screen = true
+        f.image = "synthetic"
+        let live = f.begin(images: true)
+        defer { live.stop() }
+        try await wait { live.preview?.image != nil }
+        f.bundle = "COM.APPLE.TERMINAL"
+        f.studio.foregroundChanged()
+        try await wait { f.revocations == 1 && live.status != "Checking the front window" }
+        XCTAssertNil(live.preview)
+        XCTAssertNil(live.speechWindow)
+        XCTAssertEqual(f.opened, ["test.Paint"])
+        XCTAssertTrue(f.samples.allSatisfy { $0.raw.target == "native:test.Paint" })
+        f.bundle = "test.Other"
+        f.studio.foregroundChanged()
+        try await wait { live.preview?.app == "test.Other" }
+        XCTAssertEqual(f.opened, ["test.Paint", "test.Other"])
     }
 
     func testOnlyAutomaticHasForegroundAuthority() async throws {

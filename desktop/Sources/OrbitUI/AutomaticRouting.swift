@@ -47,6 +47,7 @@ struct ResolvedCommand: Equatable, Sendable {
     var followCues = false
     var launchIfNeeded = false
     var alreadyRunning: CommandApp?
+    var openApp: RunningAppChoice?
     var remainingBudget: SequenceBudget?
 
     /// Only a Live instruction in a single, text-only background window can
@@ -204,6 +205,14 @@ extension Studio {
                     readyOrigin: ready.flatMap { activeScopes[$0.id] }))
             return
         }
+        // A draft can predate the foreground revision captured by CommandScope.
+        // Existing bindings and named destinations never depend on this hint.
+        if case .current = intent, let draftForeground, draftForeground != foregroundRevision {
+            self.draftForeground = foregroundRevision
+            problem =
+                "The front app changed while you were composing. Check the target and press Return again, or name the intended app."
+            return
+        }
         // A fresh site is a network operation even in an empty browser.
         // Preview the proposed launch locally without sending any traffic.
         if case .website(let url, _) = intent, chosenMode == .dryRun {
@@ -245,7 +254,9 @@ extension Studio {
                 throw error
             }
             launching = false
-            guard let route, original == CommandScope(self), canDispatch else { return }
+            guard let route, canDispatch,
+                original.matchesAfterLookup(CommandScope(self), intent: intent, route: route)
+            else { return }
             _ = try scope(route.target, route: route)
             if route.alreadyRunning != nil, live.active, orderedRun == nil {
                 // No new task, model request or application activation.
@@ -354,7 +365,24 @@ extension Studio {
             return ResolvedCommand(
                 target: tab.target, title: targetName(tab.target), mode: mode, goal: next, binding: tab)
         case .application(let name, let instruction):
-            let app = try await environment.named(name)
+            let app: CommandApp
+            var choice: RunningAppChoice?
+            do {
+                app = try await environment.named(name)
+            } catch let missing as CommandEnvironment.MissingApplication {
+                // Only a destination explicitly named in the user's original
+                // single command can broaden discovery to running processes.
+                // Never try this for generated plans, a misspelled URL or a launch.
+                let original = live.active ? LiveRequest.normalized(draft) : draft
+                guard mode == .background, instruction != nil, !preview,
+                    !CommandIntent.isMailAlias(name), orderedRun == nil, followup == nil,
+                    target == "automatic", (try? CommandIntent.parse(original)) == intent,
+                    let running = try environment.runningMatch(name)
+                else { throw missing }
+                guard running.pid != nil else { throw RunningAppChoice.changed }
+                app = running
+                choice = RunningAppChoice(requested: name, app: running)
+            }
             try Task.checkCancellation()
             if let batch = orderedRun, !batch.comparisonApps.isEmpty {
                 guard batch.comparisonApps[name] == app, app.pid != nil,
@@ -363,8 +391,24 @@ extension Studio {
                     throw UserIssue("The reviewed app changed. Check its window and start again.")
                 }
             }
-            return try await applicationRoute(
+            var route = try await applicationRoute(
                 app, named: true, goal: instruction, mode: mode, preview: preview)
+            if let choice {
+                guard let window = route?.native?.window, let pid = choice.app.pid,
+                    window.belongs(to: pid)
+                else { throw RunningAppChoice.changed }
+                // An AX window can keep its handle while displaying another
+                // document. Compare a local digest on the very first read.
+                let bound = try await environment.sealLaunch(window)
+                try Task.checkCancellation()
+                guard window.matches(bound), bound.boundToDocument else {
+                    throw RunningAppChoice.changed
+                }
+                route?.native?.window = bound
+                route?.openApp = choice
+                try validateOpenApp(route)
+            }
+            return route
         case .current:
             guard mode != .autonomous else {
                 throw UserIssue("Name a website to use an isolated browser.")
@@ -384,10 +428,18 @@ extension Studio {
     }
 
     func checkAutomaticAccess(to app: CommandApp) throws {
-        guard !preferences.excludedApps.contains(app.bundle), app.bundle != Brand.bundleIdentifier,
+        guard
+            !preferences.excludedApps.contains(where: {
+                $0.caseInsensitiveCompare(app.bundle) == .orderedSame
+            }), app.bundle.caseInsensitiveCompare(Brand.bundleIdentifier) != .orderedSame,
             !["com.apple.keychainaccess", "com.apple.passwords", "com.apple.securityagent"].contains(
                 app.bundle.lowercased())
         else { throw UserIssue("This app is excluded from automatic commands.") }
+        guard !CommandApp.requiresExplicitSelection(app.bundle) else {
+            throw UserIssue(
+                "Automatic won’t read a terminal. Start with “In [app name], …” or use “Choose application…”."
+            )
+        }
     }
 
     private func applicationRoute(
@@ -434,6 +486,9 @@ extension Studio {
         // Enforce the application and projection rules before any AX lookup.
         _ = try scope(target, route: route)
         if let pid = app.pid {
+            let selectWindow =
+                named && mode == .background
+                ? environment.backgroundWindow ?? environment.focusedWindow : environment.focusedWindow
             if named && goal == nil && !preview {
                 if orderedRun != nil {
                     // The exact installed application is already running.
@@ -446,7 +501,7 @@ extension Studio {
                     if !preferences.shareImage {
                         // Capture only the identity of this exact process and
                         // window. Missing identity leaves a visible routing fence.
-                        if let window = try? await environment.focusedWindow(initial, pid) {
+                        if let window = try? await selectWindow(initial, pid) {
                             route.native?.window = try? await environment.sealLaunch(window)
                         }
                     }
@@ -458,7 +513,7 @@ extension Studio {
                 routePreview = message
                 return nil
             }
-            let window = try await environment.focusedWindow(initial, pid)
+            let window = try await selectWindow(initial, pid)
             if let spokenFocus, spokenFocus.window?.matches(window) != true {
                 throw SpokenFocus.changed
             }

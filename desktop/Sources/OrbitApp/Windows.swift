@@ -162,6 +162,7 @@ import SwiftUI
             onboarding.makeKeyAndOrderFront(nil)
         case .command:
             if studio.preferences.onboarded { onboarding.orderOut(nil) }
+            studio.beginCommandEntry()
             commandShown = true
             command.dismissal = { [weak self] in self?.studio.endCommandEntry() }
             fit(command, position: !command.isVisible)

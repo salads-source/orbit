@@ -168,6 +168,11 @@ public final class Studio {
     public var draft = "" {
         didSet {
             if oldValue != draft {
+                if draft.isEmpty {
+                    draftForeground = nil
+                } else if oldValue.isEmpty, target == "automatic", followup == nil {
+                    draftForeground = foregroundRevision
+                }
                 arrows.editing(self)
                 closeInquiry()
                 routePreview = nil
@@ -191,6 +196,8 @@ public final class Studio {
     var pendingRemote: CommandScope?
     var commandSession = UUID()
     var foregroundRevision = UUID()
+    var draftForeground: UUID?
+    var commandBarVisible = false
     @ObservationIgnored var selectingTab: String?
     @ObservationIgnored var provisionalTab: TabBinding?
     @ObservationIgnored var environment: CommandEnvironment
@@ -273,6 +280,7 @@ public final class Studio {
     var displaySelection: DisplaySelection?
     @ObservationIgnored var displayLayouts: [String: String] = [:]
     @ObservationIgnored var displayTitles: [String: String] = [:]
+    @ObservationIgnored var nativeTitles: [String: String] = [:]
     public var nativeWindowId: UUID?
     public var applicationURL: URL?
     public var nativeApp: String?
@@ -383,7 +391,8 @@ public final class Studio {
         live.active || inquiry != nil || orderedRun?.nextReview != nil || orderedRun?.phase == .consent
     }
 
-    public func endCommandEntry() {
+    public func endCommandEntry(keepVisible: Bool = false) {
+        if !keepVisible { commandBarVisible = false }
         live.stop(self)
         arrows.stop(self)
         closeInquiry()
@@ -417,6 +426,9 @@ public final class Studio {
                 listeningReview = true
             }
         }
+    }
+    public func beginCommandEntry() {
+        commandBarVisible = true
     }
     public func foregroundChanged() {
         // Deliberately ignore notification.userInfo. No identities, window
@@ -540,6 +552,7 @@ public final class Studio {
         }
         displayLayouts = displayLayouts.filter { known.contains($0.key) }
         displayTitles = displayTitles.filter { known.contains($0.key) }
+        nativeTitles = nativeTitles.filter { known.contains($0.key) }
         runProviders = runProviders.filter { running.contains($0.key) }
         localRoles = localRoles.filter { running.contains($0.key) }
         remoteEndpoints = remoteEndpoints.filter { running.contains($0.key) }

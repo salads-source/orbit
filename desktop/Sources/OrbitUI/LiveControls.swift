@@ -122,7 +122,9 @@ struct LiveControls: View {
                     }
                 }
             } else {
-                Label("Window preview off", systemImage: "eye.slash")
+                Label(studio.automaticAppHint ?? "Window preview off", systemImage: "eye.slash")
+                    .lineLimit(1).truncationMode(.tail)
+                    .help("Window preview is off. Name an app to work in its window instead.")
             }
             Spacer(minLength: 0)
             if !live.sharing.isEmpty {

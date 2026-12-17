@@ -9,11 +9,13 @@ public struct WindowChoice: Identifiable, @unchecked Sendable {
     public let title: String
     let owner: pid_t
     let window: AXUIElement
-    // Optional short-lived handoff for a verified launch. No title or
-    // document URL crosses the module boundary.
+    // Bind the first read after a launch or a running-app review. No
+    // document name or URL crosses the module boundary for this check.
     var identityDigest: String?
 
     package var boundToDocument: Bool { identityDigest != nil }
+
+    package func belongs(to pid: pid_t) -> Bool { owner == pid }
 
     package func matchesLaunch(owner: pid_t, document: String, title: String, identifier: String)
         -> Bool
@@ -89,20 +91,41 @@ public struct NativeTarget: Sendable {
 
     /// Resolve one opaque AX handle. Automatic commands don't enumerate
     /// window titles, read controls or activate the target to make a selection.
-    public func focusedWindow(pid expected: pid_t) async throws -> WindowChoice {
+    public func focusedWindow(pid expected: pid_t, allowSingleInactive: Bool = false)
+        async throws -> WindowChoice
+    {
         try await Task.detached {
             guard AXIsProcessTrusted(), let running = try process(),
                 running.processIdentifier == expected
             else { throw UserIssue("Allow Accessibility and keep the requested app open.") }
             let root = AXUIElementCreateApplication(expected)
             AXUIElementSetMessagingTimeout(root, 0.35)
-            guard let window = root.element(kAXFocusedWindowAttribute),
-                window.pid == expected, window.role == kAXWindowRole, window.frame != nil,
-                !window.bool(kAXMinimizedAttribute),
-                let confirmed = root.element(kAXFocusedWindowAttribute), CFEqual(window, confirmed)
+            let selection = WindowResolution.stable(
+                focus: { () -> (AXError, AXUIElement?) in
+                    var value: CFTypeRef?
+                    let status = AXUIElementCopyAttributeValue(
+                        root, kAXFocusedWindowAttribute as CFString, &value)
+                    guard status == .success, let value,
+                        CFGetTypeID(value) == AXUIElementGetTypeID()
+                    else { return (status, nil) }
+                    return (status, (value as! AXUIElement))
+                },
+                inactive: { allowSingleInactive && !running.isActive && !running.isHidden },
+                windows: { root.descendants(kAXWindowsAttribute, limit: 2) },
+                usable: { window, single in
+                    guard window.pid == expected, window.role == kAXWindowRole,
+                        let frame = window.frame, !frame.isEmpty,
+                        !window.bool(kAXMinimizedAttribute), !window.bool(kAXModalAttribute)
+                    else { return false }
+                    if !single { return true }
+                    return window.text(kAXSubroleAttribute) == kAXStandardWindowSubrole
+                        && (window.attribute(kAXMinimizedAttribute) as? Bool) == false
+                }, same: { CFEqual($0, $1) })
+            guard let window = selection, !running.isTerminated, AXIsProcessTrusted()
             else {
                 throw UserIssue(
-                    "Orbit couldn’t identify one stable window. Bring it forward and try again.")
+                    "Orbit couldn’t identify one stable window. Choose the app and window in the target menu."
+                )
             }
             return WindowChoice(id: UUID(), title: "Current window", owner: expected, window: window)
         }.value

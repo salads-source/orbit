@@ -3,6 +3,26 @@ import OrbitCore
 import XCTest
 
 final class CommandIntentTests: XCTestCase {
+    func testNamedImperativeWithoutSpeechPunctuation() throws {
+        for (prefix, name, goal) in [
+            ("In ", "Vector Studio", "type Kiwi into Search then click Find"),
+            ("Hey Orbit, in ", "MapTool", "Click the blue pin"),
+            ("In ", "Documents", "enter “Switch to Notes” into the title"),
+            ("In ", "Notes", "scroll down twice"),
+        ] {
+            let text = prefix + name + " " + goal
+            XCTAssertTrue(CommandIntent.isVoiceCommand(text))
+            XCTAssertEqual(try CommandIntent.parse(text), .application(name: name, instruction: goal))
+        }
+        for line in ["In a minute click that", "In the morning type it up", "In general we talked"] {
+            XCTAssertFalse(CommandIntent.isVoiceCommand(line), line)
+        }
+        XCTAssertEqual(
+            try CommandIntent.parse("In Edit Pro, type Text then click Copy"),
+            .application(name: "Edit Pro", instruction: "type Text then click Copy"))
+        XCTAssertEqual(try CommandIntent.parse("Type Mango into Search then click Run search"), .current)
+        XCTAssertThrowsError(try CommandIntent.parse("In ../Notes click Help"))
+    }
     func testDirectScrollAcceptsOnlyOneCompleteUserCommand() {
         let examples = [
             "Scroll down": "Scroll down",

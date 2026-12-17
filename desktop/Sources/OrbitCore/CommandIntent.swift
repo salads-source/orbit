@@ -28,6 +28,9 @@ public enum CommandIntent: Equatable, Sendable {
         let next = removingPrefix(
             #"(?:follow[ -]up(?:\s+with)?|then|next,|now,?|also,?|there,|on that (?:page|tab)|in that (?:window|app))[,:]?\s+"#,
             from: text)
+        if let (name, command) = unpunctuatedAppAction(next) {
+            return .application(name: try applicationName(name), instruction: command)
+        }
         let action = removingPrefix(
             #"(?:open(?:\s+up)?|launch|start|visit|go\s+to|browse\s+to|navigate\s+to|take\s+me\s+to|switch\s+to)\s+"#,
             from: next)
@@ -188,7 +191,9 @@ public enum CommandIntent: Equatable, Sendable {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         var request = requestBody(trimmed)
         request = removingPrefix(#"(?:then|now|follow[ -]up(?: with)?)[,:\s]+"#, from: request)
-        if matches(#"^(?:in|on|at)\s+"#, request) {
+        if let (_, action) = unpunctuatedAppAction(request) {
+            request = action
+        } else if matches(#"^(?:in|on|at)\s+"#, request) {
             guard let command = split(request).1 else { return false }
             request = command
         }
@@ -210,6 +215,27 @@ public enum CommandIntent: Equatable, Sendable {
         guard let range = text.range(of: "^" + pattern, options: [.regularExpression, .caseInsensitive])
         else { return text }
         return String(text[range.upperBound...])
+    }
+
+    /// A final transcript may omit the comma between a named app and
+    /// an imperative. Keep subsequent clauses and quoted values intact.
+    /// The name still goes through exact local resolution before observation.
+    private static func unpunctuatedAppAction(_ text: String) -> (String, String)? {
+        guard text.unicodeScalars.count <= 4096,
+            let intro = text.range(of: #"^in\s+"#, options: [.regularExpression, .caseInsensitive]),
+            let separator = text.range(
+                of:
+                    #"\s+(?=(?:please\s+)?(?:type|enter|fill|click|double[ -]click|select|press|scroll|drag|highlight)\s+\S)"#,
+                options: [.regularExpression, .caseInsensitive],
+                range: intro.upperBound..<text.endIndex)
+        else { return nil }
+        let name = String(text[intro.upperBound..<separator.lowerBound])
+        guard (try? applicationName(name)) == name,
+            !matches(
+                #"^(?:this|that|the|a|an|my|your|our|current|any|another|every|each|all)\b|\b(?:then|and|to|please)\b"#,
+                name)
+        else { return nil }
+        return (name, removingPrefix(#"please\s+"#, from: String(text[separator.upperBound...])))
     }
 
     private static func split(_ text: String) -> (String, String?) {

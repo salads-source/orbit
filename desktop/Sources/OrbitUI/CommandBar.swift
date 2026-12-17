@@ -366,13 +366,11 @@ public struct CommandBar: View {
         .onChange(of: studio.inquiry != nil) { _, _ in studio.present(.resizeCommand) }
         .onChange(of: studio.destinations?.phase) { _, _ in studio.present(.resizeCommand) }
         .onChange(of: studio.destinations?.index) { _, _ in studio.present(.resizeCommand) }
-        .alert("Send this task to a remote model?", isPresented: $studio.confirmRemote) {
+        .alert(studio.targetReviewTitle, isPresented: $studio.confirmRemote) {
             Button("Cancel", role: .cancel) { studio.declineRemote() }
             Button("Allow this task") { studio.submit(allowRemote: true) }
         } message: {
-            Text(
-                "\(studio.destinationConsent)The instruction, filtered observations and task history for \(studio.remoteTarget) will go to \(studio.remoteRecipients.joined(separator: " and ")). \(studio.remoteImages ? "Sanitised images are enabled." : "Images are off.") Provider charges may apply."
-            )
+            Text(studio.targetReviewMessage)
         }
     }
 
@@ -429,7 +427,8 @@ public struct CommandBar: View {
     }
 
     private var selectors: some View {
-        HStack(spacing: 10) {
+        let automaticHint = studio.automaticAppHint
+        return HStack(spacing: 10) {
             Group {
                 Menu {
                     ForEach(studio.supportedModes) { mode in
@@ -471,12 +470,20 @@ public struct CommandBar: View {
                         studio.open(.browser)
                     }
                 } label: {
-                    Label(
-                        studio.targetName(studio.target),
-                        systemImage: studio.target == "automatic" ? "wand.and.stars" : "scope"
-                    )
-                    .lineLimit(1).truncationMode(.middle)
+                    if let hint = automaticHint {
+                        // macOS menu labels can discard sibling Text views.
+                        Label("Automatic · \(hint)", systemImage: "wand.and.stars")
+                            .lineLimit(1).truncationMode(.tail)
+                            .help("Unnamed commands use the front app. Name an app to work elsewhere.")
+                    } else {
+                        Label(
+                            studio.targetName(studio.target),
+                            systemImage: studio.target == "automatic" ? "wand.and.stars" : "scope"
+                        )
+                        .lineLimit(1).truncationMode(.middle)
+                    }
                 }.accessibilityLabel("Target")
+                    .accessibilityValue(automaticHint ?? studio.targetName(studio.target))
                 Spacer(minLength: 0)
                 Menu {
                     Picker("Model provider", selection: $studio.preferences.provider) {

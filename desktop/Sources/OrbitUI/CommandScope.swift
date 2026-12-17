@@ -69,6 +69,18 @@ struct CommandScope: Equatable {
         return copy == other
     }
 
+    /// An explicitly named, already bound background window is independent
+    /// of the front app. No other edit or authority change survives lookup.
+    func matchesAfterLookup(_ other: Self, intent: CommandIntent, route: ResolvedCommand) -> Bool {
+        guard case .application = intent, route.mode == .background,
+            route.native?.window != nil, target == "automatic", followup == nil,
+            foreground != nil, other.foreground != nil
+        else { return self == other }
+        var copy = self
+        copy.foreground = other.foreground
+        return copy == other
+    }
+
     @MainActor init(_ studio: Studio, route: ResolvedCommand? = nil) {
         self.route = route
         session = studio.commandSession

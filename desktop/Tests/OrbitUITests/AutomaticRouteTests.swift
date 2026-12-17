@@ -308,4 +308,82 @@ import XCTest
         XCTAssertTrue(app.problem?.contains("excluded") == true)
         XCTAssertNil(app.activeCommand)
     }
+
+    func testTerminalNeedsPickerBeforeWindowLookupOrRemoteReview() async throws {
+        let terminal = CommandApp(
+            name: "Console", bundle: "com.apple.Terminal",
+            url: URL(filePath: "/test/Console.app"), pid: 99)
+        let app = makeStudio()
+        app.preferences.provider = .openai
+        app.preferences.localOnly = false
+        app.environment.foreground = { terminal }
+        app.environment.installed = { _ in terminal }
+        for mode in [Mode.background, .companion, .guide, .dryRun] {
+            app.mode = mode
+            app.draft = "Read this window"
+            app.submit()
+            try await settle(app)
+            XCTAssertTrue(app.problem?.contains("Choose application") == true, mode.rawValue)
+            XCTAssertNil(app.pendingRemote)
+            XCTAssertNil(app.activeCommand)
+        }
+        app.mode = .background
+        app.live.start(app, listen: false, window: false, lookup: false, shareText: true)
+        defer { app.live.stop(app) }
+        XCTAssertFalse(app.live.sharing.isEmpty)
+        for goal in ["Read this window", "Open Console", "In Console, read the visible text"] {
+            app.draft = goal
+            app.submit()
+            try await settle(app)
+            XCTAssertTrue(app.problem?.contains("terminal") == true, goal)
+            XCTAssertNil(app.pendingRemote)
+            XCTAssertFalse(app.live.appWindow.engaged)
+            XCTAssertTrue(app.snapshot.tasks.isEmpty)
+        }
+    }
+
+    func testPickerPolicyUsesExactBundleAndRespectsStricterExclusions() {
+        let app = makeStudio()
+        app.preferences.excludedApps = ["org.example.Hidden", "COM.APPLE.TERMINAL"]
+        func identity(_ bundle: String) -> CommandApp {
+            CommandApp(
+                name: "Terminal", bundle: bundle, url: URL(filePath: "/test/Fixture.app"), pid: 99)
+        }
+        for bundle in [
+            "COM.APPLE.Terminal", "com.googlecode.iTerm2", "com.mitchellh.ghostty",
+            "com.github.wez.wezterm", "dev.warp.Warp-Stable", "org.alacritty", "net.kovidgoyal.kitty",
+        ] {
+            XCTAssertTrue(CommandApp.requiresExplicitSelection(bundle), bundle)
+            XCTAssertThrowsError(try app.checkAutomaticAccess(to: identity(bundle)))
+        }
+        for bundle in [
+            "com.apple.Terminal", "ORG.EXAMPLE.hidden", "com.apple.KeychainAccess",
+            "com.apple.Passwords", "com.apple.SecurityAgent",
+        ] {
+            XCTAssertThrowsError(try app.checkAutomaticAccess(to: identity(bundle))) { error in
+                XCTAssertTrue(error.localizedDescription.contains("excluded"), bundle)
+            }
+        }
+        XCTAssertNoThrow(try app.checkAutomaticAccess(to: identity("com.apple.Terminal.helper")))
+    }
+
+    func testNamedAppStillRoutesWhileTerminalIsFrontmost() async throws {
+        let app = makeStudio()
+        app.environment.foreground = {
+            CommandApp(
+                name: "Terminal", bundle: "com.apple.Terminal",
+                url: URL(filePath: "/test/Terminal.app"), pid: 99)
+        }
+        app.environment.installed = { name in
+            XCTAssertEqual(name, "Canvas")
+            return CommandApp(
+                name: name, bundle: "test.Canvas", url: URL(filePath: "/test/Canvas.app"), pid: nil)
+        }
+        let text = "Open Canvas and read the heading"
+        let route = try await app.resolve(
+            CommandIntent.parse(text), goal: text, mode: .background, preview: false)
+        XCTAssertEqual(route?.target, "native:test.Canvas")
+        XCTAssertEqual(route?.goal, "read the heading")
+        XCTAssertEqual(route?.launchIfNeeded, true)
+    }
 }
