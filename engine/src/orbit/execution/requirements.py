@@ -9,6 +9,9 @@ from dataclasses import dataclass
 
 from orbit.contracts import Action
 from orbit.observation.buffer import Frame
+from orbit.planner.stopping import stopping_instruction
+from orbit.privacy.placeholders import PlaceholderVault
+from orbit.privacy.text import REPLACEMENT
 
 # Keep optional steps, alternatives, negation and quoted prose out of the
 # grammar. Consent and all data-dependent decisions remain independent.
@@ -82,6 +85,22 @@ _TEXT_ROLES = {
     "axtextarea",
     "axsearchfield",
 }
+# NativeTree renders an AppKit button's numeric state after its title.
+# A colon followed by arbitrary text may be part of a different title.
+_AX_BUTTONS = {"axbutton", "axcheckbox", "axradiobutton", "axswitch"}
+_AX_STATE = re.compile(r": (?:-1|0|1)\.0$")
+_REPORT = re.compile(
+    r"(?:[,;.]\s*(?:and )?(?:then )?| (?:and (?:then )?|then ))(?:please )?"
+    r"(?:tell me|report|describe|explain|summari[sz]e)\b",
+    re.I,
+)
+_RELATIVE = re.compile(
+    r"(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|top|bottom|"
+    r"selected|highlighted|\d+(?:st|nd|rd|th))"
+    r"(?: (?:[\w-]+ ){0,2}(?:result|row|item|entry|option|choice|match))?|it|here|there",
+    re.I,
+)
+_UNNAMED_FIELD = {"text", "textbox", "field", "box", "input", "bar"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,9 +108,16 @@ class _Effect:
     verb: str
     control: str = ""
     value: str = ""
+    obscured: bool = False
+    native_name: str = ""
 
     def matches(self, action: Action, before: Frame, *, exact: bool = False) -> bool:
         if action.action != self.verb:
+            return False
+        # Keep the stricter pre-dispatch detour check literal. Resolving
+        # a label after a receipt must never make a new write eligible.
+        native = not exact and before.view.get("source") in {"accessibility", "native"}
+        if native and self.obscured:
             return False
         actual = action.value or ""
         if self.verb == "press":
@@ -103,20 +129,46 @@ class _Effect:
                 return False
             if self.verb not in {"click", "double_click"} and not self.value:
                 return False
-        if self.control:
+        name = self.native_name if native and self.native_name else self.control
+        if name:
             # If a literal label identifies a control in this exact view,
             # an unrelated click cannot fulfil the request. Do not assume
             # that IDs persist across document changes or a rerender.
+            # A local placeholder instruction specifies an exact field ID
+            # instead of a display name. The vault separately checks its grant.
+            by_id = native and self.verb == "type" and PlaceholderVault.contains(self.value)
+            wanted = name if by_id else name.casefold()
             candidates = set()
+            inputs = set()
             for item in before.view["elements"]:
                 text = item["text"].strip().casefold()
+                role = item["role"].casefold()
                 if self.verb == "type":
-                    if item["role"].casefold() not in _TEXT_ROLES:
+                    if role not in _TEXT_ROLES:
                         continue
-                    text = text.partition(": ")[0]
-                if text == self.control:
+                    if native:
+                        inputs.add(item["id"])
+                    text = item["id"] if by_id else text.partition(": ")[0]
+                elif native and role in {"axstatictext", "axwindow", "axapplication"}:
+                    continue
+                elif native and role in _AX_BUTTONS and text != wanted:
+                    text = _AX_STATE.sub("", text)
+                if text == wanted:
                     candidates.add(item["id"])
-            if exact and len(candidates) != 1:
+            # A verified AX edit or press establishes a change to that
+            # element only. A missing or ambiguous name cannot identify it.
+            native_element = (
+                native and action.target is not None and action.target.type == "element"
+            )
+            if (
+                native_element
+                and inputs
+                and not by_id
+                and not candidates
+                and wanted in _UNNAMED_FIELD
+            ):
+                candidates = inputs
+            if (exact or (native_element and self.native_name)) and len(candidates) != 1:
                 return False
             if candidates and (not action.target or action.target.id not in candidates):
                 return False
@@ -152,6 +204,10 @@ def _requirements(goal: str) -> list[_Effect]:
     goal = goal.strip()
     if len(goal) > 1024:
         return []
+    # A literal visibility condition is a separate postcondition. Neither it
+    # nor words in a quoted result are part of the control's accessible name.
+    if stop := stopping_instruction(goal):
+        goal = stop[0]
     # A directly quoted operand is data. Hide it from the step grammar,
     # including any commas or action words inside, then compare the exact
     # original value to the verified receipt. Never store a literal.
@@ -164,6 +220,7 @@ def _requirements(goal: str) -> list[_Effect]:
         literals[key] = match[2][1:-1]
         return match[1] + " " + key
 
+    obscured = REPLACEMENT in goal.casefold()
     goal = _OPERAND.sub(quote, goal)
     if _AMBIGUOUS.search(goal):
         return []
@@ -192,19 +249,31 @@ def _requirements(goal: str) -> list[_Effect]:
             else:
                 return []
             label = _FIELD.fullmatch(field)
+            native_label = _FIELD.fullmatch(_REPORT.split(field, maxsplit=1)[0].rstrip("!?"))
             effects.append(
                 _Effect(
                     "type",
-                    control=label[1].casefold() if label else "",
+                    control=label[1] if label else "",
                     value=literals.get(value, value) if re.fullmatch(r"[\w-]+", value) else "",
+                    obscured=obscured,
+                    native_name=native_label[1] if native_label else "",
                 )
             )
         elif verb.endswith("click"):
             label = _CONTROL.fullmatch(argument)
+            # A request to report the outcome is separate from the button
+            # name. Quoted operands are still opaque here, so words such as
+            # “first result” inside a literal stay part of the label.
+            direct = _CONTROL.fullmatch(_REPORT.split(argument, maxsplit=1)[0].rstrip("!?"))
+            name = ""
+            if direct and not _RELATIVE.fullmatch(direct[1]):
+                name = literals.get(direct[1], direct[1])
             effects.append(
                 _Effect(
                     "click" if verb == "click" else "double_click",
-                    control=literals.get(label[1], label[1]).casefold() if label else "",
+                    control=literals.get(label[1], label[1]) if label else "",
+                    obscured=obscured,
+                    native_name=name,
                 )
             )
         elif verb == "scroll":
@@ -276,7 +345,10 @@ class RequiredEffects:
         effect = self._next(goal)
         # The additional completion checks never relax a stop condition.
         return self._saw_result and not (
-            effect and not _AMBIGUOUS.search(goal) and effect.matches(action, frame, exact=True)
+            effect
+            and not _AMBIGUOUS.search(goal)
+            and stopping_instruction(goal) is None
+            and effect.matches(action, frame, exact=True)
         )
 
     def missing(self, goal: str) -> str | None:

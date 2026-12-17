@@ -22,8 +22,8 @@ _NAVIGATE = re.compile(
 )
 
 
-def stopping_text(goal: str) -> str | None:
-    """Use the literal from one simple browsing command, never an inferred result.
+def stopping_instruction(goal: str) -> tuple[str, str] | None:
+    """Separate a simple browsing command from its literal stopping condition.
 
     Questions, later instructions, typed prose and ambiguous conditions stay
     on the ordinary planning path. Only the filtered original goal is eligible.
@@ -51,4 +51,10 @@ def stopping_text(goal: str) -> str | None:
         return None
     if re.search(r"""[“”"‘’]""", value):
         return None
-    return value
+    return before, value
+
+
+def stopping_text(goal: str) -> str | None:
+    if parts := stopping_instruction(goal):
+        return parts[1]
+    return None
