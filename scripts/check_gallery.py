@@ -70,7 +70,20 @@ def check(page: Page, manifest: dict | None = None) -> None:
     )
     assert page.locator("#list button").count() == len(catalogue)
     clip = page.locator("#clip")
+    # Start with a model's most recent native attempt, irrespective of result.
+    for native_only in [True, False]:
+        choices = [
+            name
+            for name, trial in catalogue.items()
+            if trial.get("evidence", {}).get("kind") == "model"
+            and (not native_only or trial.get("native"))
+        ]
+        if choices:
+            break
+    default = choices[-1] if choices else next(iter(catalogue))
+    assert clip.get_attribute("src") == default, "The opening recording ignores model choice"
     seeks = 0
+    bookmark = None
     for index, (name, trial) in enumerate(catalogue.items()):
         page.locator("#list button").nth(index).click()
         page.wait_for_function(
@@ -110,6 +123,7 @@ def check(page: Page, manifest: dict | None = None) -> None:
                 assert button.is_disabled()
                 continue
             button.click()
+            assert page.url.endswith(f"#{name[:-4]}/{step + 1}")
             page.wait_for_function(
                 """t => {
                     const v = document.getElementById('clip')
@@ -118,8 +132,26 @@ def check(page: Page, manifest: dict | None = None) -> None:
                 }""",
                 arg=item["at"],
             )
+            assert clip.evaluate("el => el.paused")
+            bookmark = (name, step + 1, item["at"])
             seeks += 1
         print(name, len(trial["steps"]), round(duration, 2))
+    if bookmark is not None:
+        name, number, timestamp = bookmark
+        # A local link should survive a fresh visit, including an initial metadata wait.
+        page.goto("about:blank")
+        page.goto((ROOT / "index.html").as_uri() + f"#{name[:-4]}/{number}")
+        page.wait_for_function(
+            """([name, t]) => {
+              const v = document.getElementById('clip')
+              return v.currentSrc.endsWith('/' + name) && v.paused && !v.seeking &&
+                     v.readyState >= 2 && v.currentTime >= t && v.currentTime <= t + .10
+            }""",
+            arg=[name, timestamp],
+        )
+        assert page.locator("#steps button[aria-current=step]").count() == 1
+        page.goto((ROOT / "index.html").as_uri() + f"#{name[:-4]}/999999")
+        page.wait_for_function("name => location.hash === '#' + name", arg=name[:-4])
     for width, height in [(1180, 780), (838, 980), (390, 844), (320, 620)]:
         page.set_viewport_size(dict(width=width, height=height))
         for category, predicate in (

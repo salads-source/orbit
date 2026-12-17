@@ -981,8 +981,20 @@
             ? "Local fixture"
             : trial.site.replace(/^www\./, "");
       const selectedHash = () =>
-        files.find((key) => "#" + key.slice(0, -4) === location.hash);
+        files.find(
+          (key) => "#" + key.slice(0, -4) === location.hash.split("/")[0],
+        );
+      function setLink(key, number) {
+        const fragment = "#" + key.slice(0, -4) + (number ? "/" + number : "");
+        if (location.hash === fragment) return;
+        try {
+          history.replaceState(null, "", fragment);
+        } catch {
+          location.hash = fragment;
+        }
+      }
       let active,
+        pendingSeek,
         visible = files,
         speed = 1;
       function icon(node, glyph, caption) {
@@ -1139,14 +1151,7 @@
           filter("all");
         }
         const t = data[key];
-        if (selectedHash() !== key) {
-          const fragment = "#" + key.slice(0, -4);
-          try {
-            history.replaceState(null, "", fragment);
-          } catch {
-            location.hash = fragment;
-          }
-        }
+        if (selectedHash() !== key) setLink(key);
         $("title").textContent = t.title;
         document.title = t.title + " · Orbit";
         $("context").textContent =
@@ -1194,13 +1199,13 @@
           t.steps.length;
         $("stepsHelp").textContent = t.commandSession
           ? t.steps.length
-            ? "Choose a checkpoint to see the recorded result."
+            ? "Choose a checkpoint to pause there and bookmark its address."
             : "No result was verified."
           : t.steps.length
-            ? "Jump to a recorded attempt. The test result tells you what was confirmed."
+            ? "Choose a step to pause there and bookmark its address. Check the result for what was verified."
             : "No actions were dispatched.";
         $("steps").replaceChildren();
-        for (const step of t.steps) {
+        for (const [index, step] of t.steps.entries()) {
           const li = document.createElement("li"),
             b = document.createElement("button");
           b.className = "step";
@@ -1212,14 +1217,14 @@
             (proposal[step.source] ? " · " + proposal[step.source] : "");
           b.disabled = step.at >= 180;
           b.onclick = () => {
-            // Display the first frame at or after the dispatch, even between ticks.
-            seek((Math.ceil(step.at * 12) + 0.05) / 12);
+            showStep(index);
             revealPlayer();
           };
           li.append(b);
           $("steps").append(li);
         }
         clip.pause();
+        pendingSeek = undefined;
         $("file").href = key;
         $("fault").hidden = true;
         $("audio").hidden = !t.voice;
@@ -1264,9 +1269,32 @@
         );
       }
       function seek(time) {
+        pendingSeek = clip.readyState ? undefined : time;
         if (clip.readyState)
           clip.currentTime = Math.min(clip.duration, Math.max(0, time));
         updatePlayer();
+      }
+      clip.addEventListener("loadedmetadata", () => {
+        if (pendingSeek !== undefined) seek(pendingSeek);
+      });
+      function showStep(index) {
+        const step = data[active].steps[index];
+        if (!step || step.at >= 180) {
+          setLink(active);
+          return;
+        }
+        clip.pause();
+        setLink(active, index + 1);
+        // The first frame after dispatch may fall between two timeline ticks.
+        seek((Math.ceil(step.at * 12) + 0.05) / 12);
+      }
+      function followLink() {
+        const key = selectedHash();
+        if (!key) return;
+        select(key);
+        const step = location.hash.match(/^#[\w-]+\/([1-9]\d*)$/);
+        if (step) showStep(Number(step[1]) - 1);
+        else setLink(key);
       }
       function toggle() {
         if (!clip.paused) clip.pause();
@@ -1298,9 +1326,7 @@
       $("next").onclick = () => navigate(1);
       $("jump").onclick = () => entries.get(active).focus();
       document.addEventListener("fullscreenchange", updatePlayer);
-      window.addEventListener("hashchange", () => {
-        if (selectedHash()) select(selectedHash());
-      });
+      window.addEventListener("hashchange", followLink);
       for (const event of [
         "pause",
         "play",
@@ -1330,10 +1356,18 @@
         else return;
         event.preventDefault();
       });
-      select(
-        selectedHash() ||
-          (data["05-2048-voice.mp4"] ? "05-2048-voice.mp4" : files[0]),
-      );
+      // Prefer the latest native outcome trial, including unsuccessful attempts.
+      if (selectedHash()) followLink();
+      else {
+        const attempts = files.filter(
+          (key) => data[key].evidence?.kind === "model",
+        );
+        select(
+          attempts.filter((key) => data[key].native).at(-1) ??
+            attempts.at(-1) ??
+            files[0],
+        );
+      }
     </script>
   </body>
 </html>

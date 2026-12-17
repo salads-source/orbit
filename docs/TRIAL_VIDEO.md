@@ -2,6 +2,8 @@
 
 On the development Mac, run `open recordings/index.html` from the repository. The offline index provides filters, playback speed and a timeline. Select **Mac** for the native trials. Each clip identifies who supplied the actions, what the harness controlled and what the grader checked. Choose an input or a checkpoint to jump to its frame. The recordings live outside Git and outside Orbit.app. A clean clone contains the tools only.
 
+Without a bookmark, the gallery opens the latest numbered native trial graded by outcome, including failures. Choose a step to pause on its frame. You can bookmark that address in your browser and return directly to it. For example, add `#27-native-inventory/4` to the index address for Luna's catalogue entry or `#28-native-session/4` for the PDF highlight. The number after the slash starts at one. The address contains neither the goal nor any field value.
+
 ## Check a local copy
 
 Run `make verify-recordings` on the Mac with the original clips. This checks the set in the index against [the reviewed manifest](../benchmarks/results/v0110-recordings.json). A SHA-256 hash covers each video and another covers its complete timeline, including the verdict, decision labels and limits. A changed video, missing clip, altered step or relabelled result fails the check. A fresh offline Chrome profile decodes each video, seeks to each event and checks the gallery controls at four widths. Neither a provider key nor the Orbit extension is required.
