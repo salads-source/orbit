@@ -1,0 +1,147 @@
+:root {
+  color-scheme: light;
+  font:
+    16px/1.45 system-ui,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  background: #eff1ed;
+  color: #192f46;
+}
+body {
+  margin: 0;
+}
+main {
+  max-width: 50rem;
+  margin: 3vh auto 0;
+  padding: 0 1.5rem 1rem;
+}
+header {
+  position: relative;
+  overflow: hidden;
+  padding: 1.15rem 1.4rem;
+  background: #173451;
+  color: white;
+  border-radius: 0.9rem;
+}
+h1,
+h2 {
+  margin: 0;
+  letter-spacing: -0.04em;
+}
+h1 {
+  font-size: 2.1rem;
+}
+h2 {
+  font-size: 1.45rem;
+}
+.sky {
+  position: absolute;
+  inset: 0 0 0 50%;
+  background: radial-gradient(
+    circle at 72% 75%,
+    #fbd195 0 3.2rem,
+    transparent 3.25rem
+  );
+}
+.sky::before,
+.sky::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.sky::before {
+  background: #477c94;
+  clip-path: polygon(0 100%, 40% 47%, 61% 74%, 82% 33%, 100% 72%, 100% 100%);
+}
+.sky::after {
+  background: #2a5873;
+  clip-path: polygon(27% 100%, 54% 70%, 67% 85%, 93% 50%, 100% 64%, 100% 100%);
+}
+.sky i {
+  display: block;
+  position: absolute;
+  inset: 12% 29% 41% 46%;
+  background: white;
+  transform: rotate(-9deg);
+  clip-path: polygon(0 5%, 85% 30%, 100% 58%, 63% 47%, 36% 100%, 45% 40%);
+}
+p {
+  margin: 0.65rem 0;
+}
+.brief {
+  margin: 1rem 0;
+}
+#report {
+  border-left: 4px solid #207969;
+  background: #dfebe1;
+  padding: 0.6rem 1rem;
+  color: #164842;
+}
+.readings,
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 1rem;
+}
+.readings {
+  justify-content: space-between;
+}
+.fuel,
+.signal {
+  font-weight: 650;
+}
+.fuel {
+  color: #864216;
+  margin: 0;
+}
+table {
+  width: 100%;
+  background: white;
+  border-collapse: collapse;
+  margin-top: 1rem;
+}
+th,
+td {
+  width: 33.33%;
+  text-align: left;
+  padding: 0.55rem 1rem;
+  border-bottom: 1px solid #e5e9e8;
+}
+thead {
+  background: #d8e1e7;
+}
+button {
+  flex: 1 1 9rem;
+  color: white;
+  background: #174763;
+  font: inherit;
+  font-weight: 600;
+  padding: 0.75rem;
+  border: none;
+  border-radius: 0.6rem;
+  cursor: pointer;
+}
+button:hover {
+  background: #0e3551;
+}
+button:focus-visible {
+  outline: 3px solid #9c511b;
+  outline-offset: 3px;
+}
+.result {
+  margin-top: 2rem;
+}
+.won h2 {
+  color: #176150;
+}
+.lost h2,
+#failure {
+  color: #9b3516;
+}
+@media (max-width: 580px) {
+  .sky {
+    display: none;
+  }
+}

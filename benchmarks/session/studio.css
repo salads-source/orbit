@@ -1,0 +1,70 @@
+:root {
+  color-scheme: light;
+  background: #f6f6ef;
+  color: #183832;
+  font: 16px/1.45 system-ui, sans-serif;
+}
+main {
+  margin: 5vh auto;
+  max-width: 49rem;
+  padding: 0 1.5rem 2rem;
+}
+header {
+  border-bottom: 2px solid #225f50;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  padding-bottom: 0.8rem;
+}
+h1 {
+  font: 2rem/1.2 Georgia, serif;
+  margin: 1.3rem 0 0.7rem;
+}
+#status {
+  background: #e1eee3;
+  padding: 0.75rem 1rem;
+  font-weight: 550;
+}
+table {
+  width: 100%;
+  background: white;
+  border-collapse: collapse;
+  text-align: left;
+}
+th,
+td {
+  border-bottom: 1px solid #d4ddd4;
+  padding: 0.42rem 0.9rem;
+}
+thead {
+  background: #e3e7dd;
+}
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: 1.3rem;
+}
+input,
+button {
+  border: 1px solid #225f50;
+  border-radius: 0.5rem;
+  font: inherit;
+  padding: 0.55rem 0.9rem;
+}
+button {
+  color: white;
+  background: #225f50;
+  cursor: pointer;
+}
+button:hover {
+  background: #174338;
+}
+label {
+  display: block;
+  font-weight: 600;
+  margin: 1.2rem 0 0.4rem;
+}
+:focus-visible {
+  outline: 3px solid #a95300;
+  outline-offset: 2px;
+}
