@@ -77,9 +77,16 @@ class Gateway:
         *,
         progress: str | None = None,
         answer_only: bool = False,
+        review_only: bool = False,
     ) -> Action:
         result = await self._generate(
-            Action, goal, observation, history, progress=progress, answer_only=answer_only
+            Action,
+            goal,
+            observation,
+            history,
+            progress=progress,
+            answer_only=answer_only,
+            review_only=review_only,
         )
         if not isinstance(result, Action) or result.observation_id != observation["observation_id"]:
             raise ProviderError(
@@ -147,6 +154,7 @@ class Gateway:
         *,
         progress: str | None = None,
         answer_only: bool = False,
+        review_only: bool = False,
     ) -> Action | Decision:
         async with self._turn():
             request = await asyncio.to_thread(
@@ -159,6 +167,7 @@ class Gateway:
                 self._landmark,
                 progress=progress,
                 answer_only=answer_only,
+                review_only=review_only,
             )
             await self._prepare(request)
             if not isinstance(observation, SanitizedObservation):
@@ -198,6 +207,14 @@ class Gateway:
         _check_interruption()
         if self._client.is_closed:
             raise ProviderError("The provider session is closed", "closed")
+        if limit := self._config.max_request_bytes:
+            # Use the same JSON encoder as the transport, including escapes
+            # and multibyte text. Check before even a local model preflight.
+            size = len(httpx.Request("POST", self._config.base_url, json=request.body).content)
+            if size > limit:
+                raise ProviderError(
+                    "The filtered request exceeds the size limit. Choose a smaller view.", "privacy"
+                )
         if self._config.kind == "ollama":
             await self._preflight_ollama(request)
             _check_interruption()

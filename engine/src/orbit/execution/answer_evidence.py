@@ -23,6 +23,11 @@ _EXTRACT = re.compile(
     r"\b(?:give|return|reply with|report|show|tell)(?: me)? (?:only|just) (?:the )?"
     r"(time|date|version|code|identifier|id|number|reference)\b[.!? ]*$"
 )
+_LITERAL = re.compile(
+    r"\b(?:give|return|reply with|report|tell me) "
+    r"(?:(?:just|only) (?:the )?(?:[\w'-]+ ){0,3}(?:word|label|name)"
+    r"|(?:the )?(?:[\w'-]+ ){0,3}(?:word|label|name) (?:only|alone))[.!? ]*$"
+)
 _MONTHS = (
     "january february march april may june july august september october november december"
 ).split()
@@ -87,19 +92,20 @@ def _labelled_rows(rows: list[str], label: str) -> Iterable[str]:
 def supported_lookup(goal: str, answer: str, evidence: Iterable[str]) -> bool:
     """A veto for explicit extractions. Other answer types use standard checks."""
     request = _fold(goal)
-    if not (spec := _EXTRACT.search(request)) or _DERIVED.search(request):
+    spec = _EXTRACT.search(request)
+    if (not spec and not _LITERAL.search(request)) or _DERIVED.search(request):
         return True
     value = _fold(answer)
     if not value:
         return False
-    if spec[1] == "date":
+    if spec and spec[1] == "date":
         literal = value.strip(" '\"“”‘’").removesuffix(".")
         if not _DATE.fullmatch(literal) or not (day := _day(literal)):
             return False
         return any(
             _day(match[0]) == day for row in evidence for match in _DATE.finditer(_fold(row))
         )
-    if spec[1] != "time":
+    if not spec or spec[1] != "time":
         literal = value.strip(" '\"“”‘’\x60").removesuffix(".")
         if not literal or len(literal) > 160:
             return False

@@ -8,6 +8,7 @@ from orbit.agent.sharing import BindValue, Share
 from orbit.browser.wire import UUID, opening_scope_schema, validate_opening_scope, web_origin
 from orbit.configuration.run import Run
 from orbit.contracts import Identity, Strict
+from orbit.planner.arrows import arrow_key
 from orbit.planner.scroll import ScrollReview, ScrollTurn
 from orbit.planner.suggestions import CancelSuggestion, SuggestGoal
 from orbit.privacy import Policy
@@ -31,12 +32,21 @@ class Approval(Ref):
 
 
 class Followup(Ref):
+    ready_at: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     goal: str = Field(min_length=1, max_length=4096)
+    direct_arrow: bool = False
     direct_scroll: ScrollReview | None = None
     planner_scroll: bool = False
 
     @model_validator(mode="after")
     def check_scroll(self) -> Self:
+        if self.direct_arrow and (
+            not arrow_key(self.goal)
+            or self.ready_at is None
+            or self.direct_scroll is not None
+            or self.planner_scroll
+        ):
+            raise ValueError("A single arrow requires an exact ready turn")
         if self.direct_scroll is not None:
             if self.planner_scroll:
                 raise ValueError("Choose a direct command or a planner turn")

@@ -400,6 +400,20 @@
           "title": "Kind",
           "type": "string"
         },
+        "max_request_bytes": {
+          "anyOf": [
+            {
+              "maximum": 16777216,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Request Bytes"
+        },
         "model": {
           "default": "",
           "maxLength": 256,

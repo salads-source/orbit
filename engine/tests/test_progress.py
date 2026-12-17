@@ -121,3 +121,41 @@ def test_ambiguous_labels_and_cap() -> None:
         Action(action="scroll", value="down", observation_id="test", expected_result="View moves"),
     )
     assert not p.repeats("Change", a, click(2))
+
+
+def test_receipt_can_reference_a_matching_choice_without_retaining_a_value() -> None:
+    p = Progress()
+    goal = "Choose the resolver suggestion and apply the setting"
+    start = snapshot("Resolver suggestion: River Blue", "Use River Blue", "Use Pine", seed="a")
+    start.view["elements"][0]["role"] = "text"
+    p.record(goal, start, click(1, "a"))
+    p.record(goal, snapshot("Apply"), click(0))
+    result = snapshot("Summary", "Applied River Blue.", seed="b")
+    result.view["elements"][1]["role"] = "status"
+    hint = p.describe(goal, result) or ""
+    assert "matched earlier field value, now visible in status #2" in hint
+    assert "River" not in hint + repr(p._entries)
+    assert not p.describe(goal, replace(result, generation=2))
+    assert not p.describe(goal + " later", result)
+    for text in ("River Bluebird", "River Blue and River Blue", "[redacted]"):
+        result.view["elements"][1]["text"] = text
+        assert "matched" not in (p.describe(goal, result) or "")
+
+
+def test_ambiguous_unrelated_or_mismatched_fields_are_never_reported_as_matches() -> None:
+    goal = "Set the recommended palette"
+    current = snapshot("Applied Blue")
+    current.view["elements"][0]["role"] = "output"
+    for labels in (
+        ["Something else: Blue"],
+        ["Palette: Green"],
+        ["Palette: Blue", "Previous: Green"],
+        ["Palette: Blue", "Recommended: Blue"],
+        ["Palette: Blue, choose Green"],
+    ):
+        p = Progress()
+        start = snapshot("Choose Blue", "Choose Green", *labels)
+        for element in start.view["elements"][2:]:
+            element["role"] = "text"
+        p.record(goal, start, click(0))
+        assert "matched" not in (p.describe(goal, current) or "")

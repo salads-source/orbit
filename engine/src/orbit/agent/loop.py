@@ -19,6 +19,7 @@ from orbit.concurrency.resources import Coordinator
 from orbit.contracts import (
     READ,
     Action,
+    ArrowBackend,
     RawView,
     Receipt,
     ReviewedBackend,
@@ -37,7 +38,9 @@ from orbit.execution.permission import (
 )
 from orbit.execution.verification import action_identity, has_answer, includes_text, readable
 from orbit.observation.buffer import Frame
-from orbit.planner.local import command, needs_written_answer
+from orbit.planner.arrows import arrow_key, visible_key_effect
+from orbit.planner.dialogue import Topic
+from orbit.planner.local import command
 from orbit.privacy import Classified, PlaceholderVault, PrivacyBlocked, SanitizedObservation
 from orbit.providers.apple import AppleProvider
 from orbit.providers.gateway import Gateway
@@ -79,7 +82,7 @@ class Runner:
                 except (TimeoutError, ValueError, TargetLost):
                     raw = raw.model_copy(update={"image": None})
             t.grant.check()
-            privacy, flow, goal, history = t.filter, t.flow, t.goal, list(t.context)
+            privacy, flow, goal, history = t.filter, t.flow, t.goal, t.model_history()
 
             def prepare() -> tuple[SanitizedObservation, str]:
                 view = privacy.sanitize(raw, observation_id or uuid4().hex)
@@ -94,11 +97,19 @@ class Runner:
             t.grant.check()
             if privacy is not t.filter or goal != t.goal:
                 raise Stale("This observation is no longer current.")
+            if t.prior_question and not t.prior_question.matches(
+                t, safe.get("origin", ""), raw.generation
+            ):
+                t.needs_instruction = True
+                t.prior_question = None
+                raise Denied("The previous page changed. Ask a complete question on the new page.")
             available = capabilities(t.spec, t.backend.capabilities)
             if raw.scrollable is False and not t.scroll and not t.replay:
                 available -= {"scroll"}
             if t.open_only:
                 available &= {"read"}
+            elif t.grant.arrow:
+                available &= {"press"}
             elif t.scroll:
                 available &= {"scroll"}
             elif t.launch_if_needed and raw.fingerprint == "not-running":
@@ -201,10 +212,9 @@ class Runner:
             t.move(State.WAITING_FOR_EVENT, "Waiting for text in the permitted view")
             return
         if (
-            t.answer_requested
+            t.text_question
             and not t.replay
             and not t.launch_if_needed
-            and (t.text_question or needs_written_answer(t.goal))
             and not frame.view.get("image")
             and not readable(frame)
         ):
@@ -276,7 +286,7 @@ class Runner:
                 if not t.last_verified:
                     await self.verify_answer_read(t, frame, note)
                     return
-                if not note and (t.text_question or needs_written_answer(t.goal)):
+                if not note and t.text_question:
                     t.move(
                         State.WAITING_FOR_USER,
                         "The model gave no answer. Review the visible text or ask a follow-up.",
@@ -322,6 +332,15 @@ class Runner:
         identity = action_identity(action)
         navigation = t.grant.navigation
         if not t.replay and t.last_write:
+            if action.action not in READ and t.effects.selection_limit(t.goal):
+                t.needs_instruction = True
+                t.stats["extra_writes_blocked"] = t.stats.get("extra_writes_blocked", 0) + 1
+                t.move(
+                    State.WAITING_FOR_USER,
+                    "I stopped before exceeding the requested number of selections. "
+                    "Review the choices before making another change.",
+                )
+                return
             if t.progress.reverses(t.goal, frame, action):
                 t.needs_instruction = True
                 t.stats["reversals_blocked"] = t.stats.get("reversals_blocked", 0) + 1
@@ -470,6 +489,21 @@ class Runner:
     @staticmethod
     def finish(t: Task, current: Frame, summary: str, *, answer: str | None = None) -> None:
         outcome = t.verifier.completion(current, t.last_verified, t.last_action)
+        if (
+            outcome == "VERIFIED"
+            and t.last_write
+            and t.last_write.signature == current.signature
+            and t.last_write.failure_notice
+        ):
+            t.stats["negative_feedback"] = t.stats.get("negative_feedback", 0) + 1
+            t.needs_instruction = True
+            t.rechecking = False
+            t.move(
+                State.WAITING_FOR_USER,
+                "The input was verified, but the target reported a problem. "
+                "Check the result before continuing.",
+            )
+            return
         if answer:
             if (
                 outcome == "VERIFIED"
@@ -511,6 +545,7 @@ class Runner:
             return
         if outcome == "VERIFIED" and (t.open_only or t.spec.keep_ready):
             t.grant.check()
+            t.ready_topic = Topic.after_answer(t, current) if answer else None
             t.rechecking = False
             t.needs_instruction = t.awaiting_instruction = True
             t.move(
@@ -530,6 +565,10 @@ class Runner:
             t.move(State.WAITING_FOR_USER, message)
 
     async def plan(self, t: Task, frame: Frame) -> Action:
+        if arrow := t.grant.arrow:
+            if t.replay or arrow_key(t.goal) != arrow.key or not arrow.matches_view(frame.view):
+                raise Denied("This website changed. Give a new direction.")
+            return arrow.action(frame.view["observation_id"])
         if t.scroll:
             # The client skipped remote consent for this turn. No provider,
             # decision model or saved recipe may be a fallback, even on error.
@@ -568,7 +607,7 @@ class Runner:
             return local
         t.grant.check()
         if t.spec.provider.remote or (t.spec.decision and t.spec.decision.remote):
-            contents = [t.goal, *t.context]
+            contents = [t.goal, *t.model_history()]
 
             def validate_outbound() -> None:
                 taint = Classified("", frozenset(frame.view.get("labels", [])))
@@ -587,7 +626,7 @@ class Runner:
                 if advisory.risk == "review":
                     t.stats["risk_flags"] = t.stats.get("risk_flags", 0) + 1
             t.grant.check()
-            context = list(t.context)
+            context = t.model_history()
             changed: tuple[int, ...] = ()
             progress = None
             if t.last_write and t.last_verified:
@@ -600,6 +639,18 @@ class Runner:
                     if summary := t.last_write.summary(frame):
                         context.append(summary)
                         changed = t.last_write.changed
+                elif (
+                    progress
+                    and isinstance(t.planner, Gateway)
+                    and t.last_write.signature == frame.signature
+                    and t.last_write.changed
+                ):
+                    # Reference only entries already in this authorised view.
+                    # No cached page text, click target or earlier layout.
+                    positions = ", ".join(f"#{n}" for n in t.last_write.changed)
+                    progress = (
+                        f"{progress[:420]}. New or changed in this view (one-based): {positions}"
+                    )
             with t.budget.call(t.planner):
                 if changed and isinstance(t.planner, AppleProvider):
                     a = await t.planner.plan(
@@ -609,13 +660,16 @@ class Runner:
                         omitted_clicks=tuple(t.progress.other_choices(t.goal, frame)),
                         changed_controls=changed,
                     )
-                elif isinstance(t.planner, Gateway) and (progress or t.text_question):
+                elif isinstance(t.planner, Gateway) and (
+                    progress or t.text_question or t.effects.selection_limit(t.goal)
+                ):
                     a = await t.planner.plan(
                         t.goal,
                         frame.view,
                         context,
                         progress=progress,
                         answer_only=t.text_question and not t.replay,
+                        review_only=t.effects.selection_limit(t.goal) and not t.replay,
                     )
                 else:
                     a = await t.planner.plan(t.goal, frame.view, context)
@@ -705,6 +759,8 @@ class Runner:
             try:
                 if review and review.expired:
                     raise Stale("Approval expired before dispatch")
+                if t.grant.arrow and not t.grant.arrow.permits(a, current.view):
+                    raise Denied("Arrow controls expired before dispatch.")
                 if a.action == "wait":
                     t.move(State.WAITING_FOR_EVENT, "Waiting for a change")
                     with timing(t, "event_wait_ms"):
@@ -754,7 +810,16 @@ class Runner:
                         )
                     try:
                         with timing(t, "application_ms"):
-                            if write and review and isinstance(t.backend, ReviewedBackend):
+                            if t.grant.arrow:
+                                if not isinstance(t.backend, ArrowBackend):
+                                    raise Denied("This workspace does not support arrow controls.")
+                                result = await t.backend.execute_arrow(
+                                    execute,
+                                    current.generation,
+                                    current.fingerprint,
+                                    min(t.grant.arrow.deadline, t.grant.expires),
+                                )
+                            elif write and review and isinstance(t.backend, ReviewedBackend):
                                 result = await t.backend.execute_reviewed(
                                     execute, current.generation, current.fingerprint, review.nonce
                                 )
@@ -787,7 +852,25 @@ class Runner:
             after = self.resources.bump(t.resource) if write else before
             with timing(t, "verification_ms"):
                 post = await self.observe(t) if write or a.action == "wait" else current
+                # A handled key can start a transition before any content is
+                # painted. Only re-read an unchanged, still-authorised page.
+                # Stop on the first difference. Never send the key again.
+                if (arrow := t.grant.arrow) and result.verified == "VERIFIED":
+                    for delay in (0.06, 0.10, 0.16, 0.20):
+                        if (
+                            post.signature != current.signature
+                            or not arrow.matches_view(post.view)
+                            or monotonic() + delay >= arrow.deadline
+                        ):
+                            break
+                        await asyncio.sleep(delay)
+                        post = await self.observe(t)
                 verdict = t.verifier.effect(result, current, post, write=write)
+                if t.grant.arrow and (
+                    not t.grant.arrow.matches_view(post.view)
+                    or not visible_key_effect(current, post, result, t.grant.arrow.key)
+                ):
+                    verdict = "INCONCLUSIVE"
                 if navigation and verdict == "VERIFIED":
                     advanced = t.grant.navigation.verify(navigation, a, post, result)
                     if not advanced and (navigation.automatic or navigation.remaining):
@@ -842,7 +925,8 @@ class Runner:
                     "Result unconfirmed. Check the target before taking further action.",
                 )
                 return
-            t.draft.remember(a, current, post)
+            if not t.grant.arrow:
+                t.draft.remember(a, current, post)
             if write:
                 t.last_write = t.verifier.evidence(a, current, post)
                 t.progress.record(t.goal, current, a)
@@ -859,7 +943,10 @@ class Runner:
                 )
                 t.history[-1] += f" · {text[:384]}"
             t.retries = 0
-            if t.scroll:
+            if t.grant.arrow:
+                t.stats["direct_arrows"] = t.stats.get("direct_arrows", 0) + 1
+                self.finish(t, post, f"{a.value} handled. Visible page changed.")
+            elif t.scroll:
                 t.scroll.completed += 1
                 t.stats["direct_scrolls"] = t.stats.get("direct_scrolls", 0) + 1
                 if t.scroll.remaining:

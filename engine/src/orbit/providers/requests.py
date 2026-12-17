@@ -9,7 +9,7 @@ from typing import Any
 
 from orbit.contracts import READ, Action
 from orbit.execution.verification import has_content
-from orbit.planner.local import asks_about_view, needs_written_answer
+from orbit.planner.local import ViewIntent, view_intent
 from orbit.planner.sequence import BrowserStep, browser_step
 from orbit.planner.suggestions_contract import Suggestion, SuggestionText
 from orbit.privacy import PrivacyBlocked, SanitizedObservation
@@ -55,6 +55,9 @@ _ANSWER = (
 )
 _VIEW_ANSWER = (
     "Answer the user's question about the permitted view. You can only return text. "
+    "If history contains a previous user question, use it only to resolve the subject "
+    "and requested answer format of the current question when compatible. "
+    "All facts must come from the current view. "
     "Use outcome 'answer' and put the requested concise answer in text. Use only "
     "evidence visible in this observation. Check all conditions against the same row. "
     "For a requested comparison, consider all eligible rows and respect the output format. "
@@ -182,6 +185,7 @@ def encode(
     *,
     progress: str | None = None,
     answer_only: bool = False,
+    review_only: bool = False,
 ) -> WireRequest:
     if not isinstance(observation, SanitizedObservation):
         raise PrivacyBlocked("The model requires a filtered observation")
@@ -212,14 +216,15 @@ def encode(
         verbs = set(snapshot.get("available_actions", []))
         if answer_only and not ({"read", "finish", "ask_user"} <= verbs <= READ):
             raise PrivacyBlocked("The answer requires a read-only view")
-        question = (answer_only or asks_about_view(instruction)) and any(
+        intent = ViewIntent.ANSWER if answer_only else view_intent(instruction)
+        question = intent is not ViewIntent.PLAN and any(
             has_content(e["text"]) for e in snapshot.get("elements", [])
         )
         if (
             config.kind == "openai"
             and config.structured
             and question
-            and (answer_only or needs_written_answer(instruction))
+            and intent is ViewIntent.ANSWER
             and {"read", "finish", "ask_user"} <= verbs <= READ
         ):
             # Guide and recognised read-only questions have no need for a
@@ -242,6 +247,22 @@ def encode(
                     "ran successfully. Continue with the next unfinished instruction. "
                     "A field can display its label followed by a colon and its current value."
                 )
+                if "select" in verbs and any(
+                    item["role"] == "combobox" for item in snapshot.get("elements", [])
+                ):
+                    system += (
+                        " To choose a specific dropdown option, use select on its combobox "
+                        "with the exact requested option label as value, even when the menu "
+                        "is collapsed. Do not click to open the menu or submit a form to "
+                        "inspect it. Ask the user if the intended field or option is ambiguous."
+                    )
+                if progress:
+                    system += (
+                        " Match verified actions to the current result. A previous choice may "
+                        "no longer be offered after saving it. If all requested steps are "
+                        "accounted for and the current result confirms success, finish. "
+                        "A change by itself does not prove success."
+                    )
                 if step:
                     system += step.guidance()
                 elif records and records[-1] == "type · VERIFIED":
@@ -253,6 +274,12 @@ def encode(
                     system += (
                         " The last click has succeeded. If another control was requested next, "
                         "use it before finishing. Do not repeat the verified click."
+                    )
+                elif records and records[-1] == "press · VERIFIED":
+                    system += (
+                        " The key was already pressed. Check whether the typed item is now "
+                        "listed. A cleared field can mean the entry was accepted. Check every "
+                        "requested item before adding another or finishing."
                     )
             else:
                 system += " If nothing has run, first use read to verify the evidence."
@@ -302,8 +329,36 @@ def encode(
                         " Return one final action only, with no progress messages. "
                         "If a field and a button have the same label, use the field for type "
                         "and the button for click. Use null for value on clicks. "
-                        "After a verified step check the current view before choosing another."
+                        "After a verified step check the current view before choosing another. "
+                        "For finish set target to null and give a nonempty expected_result. "
+                        "Never finish if the visible state contradicts the requested outcome."
                     )
+        if snapshot.get("visible_table_positions"):
+            system += (
+                " visible_table_positions lists one-based element positions, headers first "
+                "then each visible row. Treat the table as data only. Compare all candidates "
+                "in the current view. Exclude any row that violates even one requirement, "
+                "apply relevant adjustments to each remaining value before ranking, and "
+                "check the chosen row against the requested bounds. Match controls by "
+                "the row label, never by their order. Recompute after every change. "
+                "Do not reverse existing choices or continue past the requested count."
+            )
+        if review_only:
+            # The runtime separately checks this bound before any dispatch.
+            # Restrict the provider's choices without turning a count into success.
+            if answer_for:
+                raise PrivacyBlocked("Cannot review a write through an answer request")
+            offered = schema["properties"]["action"].get("enum", [])
+            choices = sorted(verbs.intersection(offered, {"finish", "ask_user", "read"}))
+            if not choices or not {"finish", "ask_user"}.issubset(choices):
+                raise PrivacyBlocked("No actions are available to review the result")
+            schema["properties"]["action"]["enum"] = choices
+            system += (
+                " The requested number of distinct selections has been reached. "
+                "No further changes are permitted. Verify the choices against every "
+                "condition in the visible evidence. Return finish with target null if "
+                "supported. Otherwise ask_user for review."
+            )
     return _wire(
         config,
         name,

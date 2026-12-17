@@ -192,6 +192,60 @@ class _Choices:
 
 
 @dataclass(frozen=True, slots=True)
+class _FieldMatch:
+    """Link a verified choice to an earlier labelled value, without storing it.
+
+    A later page can replace both the choices and the label with a single
+    receipt. Only point to a value that is still visible in that receipt.
+    This is string equality, never an endorsement of a page's instructions.
+    """
+
+    size: int
+    digest: int
+
+    @classmethod
+    def observe(
+        cls, goal: str, items: list[dict[str, Any]], clicked: dict[str, Any]
+    ) -> _FieldMatch | None:
+        part = _Choices.parts(clicked)
+        if not part:
+            return None
+        prefix, words = part
+        if len(words) > 6 or not any(w.isalpha() and len(w) >= 3 for w in words):
+            return None
+        family = [p[1] for e in items if (p := _Choices.parts(e)) and p[0] == prefix]
+        if not 2 <= len(family) <= 32 or len(set(family)) != len(family):
+            return None
+        relevant = {w for w in _WORDS.findall(goal.casefold()) if len(w) >= 4}
+        fields = []
+        for element in items:
+            if element["role"] not in {"text", "label", "status", "output", "paragraph"}:
+                continue
+            text = element["text"]
+            if len(text) > 200 or text.count(":") != 1:
+                continue
+            label, value = text.casefold().split(":")
+            if tuple(value.split()) in family:
+                fields.append((label, tuple(value.split())))
+        if len(fields) != 1 or fields[0][1] != words:
+            return None
+        if not relevant.intersection(_WORDS.findall(fields[0][0])):
+            return None
+        return cls(len(words), hash(words))
+
+    def position(self, items: list[dict[str, Any]]) -> int | None:
+        found = []
+        for index, item in enumerate(items, 1):
+            if item["role"] not in {"status", "output"} or len(item["text"]) > 200:
+                continue
+            words = tuple(_WORDS.findall(item["text"].casefold()))
+            for offset in range(len(words) - self.size + 1):
+                if hash(words[offset : offset + self.size]) == self.digest:
+                    found.append(index)
+        return found[0] if len(found) == 1 else None
+
+
+@dataclass(frozen=True, slots=True)
 class _Change:
     verb: str
     identity: int
@@ -199,6 +253,7 @@ class _Change:
     spans: tuple[tuple[int, int], ...]
     before: int
     choices: _Choices | None
+    field: _FieldMatch | None
 
 
 class Progress:
@@ -241,6 +296,7 @@ class Progress:
             spans,
             hash(keys),
             _Choices.detect(goal, items, item) if action.action == "click" else None,
+            _FieldMatch.observe(goal, items, item) if action.action == "click" else None,
         )
 
     def record(self, goal: str, frame: Frame, action: Action) -> None:
@@ -298,6 +354,8 @@ class Progress:
                     item += f" #{index + 1}"
             if entry.spans:
                 item += " (" + " ".join(goal[i:j] for i, j in entry.spans) + ")"
+            if entry.field and (number := entry.field.position(frame.view["elements"])):
+                item += f" (choice matched earlier field value, now visible in status #{number})"
             parts.append(item)
         return (PREFIX + " → ".join(parts))[:500]
 

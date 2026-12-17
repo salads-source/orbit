@@ -63,6 +63,9 @@ class Provider(Strict):
     stream: bool = True
     structured: bool = True
     options: Options | None = None
+    # Upper bound for a complete inference request body. Never truncate the
+    # observation, since that would diverge from the privacy preview.
+    max_request_bytes: int | None = Field(default=None, ge=1, le=16_777_216)
     input_usd_per_million: float | None = Field(default=None, ge=0, le=1e6)
     output_usd_per_million: float | None = Field(default=None, ge=0, le=1e6)
 
@@ -78,6 +81,8 @@ class Provider(Strict):
 
     @model_validator(mode="after")
     def validate_destination(self) -> Self:
+        if self.max_request_bytes is not None and self.kind in {"apple", "mock"}:
+            raise ValueError("Request byte limits apply only to HTTP providers")
         if self.options and self.options.kind != self.kind:
             raise ValueError("Options must match the selected provider")
         if self.kind == "apple":

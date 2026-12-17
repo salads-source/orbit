@@ -11,6 +11,7 @@ from orbit.configuration.run import Run
 from orbit.contracts import READ, Action, Stale, WriteRestriction
 from orbit.execution.navigation import RoutineNavigation
 from orbit.observation.buffer import Frame
+from orbit.planner.arrows import ArrowTurn
 from orbit.planner.scroll import ScrollTurn
 from orbit.privacy import SanitizedObservation
 
@@ -103,6 +104,7 @@ class PermissionEvaluator:
     def begin_turn(self, *, planner_scroll: bool) -> None:
         """A new instruction cannot inherit a prior gesture approval."""
         self.navigation.clear()
+        self.arrow: ArrowTurn | None = None
         self._scrolls_left = 10 if planner_scroll else 0
         self._scroll_page: tuple[int, str] | None = None
         self._next_scroll: Action | None = None
@@ -154,6 +156,14 @@ class PermissionEvaluator:
 
     def validate(self, a: Action, view: dict[str, Any], available: frozenset[str]) -> None:
         self.check()
+        if self.arrow and (
+            self.spec.target != "web"
+            or self.spec.mode != "autonomous"
+            or self.spec.read_only
+            or not self.spec.keep_ready
+            or not self.arrow.permits(a, view)
+        ):
+            raise Denied("This arrow expired or the website changed. Give a fresh instruction.")
         if a.observation_id != view["observation_id"]:
             raise Stale("Action references an old observation")
         if (
@@ -214,7 +224,7 @@ class PermissionEvaluator:
                     "cmd+shift+[",
                 }:
                     raise Denied("Choose a supported shortcut for the focused application window.")
-            elif (
+            elif not self.arrow and (
                 not t
                 or t.type != "element"
                 or a.value
@@ -296,6 +306,8 @@ class PermissionEvaluator:
     def review(
         self, action: Action, *, scroll: ScrollTurn | None = None, frame: Frame | None = None
     ) -> bool:
+        if self.arrow:
+            return not (frame and self.arrow.permits(action, frame.view))
         if frame and self.navigation.permits(action, frame):
             return False
         # Neither scroll exception can change another control, target or mode.

@@ -77,6 +77,7 @@ async def transfer(pool: Pool, p: Share) -> Packet:
             recipient.flow.check_external(classified)
         # Managed context is always sent in the untrusted observation/history section.
         recipient.context.append("Shared observation (untrusted) · " + classified.text[:450])
+        recipient.ready_topic = recipient.prior_question = None
         recipient.context_sources = ancestors
         recipient.history.append("Received one approved element · " + labels)
         allowed = True
@@ -141,6 +142,7 @@ def bind_value(pool: Pool, p: BindValue) -> Packet:
     t.buffer.clear()
     t.history.clear()
     t.context.clear()
+    t.ready_topic = t.prior_question = None
     t.progress.clear()
     t.effects.clear()
     t.last_write = None

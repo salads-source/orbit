@@ -14,8 +14,10 @@ from orbit.execution.permission import PermissionEvaluator, Proposal
 from orbit.execution.requirements import RequiredEffects
 from orbit.execution.verification import ActionVerifier, WriteEvidence
 from orbit.observation.buffer import Buffer
+from orbit.planner.arrows import available as arrow_eligible
 from orbit.planner.budget import Budget
-from orbit.planner.local import asks_about_view, normalise, read_only_question, requests_preview
+from orbit.planner.dialogue import Topic
+from orbit.planner.local import ViewIntent, normalise, requests_preview, view_intent
 from orbit.planner.progress import Progress
 from orbit.planner.scroll import ScrollTurn
 from orbit.planner.stopping import stopping_text
@@ -57,6 +59,8 @@ class Task(Lifecycle):
         self.flow = FlowPolicy(spec.labels, spec.external_labels)
         self.filter = PrivacyFilter(spec.policy, allowed_labels=self.flow.labels)
         self.vault = PlaceholderVault(self.id, self.filter)
+        self.prior_question: Topic | None = None
+        self.ready_topic: Topic | None = None
         self.set_response_mode(spec.goal)
         self.preview_only = spec.mode == "dry_run" or requests_preview(spec.goal)
         self.goal = self.filter.redact(spec.goal)
@@ -117,11 +121,9 @@ class Task(Lifecycle):
         return self.uncertain or self.grant.ended
 
     def set_response_mode(self, goal: str) -> None:
-        # Only a user-selected read-only scope can take this broader route.
-        self.text_question = (
-            self.spec.read_only or self.spec.mode == "guide"
-        ) and read_only_question(goal)
-        self.answer_requested = self.text_question or asks_about_view(goal)
+        intent = view_intent(goal, read_only=self.spec.read_only or self.spec.mode == "guide")
+        self.text_question = intent is ViewIntent.ANSWER
+        self.answer_requested = intent is not ViewIntent.PLAN
         self.stop_from_goal = False
         if not self.explicit_check:
             self.verifier.clear()
@@ -161,12 +163,14 @@ class Task(Lifecycle):
         return {
             "id": self.id,
             "goal": self.goal,
+            "previous_question": self.prior_question.question if self.prior_question else None,
             "mode": self.spec.mode,
             "live_preview": self.spec.live_preview,
             "target": self.spec.target,
             "state": self.state,
             "provider": self.spec.provider.kind,
             "direct_scroll": self.scroll.review if self.scroll else None,
+            "arrow_eligible": arrow_eligible(self),
             "planner_scroll": self.grant.planner_scroll_enabled,
             "routine_navigation": self.grant.navigation.remaining or None,
             "labels": sorted(self.flow.labels),
@@ -190,6 +194,12 @@ class Task(Lifecycle):
 
     def move(self, state: State, summary: str) -> None:
         super().move(state, summary)
+        if self.grant.arrow and state in {State.PAUSED, State.WAITING_FOR_USER, *TERMINAL}:
+            self.grant.arrow = None
+            if state == State.PAUSED:
+                self.needs_instruction = True
+        if state in TERMINAL or state == State.PAUSED:
+            self.ready_topic = self.prior_question = None
         if state in TERMINAL or state in {State.PAUSED, State.WAITING_FOR_USER}:
             if state == State.WAITING_FOR_USER and self.proposal:
                 # Preserve evidence for the exact pending proposal, never authority.
@@ -211,6 +221,12 @@ class Task(Lifecycle):
         self.proposal = None
         self.approved = False
 
+    def model_history(self) -> list[str]:
+        history = list(self.context)
+        if self.prior_question is not None:
+            history.append(self.prior_question.hint)
+        return history
+
     def clear_startup(self) -> None:
         self.open_only = False
         self.launch_if_needed = False
@@ -221,6 +237,7 @@ class Task(Lifecycle):
         """Remove reusable content without altering journal evidence or target ownership."""
         self.grant.navigation.clear()
         self.context.clear()
+        self.prior_question = self.ready_topic = None
         self.progress.clear()
         self.effects.clear()
         self.context_sources.clear()

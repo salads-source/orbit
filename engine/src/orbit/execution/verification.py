@@ -55,6 +55,7 @@ class WriteEvidence:
     requirement_appeared: bool
     element: int
     changed: tuple[int, ...]
+    failure_notice: bool = False
 
     def summary(self, frame: Frame) -> str | None:
         if self.signature != frame.signature:
@@ -109,6 +110,7 @@ class ActionVerifier:
         )
         same_label = []
         changed: list[int] = []
+        failure_notice = False
         target = 0
         for number, control in enumerate(after.view["elements"], 1):
             if a.target and control["id"] == a.target.id:
@@ -118,8 +120,22 @@ class ActionVerifier:
                 same_label.append(number)
             if old[key]:
                 old[key] -= 1
-            elif len(changed) < 3:
-                changed.append(number)
+            else:
+                if len(changed) < 3:
+                    changed.append(number)
+                # A click can be verified even if the application explicitly
+                # reports failure. A new, short result notice may veto a
+                # completion claim. Never execute or quote a notice as a step.
+                if control["role"].casefold() in {"heading", "status", "alert", "output"}:
+                    notice = _literal(control["text"]).rstrip(".!")
+                    failure_notice |= bool(
+                        len(notice) <= 160
+                        and regex.fullmatch(
+                            r"(?:(?:\w+ ){0,6}(?:failed|lost|denied|rejected|unsuccessful)"
+                            r"|(?:error|failure|access denied|unable to complete)(?:: .+)?)",
+                            notice,
+                        )
+                    )
         if (
             not target
             and unique_label
@@ -148,6 +164,7 @@ class ActionVerifier:
             appeared,
             target,
             tuple(changed),
+            failure_notice,
         )
 
     @staticmethod

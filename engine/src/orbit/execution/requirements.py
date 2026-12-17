@@ -29,6 +29,29 @@ _CONTROL = re.compile(
 _ENTRY = re.compile(r"(.+?) (?:into|in) (.+)", re.I)
 _REPLACEMENT = re.compile(r"(.+?) with (.+)", re.I)
 _FIELD = re.compile(r"(?:the )?(.+?)(?: text| field| box| textbox| input| bar)?", re.I)
+_SMALL = ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
+_COUNTED = re.compile(
+    r"^(?:please )?(add|choose|remove|select|include|exclude) (?:the )?(?:exactly )?"
+    r"([1-9]|" + "|".join(_SMALL) + r") [\w -]{1,160}"
+    r"(?:\. (?:keep|leave|preserve) (?:my |the )?(?:existing|current|other) [\w -]{1,64})?[.!]?$",
+    re.I,
+)
+_COMPOUND = re.compile(
+    r"\b(?:and|then|also|per|each|every|times|more than|less than|again|but|repeat|plus)\b", re.I
+)
+
+
+def counted_selection(goal: str) -> tuple[str, int] | None:
+    """A narrow upper bound, never a claim that the right items were chosen."""
+    if len(goal) > 256 or _AMBIGUOUS.search(goal) or _COMPOUND.search(goal):
+        return None
+    match = _COUNTED.fullmatch(goal.strip().casefold())
+    if not match:
+        return None
+    verb, amount = match.groups()
+    return verb, int(amount) if amount.isdecimal() else _SMALL.index(amount) + 1
+
+
 _TEXT_ROLES = {
     "textbox",
     "input",
@@ -151,6 +174,7 @@ class RequiredEffects:
         self._position = 0
         self._binding: int | None = None
         self._saw_result = False
+        self._chosen: set[int] = set()
 
     def _next(self, goal: str) -> _Effect | None:
         if self._binding != hash(goal):
@@ -164,7 +188,27 @@ class RequiredEffects:
     ) -> None:
         if (effect := self._next(goal)) and effect.matches(action, before):
             self._position += 1
+        # Only a verified click on a unique, named member of the requested
+        # control family contributes. Opening a category does not consume it.
+        if (bound := counted_selection(goal)) and action.action == "click" and action.target:
+            controls = {
+                e["id"]: " ".join(e["text"].casefold().split())
+                for e in before.view["elements"]
+                if e["role"].casefold() in {"button", "axbutton"}
+            }
+            label = controls.get(action.target.id or "", "")
+            if (
+                label.startswith(bound[0] + " ")
+                and label.count(" ") <= 10
+                and list(controls.values()).count(label) == 1
+                and len(self._chosen) < bound[1]
+            ):
+                self._chosen.add(hash(label))
         self._saw_result |= result_appeared
+
+    def selection_limit(self, goal: str) -> bool:
+        bound = counted_selection(goal)
+        return self._binding == hash(goal) and bound is not None and len(self._chosen) >= bound[1]
 
     def detour(self, goal: str, action: Action, frame: Frame) -> bool:
         """Veto unrelated proposals after a new user-defined result.
@@ -176,4 +220,6 @@ class RequiredEffects:
 
     def missing(self, goal: str) -> str | None:
         effect = self._next(goal)
+        if self._chosen and not self.selection_limit(goal):
+            return "selection"
         return effect.verb if effect else None

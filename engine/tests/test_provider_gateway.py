@@ -52,7 +52,9 @@ def provider(kind: Kind, stream: bool, **kw: Any) -> Provider:
     )
 
 
-def observation(with_image: bool = False, *, source: str = "browser") -> SanitizedObservation:
+def observation(
+    with_image: bool = False, *, source: str = "browser", role: str = "button"
+) -> SanitizedObservation:
     rect = Rect(x=0, y=0, width=4, height=4)
     png = io.BytesIO()
     Image.new("RGB", (12, 12), "yellow").save(png, "PNG")
@@ -68,9 +70,7 @@ def observation(with_image: bool = False, *, source: str = "browser") -> Sanitiz
         fingerprint=MARKER,
         elements=[
             Element(id="hidden", role="label", text=MARKER, bounds=rect),
-            Element(
-                id="safe", role="button", text="Inspect", bounds=Rect(x=6, y=6, width=3, height=3)
-            ),
+            Element(id="safe", role=role, text="Inspect", bounds=Rect(x=6, y=6, width=3, height=3)),
         ],
         image=bitmap,
         ocr_complete=True,
@@ -103,6 +103,29 @@ def test_writable_browser_explains_full_field_replacement_only_for_available_typ
                 for record in ("click · INCONCLUSIVE", "type · FAILED", "untrusted data"):
                     request = encode(config, Action, "Replace the text", safe, [record])
                     assert request.body["instructions"] == prompt
+
+
+def test_choice_guidance_depends_on_current_controls_and_capabilities() -> None:
+    for role in ("button", "combobox"):
+        for available in (True, False):
+            view = observation(role=role)
+            view["available_actions"] = ["type", "click", "finish"] + (
+                ["select"] if available else []
+            )
+            request = encode(
+                provider("openai", True),
+                Action,
+                "Choose a colour",
+                view,
+                ["type · VERIFIED"],
+                progress="New status #2",
+            )
+            instructions = request.body["instructions"]
+            assert ("use select on its combobox" in instructions) == (
+                available and role == "combobox"
+            )
+            assert "change by itself does not prove success" in instructions
+            assert "New status #2" not in instructions
 
 
 def response(kind: Kind, text: str = OUTPUT) -> Json:

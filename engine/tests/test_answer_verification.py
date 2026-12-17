@@ -134,7 +134,9 @@ async def test_local_excerpt_obeys_dry_run_and_required_text(pool):
     ("goal", "mode", "read_only"),
     [
         (GOAL, "background", False),
-        ("I need the label here. Reply with the label alone.", "background", True),
+        # This fixture deliberately returns a complete sentence plus redacted
+        # contact data. A label-only lookup has a stricter contract below.
+        ("I need the label here. Reply with a sentence about it.", "background", True),
         ("For this panel, name the available control.", "guide", False),
         ("この画面のボタンの名前を教えてください。", "background", True),
     ],

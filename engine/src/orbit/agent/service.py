@@ -7,7 +7,7 @@ from pathlib import Path
 
 from orbit.agent.loop import Runner
 from orbit.agent.sharing import BindValue, Share, bind_value, transfer, withdraw
-from orbit.agent.state import TERMINAL
+from orbit.agent.state import TERMINAL, State
 from orbit.agent.task import Task
 from orbit.browser import BrowserHub, ChromeBackend, PlaywrightBackend
 from orbit.browser.wire import DEMO, web_origin
@@ -30,6 +30,7 @@ from orbit.ipc.methods import (
     Unassign,
     UpdatePolicy,
 )
+from orbit.planner.arrows import ArrowTurn
 from orbit.planner.local import CONTROLS, normalise, requests_preview
 from orbit.planner.scroll import ScrollTurn
 from orbit.planner.suggestions import CancelSuggestion, SuggestGoal, Suggestions
@@ -247,6 +248,14 @@ class Service:
             return
         t = pool.get(p.id)
         if isinstance(p, Followup):
+            if p.ready_at is not None and (
+                t.state != State.WAITING_FOR_USER
+                or not t.awaiting_instruction
+                or t.updated_at != p.ready_at
+                or t.proposal
+                or t.requires_restart
+            ):
+                raise Fault("This workspace changed. Review the current task before continuing.")
             control = CONTROLS.get(normalise(p.goal))
             if control:
                 self.task_control(control, Ref(id=t.id))
@@ -267,13 +276,21 @@ class Service:
             ):
                 raise Fault("Use a writable browser workspace for scrolling.")
             scroll = ScrollTurn.parse(p.goal, p.direct_scroll) if p.direct_scroll else None
+            arrow = ArrowTurn.issue(t, p.goal) if p.direct_arrow else None
+            if p.direct_arrow and not arrow:
+                raise Fault("Arrow controls need a writable, unmasked, ready website.")
+            prior = t.ready_topic
+            if prior and not prior.applies(t, p.goal):
+                prior = None
             pool.halt(t, interrupt=partial(self._interrupt, will_resume=True))
             t.clear_startup()
             t.scroll = scroll
             t.grant.begin_turn(planner_scroll=p.planner_scroll)
+            t.grant.arrow = arrow
             # A follow-up can narrow, never silently broaden, this task's authority.
             t.preview_only |= requests_preview(p.goal)
             t.set_response_mode(p.goal)
+            t.prior_question = prior
             t.goal = t.filter.redact(p.goal)
             t.context.clear()
             t.progress.clear()

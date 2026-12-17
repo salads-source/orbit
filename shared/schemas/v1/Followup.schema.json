@@ -1,6 +1,11 @@
 {
   "additionalProperties": false,
   "properties": {
+    "direct_arrow": {
+      "default": false,
+      "title": "Direct Arrow",
+      "type": "boolean"
+    },
     "direct_scroll": {
       "anyOf": [
         {
@@ -33,6 +38,19 @@
       "default": false,
       "title": "Planner Scroll",
       "type": "boolean"
+    },
+    "ready_at": {
+      "anyOf": [
+        {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Ready At"
     }
   },
   "required": [
