@@ -11,6 +11,9 @@ Implementation evidence and remaining acceptance checks are in [IMPLEMENTATION_S
 
 ## More capable workspaces
 
+- Measure new, outcome-graded native tasks where the planner can choose both order and values. Keep recordings that use a scripted approval order in a separate category. Include failed and interrupted attempts.
+- Extend the local, change-aware window preview to explicitly authorised, masked target frames for visual tasks. Measure missed changes, false positives, battery use and model cost before offering remote continuous vision.
+- Test extended listening with real, consented audio in different rooms. Report missed commands, unintended starts, cancellation latency and recovery separately from generated speech recognition.
 - Evaluate longer tasks across independent applications. Measure the number of human approvals, unsupported requests and duplicate actions alongside verified results. Keep fresh task families separate from reruns with shuffled values.
 - Investigate the intermittent on-device pause during table lookups with the new failure categories. Keep the original failed trial in the benchmark. Require independent evidence before trusting a computed answer.
 - Extend explicit destination parsing beyond English and handle richer follow-ups. Test uncertain spoken destinations with a range of accents before changing the current review rules.

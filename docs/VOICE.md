@@ -4,6 +4,12 @@ Open **Settings → Voice**. Recognition is independent of the task planner. You
 
 ## Local recognition
 
+For a session with several commands, press **Control–Option–Space → Live**. Choose **Start Live** to listen or turn listening off and choose **Start with text**. Live uses on-device speech. It turns off cloud transcription and Apple network recognition. An unavailable local recognizer leaves typed controls available. Listening, the optional local front-window preview and web lookup have separate controls. **Start Live when I open Orbit** remembers local preferences. Model sharing still requires consent.
+
+Try `Open Daylight.pdf` with the [sample files](DESKTOP.md#live-from-the-desktop), then `Go to page two`. Look at **Activity** after each command. You can type a correction, switch to another tool or end the session. Audible playback can pause listening to prevent the agent from hearing its own output. Type `Stop playback` if the microphone is paused. **End Live** stops the session. Double Escape stops all work.
+
+The following settings also support dictation outside Live.
+
 - **Apple Speech** uses on-device recognition by default. Choose an available language and grant microphone and speech permissions when macOS asks. If local support is missing, choose another language or Whisper. When local-only mode is off you may separately allow Apple network recognition for this session. That setting can send audio to Apple during recognition.
 - **Whisper.cpp** runs locally. [Build the optional helper and choose a model](WHISPER.md). Downloading weights requires a separate click. Audio is sent to the local helper through a pipe.
 - Click the microphone for one phrase or hold the configured push-to-talk shortcut. In either recognizer you can turn off automatic submission of confident final transcripts.

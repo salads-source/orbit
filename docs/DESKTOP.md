@@ -41,6 +41,29 @@ If you skipped setup, use **Settings → General → Show onboarding again**. Af
 
 If a step already succeeded, a later mismatch requires a new instruction. Check which actions took effect before using **Follow up**. Orbit also discards the replay when its privacy policy changes. Neither case can restart a workflow from its name.
 
+## Live from the desktop
+
+![Live setup in text-only mode, with the optional startup preference selected](images/live-setup-dark.png)
+
+Press **Control–Option–Space → Live**. Switch off listening for keyboard-only work. Front-window preview, local images, public name lookup and sending filtered public text to the selected provider are independent choices. **Start Live when I open Orbit** remembers your local startup choices. You can turn it off from Settings. The normal single-command mode still starts in Dry run on a fresh install.
+
+| Request | Behavior during Live |
+| --- | --- |
+| `Open Calculator` followed by `Read the visible text` | Launch a stopped application after review or identify the running application's focused window. A confirmed window reference lasts up to two minutes. A follow-up starts its own normally permissioned task. A failed identity check cannot switch to another app. |
+| `In Calculator, read the display`, then `Orbit, what is its value?` | If the task shows **Ready**, a text-only Background instruction reuses the same app window, deadline and budget. Switch to another app without changing the recipient. A change in the old window can invalidate the next turn. |
+| `Open Daylight.pdf`, `Scroll down one page`, `Highlight the delivery instruction` | Choose the folder and exact match. The built-in reader navigates locally. A semantic request uses the checked excerpt and your model. Inspect the proposed passage and save a separate copy. `Open Daylight.pdf in Preview` is a separate, external handoff. The internal highlight tool does not edit Preview. |
+| `Play Interlude.wav`, `Pause audio`, `Resume playback`, `Stop playback` | Select a local audio file. Orbit checks actual player progress. Audible playback pauses listening to avoid interpreting the track as instructions. The typed controls remain available. |
+| `Open example.org and summarise the page` | Use a clean browser context. Existing signed-in Chrome tabs require separate permission. Review web lookup before sending a name if the command is ambiguous. |
+| `Finish workspace` | End the verified turn or release an opened window. If an old grant has ended, name the intended app explicitly. |
+
+After a successful text-only native turn the original task can wait without polling the window. Each further action still requires its own permission. Launch-only requests store an opaque local window reference for a new instruction. Orbit checks the original application, process, AX handle and document metadata on first use. It cannot detect every change inside apps with poor accessibility support. An opened-window reference grants no additional observation access. **Release window** drops the reference. A named new document can replace an idle recipient in the command bar while the earlier agent stays in **Agents**.
+
+**Activity** keeps up to 20 local outcomes during the session. **Inspect agent** opens task details and the available decision sources. General natural-language planning requires a model. Exact local commands, explicit workflows and visual cue tracking can execute without one. A model does not run on every frame or partial transcript. Double Escape stops all agents and input when the desktop shortcut is authorised. **End Live** releases session-owned work and speech.
+
+![The Live command bar with listening and the local window preview switched off](images/live-command.png)
+
+Open **Activity** for local tools, including the PDF reader. For browser and native actions choose **Inspect agent** and check the decision source. A model can propose a step, the local permission layer can require approval and an independent verifier can still reject the result. These are separate events. Earlier task histories may lack the proposer.
+
 ## Command bar and agents
 
 | Control | Effect |
@@ -98,6 +121,12 @@ These switches grant no click, typing, form submission, native app or workflow p
 
 Repeated clicks have a separate, much narrower permission. On supported Next and Previous controls you can [allow repeats](ROUTINE_NAVIGATION.md) after reviewing the exact button. Changing document, pausing or an uncertain outcome stops the allowance.
 
+## Reading an action receipt
+
+Open **Agents → Activity → Who chose each action?** for up to 40 checked actions from the current task and its follow-ups. The app distinguishes actions proposed by a model, model choices limited to the next requested step, direct local commands, setup and verification reads, visual tracking, the on-device planner, saved workflows and the offline mock. A review means that the specific proposal had its own approval. This report covers checked engine actions. For an interrupted dispatch use the journal. The transcript, credentials and typed values are absent from this metadata.
+
+An action can be verified and the larger goal still be incomplete. A model calling a save successful after reading the screen produces no evidence of a save. For an important action, include a check you can independently verify and examine an uncertain result before trying again.
+
 ## macOS permissions
 
 Request each capability separately in **Settings → Permissions**. Grant access only to the intended copy of Orbit. If macOS requires a restart, quit and reopen the app before testing. Use **Refresh access** to check status.
@@ -111,6 +140,14 @@ Request each capability separately in **Settings → Permissions**. Grant access
 | Speech Recognition | Apple Speech recognition. Whisper only needs Microphone. |
 
 The offline text demonstration and browser targeting do not need desktop capture or microphone permissions. If macOS suppresses events, an application has secure input enabled or a permission is missing, use **Emergency Stop** from the menu bar. Emergency stop is independent of inference. It cannot recall an action already processed by another application or server.
+
+## How Orbit checks native input
+
+An eligible companion task can use a point only when you permit visual input and share an image, a filtered image is available and the exact location is unmasked. Screen coordinates use the pinned window’s top-left origin and logical points. Orbit checks the window, current pixels, access and actual control under the pointer. Browser tasks use their own references. Switching off image sharing still permits eligible Accessibility actions.
+
+Window titles, incidental focus changes and page timers can invalidate a pending step. They cannot by themselves verify an Accessibility click. Orbit checks the original control and, when allowed, visible controls that the application explicitly associates with it using [Apple’s linked UI elements](https://developer.apple.com/documentation/applicationservices/kaxlinkeduielementsattribute). Some apps expose no such relationship. For an ambiguous outcome Orbit stops and asks for inspection.
+
+For a selection, the requested text must match one visible row or cell. A targeted scroll must resolve a vertical scrollbar belonging to that control. A general scroll can use a single unambiguous scrollbar or an authorised companion wheel. Orbit checks the direction of the scrollbar or movement of multiple visible items after a wheel event. A protected, unresponsive or ambiguous control can require manual intervention.
 
 ## Privacy and observation
 

@@ -2,7 +2,7 @@
 
 A native keyboard and voice assistant for macOS. Press Control–Option–Space and tell Orbit what you want to do. You can name a website, work in an app, ask about the front window, or find a file in a folder you choose. Once a step starts, its target stays fixed when you switch away. SwiftUI and AppKit own the command bar, voice controls and emergency stop. The local Python engine authorises and verifies one action at a time.
 
-**Local developer preview · 0.1.9.** Start with the offline fixture. Live changes normally require review. Browser interaction, masking, the Swift client and file recovery have automated fixture coverage. Using your own accounts, authorising native controls and contacting a model provider are separate decisions. See [test evidence and limitations](IMPLEMENTATION_STATUS.md) before enabling those features.
+**Local developer preview · 0.1.10.** Choose **Live** for consecutive commands or **Dry run** to preview a proposed action. Live can stay available between instructions. Changing another app normally requires review. See [test evidence and limitations](IMPLEMENTATION_STATUS.md) before enabling external apps and providers.
 
 <img src="docs/images/automatic.png" alt="Orbit’s floating bar with Automatic targeting, voice controls and Dry run" width="646">
 
@@ -36,9 +36,19 @@ The magnifying glass in the command bar adds an optional required result. For th
 
 The app spawns and supervises its own engine. Do not start a second engine on the same socket.
 
+## One session from the desktop
+
+1. Press **Control–Option–Space** and click **Live**. For typing alone, switch off listening and choose **Start with text**. Otherwise pick **Start Live**. You can leave the front-window preview and name lookup off for the document exercise.
+2. Say or type `Open Daylight.pdf`. When asked for a folder, select [the synthetic reader folder](fixtures/desktop/reader/) and review the match. Orbit opens a working copy using PDFKit. You can leave other apps open.
+3. Say `Scroll down one page` and then `Highlight the sentence about the delivery deadline`. The second request needs a configured planner. Check the filtered text before approval. Look for the instruction to bring panels to Elm Gallery on Monday. To exercise only the local highlighter, type `Highlight “Bring the display panels to Elm Gallery by 2 pm on Monday.”` instead.
+4. Choose `Save a highlighted copy` and a new file. Check the saved annotation. The original stays intact. Say `Close the PDF`. Try a new request such as `In Calculator, read the display`. Native control requires Accessibility and a supported window.
+5. Click **Activity** to distinguish local operations from model decisions. **End Live** or `stop listening` ends the session. Double Escape is the emergency stop. If you want the session on future launches, enable **Start Live when I open Orbit** during setup. Remote consent and folder access must be granted again.
+
+Read [the desktop guide](docs/DESKTOP.md#live-from-the-desktop) for the boundaries between an app launch, a follow-up and a new grant. The [recordings guide](docs/TRIAL_VIDEO.md) identifies test scripts, constrained model proposals and tasks where wrong choices could run. Where available, `open recordings/index.html` opens the offline gallery. A source checkout contains the recording tools.
+
 ## Start from the command bar
 
-1. Press **Control–Option–Space**. Leave the destination on **Automatic**. Type a request and press Return, tap the mic for one phrase, or click the waveform and choose **Allow and start** for a visible listening session. Listening never starts at login.
+1. For a single instruction, leave the destination on **Automatic**. Type a request and press Return, or use the mic for one phrase. Continuous listening starts only with your consent.
 2. Try `Open example.org and summarise the page`. **Dry run** previews a named site locally. **Run in Background** starts the real task. The normal default is a new private browser without your logins. An instruction naming a site does not need to read the app in front of you. Use a configured planner for natural-language work. **Mock · Offline** handles only specific fixture commands.
 3. **Ready** means the page is still available. Give another instruction, name a different destination, or choose **Done**. A private page stays ready for up to two idle minutes, subject to the original permissions, time and step limits. **Chrome** in Orbit controls this option and browser visibility. An explicit final text check ends the run on verified completion.
 4. Try `In Calculator, read the display` with a supported installed app and Accessibility enabled. Orbit uses the app’s focused window. If the app needs launching, review the proposed launch. **Background** never substitutes system-wide clicks or typing.
@@ -99,7 +109,7 @@ For a simple browsing command, try `Click Next page until you see “Release not
 
 For a read-only trial with a configured model, try `Read this page and summarise it in one sentence. Do not click anything.` In **Agents → Activity**, look for **Model response** and **Read the result**. The read checks that the permitted source stayed the same. Review the answer against **What Orbit sees**. A remote model may charge for the request.
 
-**Orbit 0.1.9 ships extension 0.1.5.** If Chrome shows an older version, choose **Chrome → Update registration** in Orbit. Then click the reload arrow on the existing **Orbit · Assigned tabs** entry at `chrome://extensions` once and verify the version. No extension is required for fresh private websites.
+**Orbit 0.1.10 ships extension 0.1.6.** If Chrome shows an older version, choose **Chrome → Update registration** in Orbit. Then click the reload arrow on the existing **Orbit · Assigned tabs** entry at `chrome://extensions` once and verify the version. No extension is required for fresh private websites.
 
 [Browser setup, troubleshooting and demonstration recording](docs/BROWSER.md) cover host registration, temporary profiles, popup restrictions and real browser tests.
 
@@ -146,6 +156,10 @@ Choose **Settings → Voice** for Apple Speech, optional [local Whisper](docs/WH
 | `make archive` | Build the release, extract and strictly verify `build/Orbit-macOS-arm64.zip` before and after the package tests, then write and verify its SHA-256 checksum |
 | `make test` | Python unit tests, extension tests, Swift tests |
 | `make test-integration` | Real temporary browser and IPC fixtures, interrupted workers, Swift-to-engine integration |
+| `make test-live` | Exercise the interactive session with generated events, temporary files, AppKit and controlled providers. No paid calls. |
+| `make test-live-idle` | Verify the original two-minute timeout in real time, including no observation polling and no extension of grants |
+| `make test-live-speech` | Opt in to local Whisper on generated phrases, real PDFKit and muted AVPlayer. May download temporary weights. Use `make test-live-speech-strict` to disallow recovery. |
+| `make rehearse-everyday` | Rehearse the native and office trials with labelled offline decisions and grading. No remote planner. |
 | `make rehearse-openai` | Repeat the London sequence in two clean Chrome windows with a local model simulator. [Provider check and optional paid test](docs/GATEWAY.md#repeat-the-london-check) |
 | `make test-apple` | Opt-in, real Apple on-device planning and advisory tests on synthetic pages and assigned Chrome. Requires macOS 26.4+ and the available model. |
 | `make test-sources` | Opt-in, use Apple's on-device model to answer from reviewed sources including two independent synthetic websites |

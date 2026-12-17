@@ -1,5 +1,43 @@
 # Measured local performance
 
+## Orbit 0.1.10 · Decision sources and desktop sessions
+
+18 December 2026 in Singapore. Apple M5 Pro, macOS 26.6.2 arm64, Python 3.12.14, Playwright 1.66.0. [Live samples](benchmarks/results/v0110-live.json) include both runs and the missing cost estimate. [Local samples](benchmarks/results/v0110-macos-arm64.json) were measured separately. The [recording guide](docs/TRIAL_VIDEO.md) identifies the controller for each clip.
+
+### Live OpenAI trials
+
+The [everyday harness](desktop/Tests/OrbitOpenAICheck/EverydayCheck.swift) used filtered public and synthetic text with OpenAI Luna. A local controller arranged the fixture, limited approvals and graded outcomes. It stopped on unexpected proposals. The test descriptions below specify which decisions it made. There were no remote images, personal accounts or real microphone recordings.
+
+| Task | First run | Second run | Who chose the action |
+| --- | --- | --- | --- |
+| Shuffled native controls | One correct button out of five, 9.489 s | Enter code, show times, choose pickup slot, 12.479 s | Luna proposed input. The second trial constrained the first two actions and allowed any final slot. A separate check compared the selected slot. Real AppKit controls with an in-process adapter. |
+| Website and roster | Stopped during outline | Passed, 3.921 s | The second attempt used a local route, reviewed excerpts and one Luna draft. The harness checked a stale source separately. No message sent. |
+| Three-file comparison | Not run | Passed, 3.373 s | The harness chose the inputs. Luna answered from the filtered evidence. A changed selection was rejected. |
+| [TodoMVC](https://todomvc.com/) | Four verified inputs, values already sorted | Four verified inputs, shuffled values | Luna proposed two entries and two Return presses. Only the correct entries in order could pass the approval gate. |
+| [Dynamic controls](https://the-internet.herokuapp.com/dynamic_controls) | Layout conflict before input | Three verified inputs, correct follow-up answer | Luna proposed two clicks and text. The harness restricted the targets and value and checked the final control label. |
+| [Book catalogue](https://books.toscrape.com/) | Correct book and stock | Correct book and stock | Luna proposed navigation. Only the expected two links could pass. Both trials used the same clue. |
+| Solo Arrow Hero | No key sent | 10 verified inputs, final score 66 | Luna selected Up. The local tracker chose the other nine using visible cues. The driver set up the site. A verified input is distinct from a scored hit. |
+
+The first attempt passed **3 of 6**. After changes the second passed **7 of 7** with 21 model calls. The latter included nine verified browser inputs across three sites in 51.370 s plus the separate game, native and document cases. Cases, prompts and constraints differed between runs. Neither fraction estimates the probability of completing an arbitrary Mac task without help. For examples graded by final state with wrong choices available, see recordings 06–10. The scripted native walkthrough in 26 uses zero paid calls.
+
+The second run cost an estimated US$0.007425625 at the configured rates. The first office stage did not return usage. Its full US$0.035 allowance remains counted. The local ledger includes previous trials and reservations. The [machine-readable results](benchmarks/results/v0110-live.json) give the subtotal through these two runs. Local estimates cannot verify a billing statement.
+
+### Local measurements
+
+Run `make benchmark` for an engine warm-up, seven single-agent trials, four batches of three independent agents, privacy filtering and five stops. These used an offline mock with real local browser contexts and synthetic content. The per-request stop measure ends when dispatch is latched. It excludes cleanup and device response. Ranges and individual samples are in the linked JSON.
+
+| Operation | Sample count | Median milliseconds |
+| --- | ---: | ---: |
+| One isolated search | 7 | 481.156 |
+| Three simultaneous searches, wall time per batch | 4 | 745.927 |
+| Semantic filtering | 50 | 4.308 |
+| Image filtering | 10 | 43.081 |
+| Document filtering | 11 | 7.962 |
+| Split-line document filtering | 11 | 36.011 |
+| Emergency dispatch latch | 5 | 0.053 |
+
+The [Live tests](Makefile) also exercise a parked native target. A 120.276-second idle wait expired without another observation, before the 150-second grant. The real native widgets in these tests use a controlled adapter. Outside applications still require a separate macOS Accessibility test.
+
 ## Orbit 0.1.9 · Interactive trials
 
 17 December 2026, Apple M5 Pro, 48 GiB, macOS 26.6.2 arm64, Python 3.12.14, Playwright 1.66.0. The [live results](benchmarks/results/v019-live.json) retain elapsed times, calls, outcomes and verified inputs, including failed trials. The [input measurements](benchmarks/results/v019-controls.json) cover voice and timing. The [local measurements](benchmarks/results/v019-macos-arm64.json) cover the offline engine.

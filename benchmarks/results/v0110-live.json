@@ -1,0 +1,230 @@
+{
+  "date_local": "2026-12-18",
+  "platform": "macOS 26.6.2 arm64",
+  "provider": "OpenAI",
+  "planner": "gpt-6-luna",
+  "harness": "desktop/Tests/OrbitOpenAICheck/EverydayCheck.swift",
+  "scope": "Synthetic and filtered public text. Test-controlled approvals. No remote screenshots, recordings, personal accounts or microphone. Public trial times and units are cumulative within each public group.",
+  "prices_usd_per_million": {
+    "input": 0.125,
+    "output": 0.5
+  },
+  "unit_usd": 2.5e-7,
+  "billing": "Units apply to the interaction, AppKit and direction trials. Document costs use unrounded model estimates. All dollar amounts are estimates. Null means unknown.",
+  "prior_spent_or_reserved_usd": 0.8806745,
+  "runs": [
+    {
+      "id": 1,
+      "appkit": {
+        "desk": "routing",
+        "clip": null,
+        "controller": "constrained model proposals",
+        "passed": true,
+        "choices": 5,
+        "approvals": 1,
+        "presses": 1,
+        "entries": 0,
+        "calls": 2,
+        "input": 2317,
+        "output": 219,
+        "units": 1597,
+        "elapsed_ms": 9489
+      },
+      "documents": [
+        {
+          "task": "site and roster",
+          "passed": false,
+          "stage": "outline",
+          "calls": null,
+          "tokens": null,
+          "maximum_held_usd": 0.035
+        }
+      ],
+      "public_group": {
+        "passed": "2/3",
+        "calls": 10,
+        "elapsed_seconds": 33.212132249999996,
+        "estimate_usd": 0.00490375,
+        "sites": [
+          {
+            "task": "rounds",
+            "clip": 17,
+            "controller": "constrained model proposals",
+            "passed": true,
+            "calls": 5,
+            "input": 16156,
+            "output": 797,
+            "cumulative_units": 9672,
+            "cumulative_elapsed_seconds": 14.124885708,
+            "verified_inputs": [
+              "type",
+              "press",
+              "type",
+              "press"
+            ],
+            "result": "two ordered entries"
+          },
+          {
+            "task": "switches",
+            "clip": 18,
+            "controller": "constrained model proposals",
+            "passed": false,
+            "calls": 1,
+            "input": 2086,
+            "output": 110,
+            "cumulative_units": 10935,
+            "cumulative_elapsed_seconds": 18.719767041,
+            "verified_inputs": [],
+            "result": "layout conflict before dispatch"
+          },
+          {
+            "task": "mystery",
+            "clip": 19,
+            "controller": "constrained model proposals",
+            "passed": true,
+            "calls": 4,
+            "input": 15535,
+            "output": 456,
+            "cumulative_units": 19615,
+            "cumulative_elapsed_seconds": 33.212073041000004,
+            "verified_inputs": [
+              "click",
+              "click"
+            ],
+            "result": "18 copies"
+          }
+        ]
+      },
+      "directions": {
+        "clip": 20,
+        "controller": "model opener, local tracker",
+        "passed": false,
+        "attempted": 0,
+        "verified_keys": 0,
+        "points": 0,
+        "calls": 1,
+        "input": 1113,
+        "output": 253,
+        "units": 1063
+      },
+      "cases_passed": 3,
+      "calls_recorded": 13,
+      "spent_or_reserved_usd": 0.04056875
+    },
+    {
+      "id": 2,
+      "appkit": {
+        "desk": "pickup",
+        "clip": 21,
+        "controller": "constrained model proposals",
+        "passed": true,
+        "choices": 5,
+        "approvals": 3,
+        "presses": 2,
+        "entries": 1,
+        "calls": 4,
+        "input": 3771,
+        "output": 477,
+        "units": 2840,
+        "elapsed_ms": 12479
+      },
+      "documents": [
+        {
+          "task": "site and roster",
+          "controller": "local source selection, one model response",
+          "passed": true,
+          "calls": 1,
+          "tokens": 435,
+          "stale_rejected": true,
+          "estimate_usd": 0.000088875,
+          "elapsed_seconds": 3.921410916
+        },
+        {
+          "task": "file comparison",
+          "controller": "local source selection, one model response",
+          "passed": true,
+          "calls": 1,
+          "tokens": 434,
+          "stale_rejected": true,
+          "estimate_usd": 0.00008425,
+          "elapsed_seconds": 3.373048459
+        }
+      ],
+      "public_group": {
+        "passed": "3/3",
+        "calls": 14,
+        "elapsed_seconds": 51.370435916000005,
+        "estimate_usd": 0.0063395,
+        "sites": [
+          {
+            "task": "rounds",
+            "clip": 22,
+            "controller": "constrained model proposals",
+            "passed": true,
+            "calls": 5,
+            "input": 16112,
+            "output": 1004,
+            "cumulative_units": 10064,
+            "cumulative_elapsed_seconds": 18.681607291,
+            "verified_inputs": [
+              "type",
+              "press",
+              "type",
+              "press"
+            ],
+            "result": "two ordered entries"
+          },
+          {
+            "task": "switches",
+            "clip": 23,
+            "controller": "constrained model proposals",
+            "passed": true,
+            "calls": 5,
+            "input": 10244,
+            "output": 553,
+            "cumulative_units": 16292,
+            "cumulative_elapsed_seconds": 34.8837835,
+            "verified_inputs": [
+              "click",
+              "click",
+              "type"
+            ],
+            "result": "Disable"
+          },
+          {
+            "task": "mystery",
+            "clip": 24,
+            "controller": "constrained model proposals",
+            "passed": true,
+            "calls": 4,
+            "input": 15567,
+            "output": 641,
+            "cumulative_units": 25358,
+            "cumulative_elapsed_seconds": 51.37038725,
+            "verified_inputs": [
+              "click",
+              "click"
+            ],
+            "result": "18 copies"
+          }
+        ]
+      },
+      "directions": {
+        "clip": 25,
+        "controller": "model opener, local tracker",
+        "passed": true,
+        "attempted": 10,
+        "verified_keys": 10,
+        "points": 66,
+        "calls": 1,
+        "input": 1135,
+        "output": 122,
+        "units": 812
+      },
+      "cases_passed": 7,
+      "calls_recorded": 21,
+      "spent_or_reserved_usd": 0.007425625
+    }
+  ],
+  "total_spent_or_reserved_usd": 0.928668875
+}

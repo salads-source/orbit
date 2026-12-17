@@ -33,6 +33,10 @@ flowchart LR
 
 ## Automatic command routing
 
+[LiveSession](desktop/Sources/OrbitUI/LiveSession.swift) attaches the command bar, optional on-device recognition and interrupt controls to one session identity. A completed utterance or a submitted line can start a new task, address a ready workspace, or invoke a local tool such as a document reader. A session can outlast any individual task. An asynchronous result still has to match its originating session and scope.
+
+[LiveObservation](desktop/Sources/OrbitUI/LiveObservation.swift) optionally samples an eligible front window for local preview. It backs off on unchanged observations and clears a sample that has gone four seconds without a refresh. The preview never issues commands. Each running task gets its own observation from the backend bound to its target. An application switch cannot steer an existing task into the newly active window.
+
 ```mermaid
 flowchart LR
     U[Typed command or final speech] --> R[Local intent parser]
@@ -52,7 +56,7 @@ flowchart LR
     L -->|Verified step| Q
     Q -->|End of reviewed sequence| E
     H -->|Next command| W
-    H -->|Done or idle timeout| D[Release browser]
+    H -->|Done or idle timeout| D[Release workspace]
 ```
 
 [CommandIntent](desktop/Sources/OrbitCore/CommandIntent.swift) handles English destinations, control phrases, spoken dots, follow-ups and unsafe URL rejection. [AutomaticRouting](desktop/Sources/OrbitUI/AutomaticRouting.swift) resolves a private, per-submission target. A dry run can show the proposed site locally. The selected app remains unseen when a website is explicitly requested. A new signed-in tab is created only after consent and provider validation. A grant to open a stopped application is consumed once before dispatch. Subsequent operating system input is still governed by the native gate and its current window.
@@ -90,6 +94,16 @@ After an isolated read, the task can retain one filtered question to resolve a d
 For a short, user-initiated direction session, [the Swift controller](desktop/Sources/OrbitUI/ArrowControls.swift) binds the displayed page, active session, consent, policy, origin, generation and Ready version. It admits one complete direction at a time. [The service](engine/src/orbit/agent/service.py) issues a single-use gesture and [the renderer](engine/src/orbit/browser/page.js) checks the time still available. It targets the isolated document, never the macOS keyboard. The engine independently reobserves the response and stops on an unconfirmed write. A visible stroked chevron that turns synchronously to the requested direction on the same node can confirm an input if its orientation and fingerprint still match after dispatch. This only verifies the control response. A separate test oracle measures a score or a game outcome.
 
 The [trial drivers](docs/TRIAL_VIDEO.md) live outside the shipping runtime. Test-only programs choose legal moves or generate synthetic commands for timing measurements. The normal planner has no privileged access to the drivers, fixture data, browser internals or referee.
+
+### What survives a new instruction
+
+Opening an application by name can leave an exact, short-lived window reference in [LiveAppWindow](desktop/Sources/OrbitUI/LiveAppWindow.swift). A matching follow-up goes through normal task permissions. After a verified text-only Background turn, the engine can instead retain the existing native workspace for up to two minutes. It keeps the grant, remaining budget and original window. The scheduler releases its worker while idle. [The next turn](shared/protocol/v1.md#ready-turns-and-direct-input) rechecks the timestamp and underlying observation, including changes that redaction might hide. It discards earlier model history. A request like “read the display without clicking” can use the existing window once and then closes the grant. A changed or expired window requires a new task.
+
+Local tools keep different state. The [PDF reader](desktop/Sources/OrbitUI/PDFReaderSession.swift) owns a checked file reference, current page and private working copy. Questions and passage selection go through the filtered excerpt gateway. Page navigation, PDFKit selection checks and saving a separate copy are local operations. The player verifies progression and supports local transport controls. Neither tool gives a planner a path-based file interface or an unrestricted application command.
+
+### Who chose each action
+
+The planner proposes structured actions from the permitted observation. Direct commands, workflow replay, launch, verification and rapid cue tracking have separate sources. [RecordedStep](engine/src/orbit/execution/provenance.py) distinguishes these in the inspector, including when an ordered step constrained a model proposal. The engine handles authority and verification regardless of who proposed an action. A task's selected provider does not imply that it chose every action. [Recording notes](docs/TRIAL_VIDEO.md) describe the additional controls used only in tests.
 
 ## Lifecycle and execution
 
