@@ -668,8 +668,12 @@ extension Studio {
             }
             if let batch, !batch.authorized(self) { throw CancellationError() }
             if target.hasPrefix("native:") {
-                guard let chosen, target == "native:" + chosen.bundle, AXIsProcessTrusted() else {
-                    throw UserIssue("Choose an application and allow Accessibility in Permissions.")
+                guard let chosen, target == "native:" + chosen.bundle else {
+                    throw UserIssue("The application selection changed. Check the target and try again.")
+                }
+                guard AXIsProcessTrusted() else {
+                    throw UserIssue(
+                        "Check Accessibility for this copy of \(Brand.name) in Settings → Permissions.")
                 }
                 if (mode == .background || livePreview)
                     && DisplaySafety.isBrowser(

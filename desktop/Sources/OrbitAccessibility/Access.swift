@@ -95,9 +95,13 @@ public struct NativeTarget: Sendable {
         async throws -> WindowChoice
     {
         try await Task.detached {
-            guard AXIsProcessTrusted(), let running = try process(),
-                running.processIdentifier == expected
-            else { throw UserIssue("Allow Accessibility and keep the requested app open.") }
+            guard AXIsProcessTrusted() else {
+                throw UserIssue(
+                    "Check Accessibility for this copy of \(Brand.name) in Settings → Permissions.")
+            }
+            guard let running = try process(), running.processIdentifier == expected else {
+                throw UserIssue("The app closed or restarted. Check its window and try again.")
+            }
             let root = AXUIElementCreateApplication(expected)
             AXUIElementSetMessagingTimeout(root, 0.35)
             let selection = WindowResolution.stable(
