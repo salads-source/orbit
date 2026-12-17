@@ -31,6 +31,8 @@ MAX_RESULTS = 32
 MAX_SECONDS = 3.0
 MAX_READ = 16 * 1024
 MAX_EXCERPT = 4096
+MAX_SUGGESTIONS = 3
+_DOCUMENTS = frozenset({"pdf", "png", "jpg", "jpeg", "gif", "tif", "tiff", "txt", "text"})
 _TEXT = frozenset({"txt", "text", "md", "markdown", "rst", "csv", "tsv"})
 _REFUSED = frozenset(
     """app bundle pkg mpkg dmg command sh bash zsh dylib exe com msi bat ps1 webloc alias
@@ -65,6 +67,7 @@ _KEY_CONTENT = re.compile(
 _INELIGIBLE_FLAGS = getattr(stat, "UF_HIDDEN", 0x8000) | getattr(stat, "SF_DATALESS", 0x40000000)
 _KEY = secrets.token_bytes(32)
 type Packet = dict[str, Any]
+type Hit = tuple[tuple[int, str, str], Packet]
 type Extension = Annotated[str, Field(pattern=r"^[a-zA-Z0-9]{1,16}$")]
 
 
@@ -76,6 +79,7 @@ class SearchFiles(FilesList):
     query: str = Field(default="", max_length=256, repr=False)
     extensions: list[Extension] = Field(default_factory=list, max_length=32, repr=False)
     order: Literal["recent", "name", "oldest"] = "recent"
+    suggest_names: bool = False
     policy: Policy = Field(default_factory=Policy, repr=False)
 
     @field_validator("query")
@@ -94,6 +98,26 @@ class SearchFiles(FilesList):
     @classmethod
     def extensions_set(cls, value: list[str]) -> list[str]:
         return sorted({ext.lower() for ext in value})
+
+
+def _shorter_stems(req: SearchFiles) -> set[str]:
+    """Exact word order, omitting one word only. Never guess an extension."""
+    if not req.suggest_names or not req.extensions or not _DOCUMENTS.issuperset(req.extensions):
+        return set()
+    words = unicodedata.normalize("NFC", req.query).split()
+    if (
+        not 2 <= len(words) <= 8
+        or not all(word.isalpha() for word in words)
+        or any(word.casefold() in _DOCUMENTS for word in words)
+        or _CREDENTIAL_NAME.search(_fold(req.query))
+    ):
+        return set()
+    letters = sum(map(len, words))
+    return {
+        " ".join(words[:index] + words[index + 1 :]).casefold()
+        for index, word in enumerate(words)
+        if letters - len(word) >= 6
+    }
 
 
 class InspectFile(FilesList):
@@ -195,13 +219,16 @@ def search_files(req: SearchFiles, stop: Event) -> Packet:
     grant = str(path) + "\0" + req.policy.model_dump_json()
     words = _fold(req.query).split()
     extensions = set(req.extensions)
+    stems = _shorter_stems(req)
+    suggested_stem: str | None = None
+    suggestions: list[Hit] = []
     deadline = monotonic() + MAX_SECONDS
-    hits: list[tuple[tuple[int, str, str], Packet]] = []
+    hits: list[Hit] = []
     scanned = 0
     truncated = False
 
     def visit(fd: int, prefix: str, chain: tuple[str, ...]) -> bool:
-        nonlocal scanned, truncated
+        nonlocal scanned, truncated, suggested_stem
         with os.scandir(fd) as entries:
             for entry in entries:
                 _check(stop)
@@ -251,22 +278,38 @@ def search_files(req: SearchFiles, stop: Event) -> Packet:
                 name = _fold(entry.name)
                 if extensions and Path(name).suffix[1:] not in extensions:
                     continue
-                if not all(word in name for word in words):
-                    continue
+                match = all(word in name for word in words)
+                if not match:
+                    if not stems or hits or truncated:
+                        continue
+                    stem = re.sub(r"[ _-]+", " ", Path(name).stem)
+                    if stem not in stems:
+                        continue
+                    if len(suggestions) == MAX_SUGGESTIONS or (
+                        suggested_stem is not None and stem != suggested_stem
+                    ):
+                        # No ranking or first-directory bias. Keep looking for
+                        # ordinary matches but withhold all ambiguous alternatives.
+                        stems.clear()
+                        suggestions.clear()
+                        continue
+                    suggested_stem = stem
                 when = {"name": 0, "recent": -info.st_mtime_ns, "oldest": info.st_mtime_ns}[
                     req.order
                 ]
-                hits.append(
-                    (
-                        (when, name, relative),
-                        {
-                            "relative": relative,
-                            "size": info.st_size,
-                            "modified": info.st_mtime,
-                            "stamp": _stamp(grant, relative, chain, info),
-                        },
-                    )
+                hit: Hit = (
+                    (when, name, relative),
+                    {
+                        "relative": relative,
+                        "size": info.st_size,
+                        "modified": info.st_mtime,
+                        "stamp": _stamp(grant, relative, chain, info),
+                    },
                 )
+                if not match:
+                    suggestions.append(hit)
+                    continue
+                hits.append(hit)
                 hits.sort(key=lambda hit: hit[0])
                 if len(hits) > MAX_RESULTS:
                     truncated = True
@@ -287,7 +330,14 @@ def search_files(req: SearchFiles, stop: Event) -> Packet:
     except (OSError, ValueError):
         raise Fault("Cannot search that folder. Check the selection and access.") from None
     _check(stop)
-    return {"matches": [hit for _, hit in hits], "scanned": scanned, "truncated": truncated}
+    result: Packet = {
+        "matches": [hit for _, hit in hits],
+        "scanned": scanned,
+        "truncated": truncated,
+    }
+    if suggestions and not hits and not truncated:
+        result["suggestions"] = [hit for _, hit in sorted(suggestions)]
+    return result
 
 
 @contextmanager

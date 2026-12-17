@@ -11,6 +11,12 @@ Choose **Automatic** and try “Find the latest itinerary PDF” or “Find meet
 
 **Show in Finder** asks macOS to select the item without launching it. Use a writable Background or Companion task with Finder allowed in Privacy and no active Finder or display task. Finder can show previews and other filenames. Another process could change the path after Orbit’s final check.
 
+## Review a similar document name
+
+In Live, a typed or spoken request to open a document can contain an extra word. If no filename matches, the document picker can show **Similar name only**. For example, if the request says “Open the PDF blue autumn calendar” and the selected folder only contains `Autumn Calendar.pdf`, Orbit can offer that file. Check the name and choose **Open**. Even if you enabled automatic opening of exact matches, a suggestion always requires your selection.
+
+The check works locally during the existing folder search. It can omit one word from two to eight alphabetic words, with at least six letters left. All remaining words must match the entire filename stem in order. It withholds suggestions for explicitly named or quoted titles, extensions in the query, incomplete searches, ambiguous stems or more than three candidate paths. The existing file type, privacy and freshness checks still apply. If the list is wrong, release the folder and restate the request. Normal file search, editing and model context never use suggestions.
+
 ## Ask about one file
 
 Try “Read my rehearsal notes file and tell me when to arrive” or “Find the rehearsal file in Downloads and tell me which room to meet in.” Orbit can prepare the filename filters locally for these direct questions. You choose the folder and preview **one** matching file. Search and preview alone never contact a model.

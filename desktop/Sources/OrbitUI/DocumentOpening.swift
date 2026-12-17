@@ -34,6 +34,7 @@ import OrbitCore
     private var grant: Grant?
     private(set) var application: DocumentOpeningRequest.Application = .preview
     private(set) var matches: [FileMatch]?
+    private(set) var suggestions: [FileMatch] = []
     private(set) var partial = false
     private(set) var busy = false
     private(set) var status: String?
@@ -58,6 +59,7 @@ import OrbitCore
         expiry = nil
         grant = nil
         matches = nil
+        suggestions.removeAll()
         busy = false
         partial = false
         reuse = false
@@ -215,6 +217,7 @@ import OrbitCore
             expires: turn.expires, reuse: reuse)
         self.grant = grant
         matches = nil
+        suggestions.removeAll()
         try await search(turn, grant: grant, studio: studio)
     }
 
@@ -226,14 +229,24 @@ import OrbitCore
         let filter = turn.request.search
         let request = FileSearch(
             folder: folder.url.path, query: filter.words, extensions: filter.extensions,
-            order: filter.order, policy: studio.textPolicy("files"))
+            order: filter.order, policy: studio.textPolicy("files"),
+            suggestNames: turn.request.suggestNames ? true : nil)
         let result = try await studio.client.call("search_files", request, as: FileResults.self)
         try check(turn, studio)
         guard try await Task.detached(operation: { try DocumentFolder(folder.url) }).value == folder
         else { throw DocumentFolder.stale }
         try check(turn, studio)
+        // Keep approximate names out of ordinary matches and the auto-open
+        // path. Never expose them after a partial or privacy-filtered scan.
+        let alternatives = result.suggestions ?? []
+        guard
+            alternatives.isEmpty
+                || (turn.request.suggestNames && result.matches.isEmpty
+                    && !result.truncated && alternatives.count <= 3)
+        else { throw DocumentFolder.stale }
+        let candidates = alternatives.isEmpty ? result.matches : alternatives
         var visible = [FileMatch]()
-        for match in result.matches.prefix(32) {
+        for match in candidates.prefix(32) {
             guard let url = try? folder.file(match, for: grant.application),
                 filter.extensions.contains(url.pathExtension.lowercased())
             else { continue }
@@ -254,8 +267,14 @@ import OrbitCore
             if allowed { visible.append(match) }
         }
         try check(turn, studio)
+        partial = result.truncated || visible.count != candidates.count
+        if !alternatives.isEmpty {
+            matches = []
+            suggestions = partial ? [] : visible
+            return
+        }
+        suggestions.removeAll()
         matches = visible
-        partial = result.truncated || visible.count != result.matches.count
         if grant.reuse && !partial {
             let exact = visible.filter { turn.request.matchesExactly($0.relative) }
             if exact.count == 1, let match = exact.first {
@@ -288,13 +307,19 @@ import OrbitCore
         guard !busy, let turn = pending, let grant else { throw DocumentFolder.stale }
         busy = true
         defer { if pending?.id == turn.id { busy = false } }
-        try await dispatch(match, turn: turn, grant: grant, studio: studio)
+        try await dispatch(match, turn: turn, grant: grant, studio: studio, reviewed: true)
     }
 
-    private func dispatch(_ match: FileMatch, turn: Turn, grant: Grant, studio: Studio) async throws {
+    private func dispatch(
+        _ match: FileMatch, turn: Turn, grant: Grant, studio: Studio,
+        reviewed: Bool = false
+    ) async throws {
         try check(turn, studio)
         let destination = turn.request.application
-        guard matches?.contains(match) == true, grant.application == destination,
+        let approvedSuggestion =
+            reviewed && !partial && matches?.isEmpty == true
+            && turn.request.suggestNames && suggestions.contains(match)
+        guard matches?.contains(match) == true || approvedSuggestion, grant.application == destination,
             turn.request.search.extensions.contains(
                 (match.relative as NSString).pathExtension.lowercased())
         else { throw DocumentFolder.stale }
@@ -383,6 +408,7 @@ import OrbitCore
     private func finish(_ turn: Turn, grant: Grant, studio: Studio) {
         pending = nil
         matches = nil
+        suggestions.removeAll()
         busy = false
         partial = false
         if !grant.reuse {

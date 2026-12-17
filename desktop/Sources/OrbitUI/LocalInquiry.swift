@@ -18,6 +18,7 @@ struct FileMatch: Codable, Identifiable, Equatable, Sendable {
 
 struct FileResults: Decodable, Equatable, Sendable {
     let matches: [FileMatch]
+    var suggestions: [FileMatch]? = nil
     let scanned: Int
     let truncated: Bool
 }
@@ -42,6 +43,7 @@ struct FileSearch: Encodable, Sendable {
     let extensions: [String]
     let order: LocalFileQuery.Order
     let policy: Policy
+    var suggestNames: Bool? = nil
 }
 
 struct FileCheck: Encodable, Sendable {

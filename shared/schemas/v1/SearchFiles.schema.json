@@ -195,6 +195,11 @@
       "maxLength": 256,
       "title": "Query",
       "type": "string"
+    },
+    "suggest_names": {
+      "default": false,
+      "title": "Suggest Names",
+      "type": "boolean"
     }
   },
   "required": [

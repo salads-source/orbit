@@ -35,14 +35,23 @@ struct DocumentOpeningPane: View {
             }
             if documents.needsReview && !documents.busy {
                 if let matches = documents.matches {
-                    if matches.isEmpty {
+                    let suggestions = documents.suggestions
+                    let files = matches.isEmpty ? suggestions : matches
+                    if files.isEmpty {
                         Text(
                             "No permitted matches. Try another folder or ask again with a different name."
                         )
                     } else {
+                        if !suggestions.isEmpty {
+                            Label(
+                                "Similar name only. Check the file before opening it.",
+                                systemImage: "doc.text.magnifyingglass"
+                            )
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
                         ScrollView {
                             LazyVStack(alignment: .leading, spacing: 8) {
-                                ForEach(matches) { file in
+                                ForEach(files) { file in
                                     HStack {
                                         Text(verbatim: file.relative)
                                             .lineLimit(1).truncationMode(.middle).help(file.relative)
@@ -51,13 +60,15 @@ struct DocumentOpeningPane: View {
                                             documents.open(file, studio: studio)
                                         }
                                         .accessibilityLabel(
-                                            "Open \(file.relative) in \(destination.rawValue)"
+                                            suggestions.isEmpty
+                                                ? "Open \(file.relative) in \(destination.rawValue)"
+                                                : "Open suggested file \(file.relative) in \(destination.rawValue)"
                                         )
                                         .disabled(!studio.canDispatch)
                                     }
                                 }
                             }.padding(.trailing, 6)
-                        }.frame(height: min(116, CGFloat(matches.count * 32)))
+                        }.frame(height: min(116, CGFloat(files.count * 32)))
                     }
                     if documents.partial {
                         Text("Partial results. Choose a visible file or narrow your search.")
@@ -82,7 +93,7 @@ struct DocumentOpeningPane: View {
                         "Reuse this folder and open unique exact matches automatically during Live",
                         isOn: $documents.reuse)
                     Text(
-                        "Access ends when you change the opening app, stop Live or reach \(studio.preferences.ttlMinutes) minutes."
+                        "Similar names always need review. Access ends when you change the opening app, stop Live or reach \(studio.preferences.ttlMinutes) minutes."
                     )
                     .font(.caption).foregroundStyle(.secondary)
                 }

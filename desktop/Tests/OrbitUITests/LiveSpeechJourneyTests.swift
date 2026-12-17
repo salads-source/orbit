@@ -150,14 +150,16 @@
             }
             let selected = environment["ORBIT_VOICE_JOURNEY_MODELS"]
             let requested = environment["ORBIT_VOICE_JOURNEY_MODEL"]
-            let supported = ["tiny.en", "base.en"]
+            let defaults = ["tiny.en", "base.en"]
+            // The larger download is only for an explicitly named test model.
+            let supported = defaults + ["small.en"]
             guard requested.map(supported.contains) ?? true else {
-                throw UserIssue("Use tiny.en or base.en.")
+                throw UserIssue("Use tiny.en, base.en or small.en.")
             }
             let existing =
                 selected.map { ModelFiles(directory: URL(filePath: $0, directoryHint: .isDirectory)) }
                 ?? .local
-            for id in requested.map({ [$0] }) ?? supported {
+            for id in requested.map({ [$0] }) ?? defaults {
                 let model = try SpeechModel.lookup(id)
                 if fm.fileExists(atPath: existing.location(model).path) {
                     _ = try await existing.verified(model)
@@ -271,11 +273,12 @@
             let started = ContinuousClock.now
             let recovery = environment["ORBIT_VOICE_JOURNEY_RECOVERY"] == "1"
             var restatements = 0
+            var reviewedSuggestions = 0
             var finals = 0
             var accepted = false
             defer {
                 journeyLog(
-                    "ORBIT_VOICE_JOURNEY passed=\(accepted) model=\(source.model.id) recovery=\(recovery) restatements=\(restatements) synthetic=true muted=true finals=\(finals) decodes=\(source.decodes) exact=\(source.exact) starts=\(source.starts) tasks=\(app.snapshot.tasks.count) idle_s=\(interval) elapsed=\(started.duration(to:.now))"
+                    "ORBIT_VOICE_JOURNEY passed=\(accepted) model=\(source.model.id) recovery=\(recovery) restatements=\(restatements) reviewed_suggestions=\(reviewedSuggestions) synthetic=true muted=true finals=\(finals) decodes=\(source.decodes) exact=\(source.exact) starts=\(source.starts) tasks=\(app.snapshot.tasks.count) idle_s=\(interval) elapsed=\(started.duration(to:.now))"
                 )
             }
 
@@ -348,10 +351,12 @@
             else { throw UserIssue("Expected a PDF folder review.") }
             try await app.documents.selectFolder(
                 document.deletingLastPathComponent(), reuse: false, studio: app)
-            // Preserve the strict trial by default. The opt-in recovery run
-            // includes one further, independently transcribed user request
-            // and requires a fresh grant after an empty search.
-            if recovery, app.documents.matches?.isEmpty == true {
+            // Strict runs never accept a near match. In recovery mode a
+            // separate test reviewer can select a single corroborated
+            // suggestion. With no suggestions, allow one fresh request.
+            if recovery, app.documents.matches?.isEmpty == true,
+                app.documents.suggestions.isEmpty
+            {
                 guard app.reader.grant == nil, !app.microphoneActive, !app.documents.partial
                 else { throw UserIssue("Unexpected access after an empty search.") }
                 app.documents.dismiss(app)
@@ -367,8 +372,17 @@
                 try await app.documents.selectFolder(
                     document.deletingLastPathComponent(), reuse: false, studio: app)
             }
-            guard let file = app.documents.matches?.first, file.relative == document.lastPathComponent,
-                app.documents.matches?.count == 1, app.reader.grant == nil
+            var candidates = app.documents.matches ?? []
+            if recovery, candidates.isEmpty, !app.documents.suggestions.isEmpty {
+                guard !app.microphoneActive, !app.documents.partial, app.documents.needsReview,
+                    app.reader.grant == nil, !app.reader.visible
+                else { throw UserIssue("The suggestion was not held for review.") }
+                candidates = app.documents.suggestions
+                reviewedSuggestions += 1
+                journeyLog("ORBIT_VOICE_JOURNEY similar_name=true explicit_test_review=true")
+            }
+            guard let file = candidates.first, file.relative == document.lastPathComponent,
+                candidates.count == 1, app.reader.grant == nil
             else { throw UserIssue("Unexpected PDF candidate.") }
             try await app.documents.openReviewed(file, studio: app)
             try page(1)

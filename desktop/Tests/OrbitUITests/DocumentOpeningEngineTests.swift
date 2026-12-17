@@ -228,6 +228,83 @@
             if let problem = studio.problem { throw UserIssue(problem) }
         }
 
+        func testSimilarTitlesNeedReviewEvenWhenExactOpeningIsEnabled() async throws {
+            try await fixture { studio, folder in
+                let name = try XCTUnwrap(["Harbour", "Foliage", "Carnival"].randomElement())
+                let pdf = folder.appending(path: name + ".pdf")
+                try DocumentFixtures.pdf(pdf)
+                var opened = [URL]()
+                studio.documents.testDelivery = { file, _ in
+                    try file.validate()
+                    opened.append(file.url)
+                    return true
+                }
+                try await send("Open the PDF extra \(name) in Preview", studio)
+                try await studio.documents.selectFolder(folder, reuse: true, studio: studio)
+                XCTAssertTrue(studio.documents.needsReview)
+                XCTAssertTrue(opened.isEmpty)
+                XCTAssertEqual(studio.documents.matches, [])
+                XCTAssertEqual(studio.documents.suggestions.map(\.relative), [name + ".pdf"])
+                let selected = try XCTUnwrap(studio.documents.suggestions.first)
+                let pane = NSHostingView(
+                    rootView: DocumentOpeningPane().environment(studio).frame(width: 590))
+                XCTAssertEqual(pane.fittingSize.width, 590, accuracy: 1)
+                XCTAssertLessThan(pane.fittingSize.height, 230)
+                try await studio.documents.openReviewed(selected, studio: studio)
+                XCTAssertEqual(opened.map(\.path), [pdf.path])
+                XCTAssertTrue(studio.documents.suggestions.isEmpty)
+                try await send("Open the PDF \(name) again in Preview", studio)
+                XCTAssertEqual(opened.count, 1)
+                XCTAssertEqual(studio.documents.suggestions.count, 1)
+                studio.live.stop(studio)
+                XCTAssertTrue(studio.documents.suggestions.isEmpty)
+                do {
+                    try await studio.documents.openReviewed(selected, studio: studio)
+                    XCTFail("A released suggestion must not be usable.")
+                } catch {}
+                XCTAssertEqual(opened.count, 1)
+            }
+        }
+
+        func testLiteralAndProtectedNamesDoNotOfferSimilarFiles() async throws {
+            try await fixture(patterns: #"^Seaside\.pdf$"#) { studio, folder in
+                try DocumentFixtures.pdf(folder.appending(path: "Seaside.pdf"))
+                try DocumentFixtures.pdf(folder.appending(path: "Orchard.pdf"))
+                for text in [
+                    "Open the PDF extra Seaside",
+                    "Open the PDF called extra Orchard",
+                    "Open the PDF “extra Orchard”",
+                    "Open extra Orchard.pdf in Preview",
+                    "Open the PDF extra Orchard 8",
+                ] {
+                    try await send(text, studio)
+                    try await studio.documents.selectFolder(folder, reuse: true, studio: studio)
+                    XCTAssertEqual(studio.documents.matches, [], text)
+                    XCTAssertTrue(studio.documents.suggestions.isEmpty, text)
+                    XCTAssertNil(studio.reader.grant)
+                    studio.documents.dismiss(studio)
+                }
+            }
+        }
+
+        func testChangingASuggestedFileRejectsTheOldChoice() async throws {
+            try await fixture { studio, folder in
+                let file = folder.appending(path: "Almanac.pdf")
+                try DocumentFixtures.pdf(file)
+                try await send("Open the PDF extra Almanac", studio)
+                try await studio.documents.selectFolder(folder, reuse: false, studio: studio)
+                let selected = try XCTUnwrap(studio.documents.suggestions.first)
+                try Data("Replacement".utf8).write(to: file, options: .atomic)
+                do {
+                    try await studio.documents.openReviewed(selected, studio: studio)
+                    XCTFail("A replaced file must be reviewed again.")
+                } catch {}
+                XCTAssertNil(studio.reader.grant)
+                studio.documents.dismiss(studio)
+                XCTAssertTrue(studio.documents.suggestions.isEmpty)
+            }
+        }
+
         func testLiveExactNamesReuseReleaseAndVerificationStates() async throws {
             try await fixture { studio, folder in
                 let name = "Brief \(Int.random(in: 100...900))"

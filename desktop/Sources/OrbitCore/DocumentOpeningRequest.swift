@@ -18,6 +18,9 @@ package struct DocumentOpeningRequest: Sendable, Equatable {
     package static let images = ["png", "jpg", "jpeg", "gif", "tif", "tiff"]
     package let application: Application
     package let search: LocalFileQuery
+    /// Only a plain description can have a near match. Never reinterpret a
+    /// quoted title, an explicit name or an extension supplied by the user.
+    package let suggestNames: Bool
     private let hasExtension: Bool
     private let exactName: String?
 
@@ -159,7 +162,8 @@ package struct DocumentOpeningRequest: Sendable, Equatable {
             if text.isEmpty {
                 return Self(
                     application: application,
-                    search: try LocalFileQuery(words: "", extensions: types), hasExtension: false,
+                    search: try LocalFileQuery(words: "", extensions: types),
+                    suggestNames: false, hasExtension: false,
                     exactName: nil)
             }
         }
@@ -183,7 +187,9 @@ package struct DocumentOpeningRequest: Sendable, Equatable {
         let exact = hasArticle && !qualified ? nil : (possessive ? "my " : "") + text
         return Self(
             application: application,
-            search: try LocalFileQuery(words: text, extensions: types), hasExtension: !ext.isEmpty,
+            search: try LocalFileQuery(words: text, extensions: types),
+            suggestNames: !explicitName && ext.isEmpty && text.contains(" "),
+            hasExtension: !ext.isEmpty,
             exactName: exact)
     }
 }
