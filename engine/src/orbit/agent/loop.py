@@ -278,6 +278,40 @@ class Runner:
         t.move(State.QUEUED, "The assigned view changed")
         return post
 
+    async def _repair(self, t: Task, previous: Frame) -> Frame:
+        """Retire a stale recipe before considering its explicit recovery instruction."""
+        replay = t.replay
+        t.replay = None
+        t.needs_instruction = True
+        t.stats["invalidations"] = t.stats.get("invalidations", 0) + 1
+        if (
+            not replay
+            or not replay.repair
+            or replay.position != 0
+            or t.last_action
+            or previous.view["origin"] != replay.recipe.origin
+        ):
+            # Never restart a partial sequence or treat a recipe title as a goal.
+            t.draft.discard()
+            raise Denied("Workflow changed. Review the layout and give a new instruction.")
+        # A recipe can permit writes even when the fallback is a question.
+        # Re-observe under the narrower instruction before any model access.
+        # An interruption here must not silently arm the fallback on resume.
+        async with self.resources.reserve([t.resource], write=False):
+            current = await self.observe(t)
+        if (
+            current.view["origin"] != replay.recipe.origin
+            or current.generation != previous.generation
+            or current.fingerprint != previous.fingerprint
+            or current.version != previous.version
+            or (replay.when_visible and not includes_text(current, replay.when_visible))
+        ):
+            raise Denied("The workflow target changed. Check it and give a new instruction.")
+        t.needs_instruction = False
+        t.stats["replans"] = t.stats.get("replans", 0) + 1
+        t.history.append("Workflow changed. Using your recovery instruction.")
+        return current
+
     async def step(self, t: Task) -> None:
         t.grant.check()
         if t.needs_instruction:
@@ -317,6 +351,16 @@ class Runner:
                     await self.read_startup(t, frame)
                     return
                 t.clear_startup()
+        if trigger and trigger.when_visible and not includes_text(frame, trigger.when_visible):
+            t.next_check = t.buffer.next_delay
+            t.move(State.WAITING_FOR_EVENT, "Waiting for text in the permitted view")
+            return
+        workflow = None
+        if t.replay and not pending:
+            try:
+                workflow = t.replay.next(frame)
+            except Invalidation:
+                frame = await self._repair(t, frame)
         if (
             t.stop_from_goal
             and not t.replay
@@ -355,10 +399,6 @@ class Runner:
                     State.WAITING_FOR_USER, "Required text is still missing. Recheck when ready."
                 )
             return
-        if trigger and trigger.when_visible and not includes_text(frame, trigger.when_visible):
-            t.next_check = t.buffer.next_delay
-            t.move(State.WAITING_FOR_EVENT, "Waiting for text in the permitted view")
-            return
         if (
             t.text_question
             and not t.replay
@@ -393,6 +433,8 @@ class Runner:
                     target=Target(type="application", id=t.spec.target.removeprefix("native:")),
                     expected_result="The selected application opens a window.",
                 )
+            elif workflow:
+                action, proposed_by = workflow, ProposedBy.WORKFLOW
             else:
                 action, proposed_by = await self.plan(t, frame)
         t.grant.check()
@@ -774,29 +816,6 @@ class Runner:
             if t.scroll.generation != frame.generation:
                 raise Denied("The page changed during scrolling. Check it before continuing.")
             return t.scroll.action(frame.view["observation_id"]), ProposedBy.COMMAND
-        if t.replay:
-            try:
-                return t.replay.next(frame), ProposedBy.WORKFLOW
-            except Invalidation:
-                # An explicitly supplied fallback may replace the *first* step.
-                # A partial run requires a fresh instruction. Never restart a
-                # sequence after a write or treat a recipe label as a command.
-                repair = (
-                    t.replay.repair
-                    and t.replay.position == 0
-                    and not t.last_action
-                    and frame.view["origin"] == t.replay.recipe.origin
-                )
-                t.replay = None
-                t.stats["invalidations"] = t.stats.get("invalidations", 0) + 1
-                if not repair:
-                    t.draft.discard()
-                    t.needs_instruction = True
-                    raise Denied(
-                        "Workflow changed. Review the layout and give a new instruction."
-                    ) from None
-                t.stats["replans"] = t.stats.get("replans", 0) + 1
-                t.history.append("Workflow changed. Using your recovery instruction.")
         local = command(t.goal, frame.view["observation_id"], t.spec.target)
         if local:
             return local, ProposedBy.COMMAND
