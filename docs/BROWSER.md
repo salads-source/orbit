@@ -62,6 +62,8 @@ Run `make fixture-browser` in a terminal. It starts an opt-in test site on a tem
 
 ## Limits and troubleshooting
 
+**A delay after approval.** If Chrome is already checking this tab, Orbit waits for that check to finish and reads the page again. An unchanged page can proceed with the single approval. A changed page can prompt you to review a new proposal. You can stop immediately during the wait. If Chrome stops responding, Orbit ends the assignment.
+
 **Preview requests.** Dry run never dispatches an action. A local English phrase check also treats common instructions such as `propose clicking it` and `do not click` as a restriction on writes, even in Background. The check runs before redaction and stays in force through follow-ups. It cannot recognise every phrasing or language. Choose Dry run for a strict preview, or Guide for a read-only task that can still highlight a control. Model requests can incur charges in any mode.
 
 **Action blocked before execution.** An assigned site has one exact origin, including its scheme and effective port. A link that opens another site, a different browsing context or a download can still be read and highlighted. Orbit checks its destination locally before offering a write for review, and again in the browser before acting. It also checks form actions and targets. A blocked proposal has no approval or action journal entry. Give a different instruction on the same tab. To use another site, open it yourself and grant a new assignment. Page scripts and redirects can change a destination after a click, so check any unexpected result yourself.

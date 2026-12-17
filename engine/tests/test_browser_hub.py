@@ -213,6 +213,71 @@ async def test_closing_inflight_lease_prevents_reuse(pair: tuple[BrowserHub, Hos
         hub.bind(target, "other")
 
 
+async def test_cancelled_observation_cannot_authorise_or_replace_a_new_read(
+    pair: tuple[BrowserHub, Host],
+) -> None:
+    hub, host = pair
+    lease = hub.bind("chrome:" + host.bid, "review")
+    sample = asyncio.create_task(lease.observe())
+    await host.reply(Command.model_validate_json(await host.read()), view(host).model_dump())
+    before = await sample
+    watcher = asyncio.create_task(lease.observe())
+    old = Command.model_validate_json(await host.read())
+    watcher.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(watcher, 1)
+
+    read = Action(action="read", observation_id="test", expected_result="read")
+    with pytest.raises(Stale):
+        await lease.execute(read, before.generation, before.fingerprint)
+    # Cancelling another consumer of the same lease must not release the wire early.
+    aborted = asyncio.create_task(lease.observe())
+    await asyncio.sleep(0)
+    aborted.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await aborted
+    fresh = asyncio.create_task(lease.observe())
+    receiving = asyncio.create_task(host.read())
+    assert not (await asyncio.wait([receiving], timeout=0.05))[0]
+    await host.reply(old, {**view(host).model_dump(), "fingerprint": "discarded"})
+    request = Command.model_validate_json(await receiving)
+    assert request.op == "observe" and request.request_id != old.request_id
+    await host.reply(request, {**view(host).model_dump(), "fingerprint": "new"})
+    assert (await fresh).fingerprint == "new"
+    assert not lease._tab.peer.pending and lease._draining is None
+    await lease.close()
+    assert Command.model_validate_json(await host.read()).op == "release"
+
+
+@pytest.mark.parametrize("ending", ["close", "timeout", "wrong-origin", "lost"])
+async def test_abandoned_read_cannot_escape_lease_or_outlive_deadline(
+    pair: tuple[BrowserHub, Host], monkeypatch: pytest.MonkeyPatch, ending: str
+) -> None:
+    hub, host = pair
+    lease = hub.bind("chrome:" + host.bid, "review")
+    if ending == "timeout":
+        monkeypatch.setattr("orbit.browser.hub._REPLY_TIMEOUT", 0.5)
+    watcher = asyncio.create_task(lease.observe())
+    old = Command.model_validate_json(await host.read())
+    watcher.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await watcher
+    if ending == "close":
+        await lease.close()
+    waiting = asyncio.create_task(lease.observe())
+    if ending == "wrong-origin":
+        await host.reply(old, {**view(host).model_dump(), "origin": "https://unassigned.test"})
+    if ending == "lost":
+        await host.reply(old, {"code": "lost"})
+    async with asyncio.timeout(2):
+        assert Command.model_validate_json(await host.read()).op == "revoke"
+        with pytest.raises(TargetLost):
+            await waiting
+    assert not hub.bindings and not lease._tab.peer.pending and lease._draining is None
+    with pytest.raises(TargetLost):
+        hub.bind(lease.target, "other")
+
+
 async def test_idle_connection_releases_raw_observation(pair: tuple[BrowserHub, Host]) -> None:
     hub, host = pair
     lease = hub.bind("chrome:" + host.bid, "observe-once")

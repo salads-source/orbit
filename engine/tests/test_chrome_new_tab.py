@@ -72,6 +72,58 @@ async def test_open_requested_site_in_background(tmp_path: Path) -> None:
     await check_new_tab(tmp_path, ROOT, sys.executable)
 
 
+@pytest.mark.parametrize("during", ["unchanged", "page-change", "stop"])
+async def test_approval_during_a_background_observation(tmp_path: Path, during: str) -> None:
+    """Hold the next real CDP read across approval in a disposable worker."""
+    async with fresh(tmp_path) as (client, desk), site() as url:
+        await allow_opening(client, desk)
+        worker = await count_worker_queries(desk)
+        await desk.page.bring_to_front()
+        initial = await foreground(desk)
+        async with desk.context.expect_page() as opened:
+            binding = await open_site(client, url)
+        page = await opened.value
+        await watch(page)
+        task = await pending_click(client, binding)
+        await hold_selection(worker, "attached")
+        try:
+            await asyncio.wait_for(worker.evaluate("selectionTest.ready"), 4)
+            await client.call(
+                "approve", id=task["id"], nonce=task["confirmation"]["nonce"], allow=True
+            )
+            if during == "page-change":
+                await page.locator("#message").evaluate(
+                    "e => e.textContent = 'A different message'"
+                )
+            elif during == "stop":
+                async with asyncio.timeout(2):
+                    await client.call("stop")
+                    await settled(client, task["id"], "CANCELLED")
+            # The execution turn must wait for a fresh read, even if the
+            # extension is still finishing the previous review request.
+            await asyncio.sleep(0.2)
+            assert not await page.evaluate("window.actions")
+        finally:
+            await worker.evaluate("selectionTest.resume()")
+        if during != "unchanged":
+            if during == "page-change":
+                changed = await settled(client, task["id"], "WAITING_FOR_USER")
+                assert changed["confirmation"]["nonce"] != task["confirmation"]["nonce"]
+                assert changed["metrics"]["retries"] == 1
+            else:
+                await settled(client, task["id"], "CANCELLED")
+            assert not await page.evaluate("window.actions")
+            assert not (await client.call("journal"))["entries"]
+            assert await foreground(desk) == initial
+            return
+        done = await settled(client, task["id"], "COMPLETED")
+        assert done["history"] == ["click · VERIFIED"]
+        assert done["metrics"]["retries"] == 0
+        assert await page.evaluate("window.actions") == ["click:mark"]
+        assert await page.locator("#message").inner_text() == "Message read"
+        assert await foreground(desk) == initial
+
+
 async def check_new_tab(root: Path, runtime: Path, python: str | Path) -> None:
     """Exercise the exported worker, native host and child without patching their APIs."""
     # Chrome starts extension-created navigations before Playwright can install

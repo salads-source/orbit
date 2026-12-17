@@ -47,6 +47,7 @@ from .wire import (
 type Answer = RawView | Receipt | Fault
 type Operation = Literal["observe", "execute", "release", "revoke", "learn", "forget"]
 _CURRENT_MS = 5500
+_REPLY_TIMEOUT = 6.0
 _MAX_SPEECH_MS = 90_000
 _OPEN_MS = 10000
 _SELECTION_FAILURE = {
@@ -643,6 +644,7 @@ class ChromeBackend:
         self.target = "chrome:" + tab.binding.id
         self._observed: tuple[int, str] | None = None
         self._lock = asyncio.Lock()
+        self._draining: asyncio.Event | None = None
         self.on_lost: Callable[[], None] | None = None
         self.on_intervention: Callable[[], None] | None = None
         self._authorized = tab.intervention
@@ -660,6 +662,46 @@ class ChromeBackend:
         # Only a desktop resume or a fresh user instruction calls this method.
         self._authorized = self._tab.intervention
 
+    def _valid_view(self, answer: RawView) -> bool:
+        return (
+            answer.target == self.target
+            and answer.origin == self._tab.binding.origin
+            and answer.generation >= self._tab.binding.generation
+            and answer.source == "chrome"
+            and not answer.ocr_complete
+            and not answer.ocr
+            and (answer.image is None or self.capture_image)
+        )
+
+    def _drain_read(self, request_id: str, future: asyncio.Future[Answer], deadline: float) -> None:
+        """Cancel the caller immediately, but don't overlap CDP work on this attachment."""
+        tab = self._tab
+        self._observed = None
+        ready = self._draining = asyncio.Event()
+
+        def expire() -> None:
+            if not future.done() and tab.lease is self:
+                self._hub._revoke(tab)
+
+        def discard(done: asyncio.Future[Answer]) -> None:
+            timer.cancel()
+            tab.peer.pending.pop(request_id, None)
+            # A discarded observation cannot acknowledge an intervention,
+            # consume the selection pin, or authorise a subsequent write.
+            answer = done.result()
+            if tab.lease is self and not (
+                isinstance(answer, RawView)
+                and self._valid_view(answer)
+                or isinstance(answer, Fault)
+                and answer.code == "stale"
+            ):
+                self._hub._revoke(tab)
+            self._draining = None
+            ready.set()
+
+        timer = asyncio.get_running_loop().call_at(deadline, expire)
+        future.add_done_callback(discard)
+
     async def _request(
         self,
         op: Operation,
@@ -672,14 +714,18 @@ class ChromeBackend:
         if tab.lease is not self or len(peer.pending) >= 32:
             raise TargetLost("This browser assignment is no longer available.")
         packet = _packet(tab, op, action, generation, fingerprint)
-        future: asyncio.Future[Answer] = asyncio.get_running_loop().create_future()
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + _REPLY_TIMEOUT
+        future: asyncio.Future[Answer] = loop.create_future()
         peer.pending[packet.request_id] = (packet.binding_id, future)
         try:
             peer.send(packet)
-            async with asyncio.timeout(6):
-                answer = await future
+            async with asyncio.timeout_at(deadline):
+                answer = await asyncio.shield(future) if op == "observe" else await future
         except asyncio.CancelledError:
-            if op == "execute":
+            if op == "observe":
+                self._drain_read(packet.request_id, future, deadline)
+            else:
                 self._hub._revoke(tab)
             raise
         except (OSError, TimeoutError, TargetLost):
@@ -688,7 +734,8 @@ class ChromeBackend:
                 "Browser disconnected. Review the last action before restarting."
             ) from None
         finally:
-            peer.pending.pop(packet.request_id, None)
+            if self._draining is None:
+                peer.pending.pop(packet.request_id, None)
         if tab.lease is not self:
             raise TargetLost("The browser assignment ended.")
         if isinstance(answer, Fault) and answer.code == "lost":
@@ -706,6 +753,8 @@ class ChromeBackend:
 
     async def observe(self) -> RawView:
         async with self._lock:
+            if self._draining is not None:
+                await self._draining.wait()
             tab = self._tab
             token = tab.intervention
             prior = self._interventions
@@ -715,16 +764,7 @@ class ChromeBackend:
             # A repeated token and immediate resume must not revive an older frame.
             if prior != self._interventions or token != tab.intervention:
                 raise TargetLost("The tab changed while checking it.")
-            if (
-                not isinstance(answer, RawView)
-                or answer.target != self.target
-                or answer.origin != tab.binding.origin
-                or answer.generation < tab.binding.generation
-                or answer.source != "chrome"
-                or answer.ocr_complete
-                or answer.ocr
-                or (answer.image is not None and not self.capture_image)
-            ):
+            if not isinstance(answer, RawView) or not self._valid_view(answer):
                 self._hub._revoke(tab)
                 raise TargetLost("Unexpected browser response. Assignment ended.")
             tab.binding = tab.binding.model_copy(update={"generation": answer.generation})
@@ -781,7 +821,7 @@ class ChromeBackend:
 
     async def close(self) -> None:
         if self._tab.lease is self:
-            if self._lock.locked():
+            if self._lock.locked() or self._draining is not None:
                 # Do not transfer a tab to another agent with an operation in flight.
                 self._hub._revoke(self._tab)
                 return
