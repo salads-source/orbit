@@ -38,20 +38,32 @@ for (const button of [start, play]) {
 </html>"""
 
 
-def run(root: Path) -> None:
+def serve(
+    root: Path,
+    name: str,
+    page: bytes,
+    actions: tuple[str, ...],
+    *,
+    ordered: bool = False,
+    oracle: str = "",
+) -> None:
+    """Run a single local fixture with an independent, same-origin event log."""
     if (
         root.parent != Path("/private/tmp")
-        or not root.name.startswith("orbit-practice-")
+        or not root.name.startswith(f"orbit-{name}-")
         or root.stat().st_uid != os.getuid()
         or root.stat().st_mode & 0o077
     ):
         raise ValueError("Use a fresh, private test workspace")
     prefix = f"/{secrets.token_hex(16)}/"
-    steps = ["start", "play"]
+    steps = list(actions) if ordered else None
+    if oracle:
+        with (root / "oracle").open("x", encoding="ascii") as out:
+            out.write(oracle)
     witness = root / "events"
     witness.touch(exist_ok=False)
 
-    class Practice(BaseHTTPRequestHandler):
+    class Fixture(BaseHTTPRequestHandler):
         timeout = 3
 
         def log_message(self, format: str, *args: object) -> None:
@@ -66,14 +78,14 @@ def run(root: Path) -> None:
             self.send_header(
                 "Content-Security-Policy",
                 "default-src 'none'; script-src 'unsafe-inline'; connect-src 'self'; "
-                "frame-ancestors 'none'; base-uri 'none'",
+                "frame-ancestors 'none'; base-uri 'none'; style-src 'unsafe-inline'",
             )
             self.end_headers()
             self.wfile.write(body)
 
         def do_GET(self) -> None:
             if self.headers.get("Host") == address and self.path == prefix:
-                self.reply(200, PAGE)
+                self.reply(200, page)
             else:
                 self.reply(404)
 
@@ -81,22 +93,22 @@ def run(root: Path) -> None:
             if (
                 self.headers.get("Host") != address
                 or self.headers.get("Origin") != origin
-                or self.path not in {prefix + "start", prefix + "play"}
+                or self.path not in {prefix + action for action in actions}
             ):
                 self.reply(403)
                 return
-            # The page cannot display success until the server has witnessed
-            # exactly the next click. Record duplicates as test failures too.
+            # Record out-of-order or duplicate events as test failures too.
             action = self.path.removeprefix(prefix)
             with witness.open("a", encoding="ascii") as events:
                 events.write(action + "\n")
-            if not steps or action != steps[0]:
-                self.reply(409)
-                return
-            steps.pop(0)
+            if steps is not None:
+                if not steps or action != steps[0]:
+                    self.reply(409)
+                    return
+                steps.pop(0)
             self.reply(204)
 
-    with HTTPServer(("127.0.0.1", 0), Practice) as server:
+    with HTTPServer(("127.0.0.1", 0), Fixture) as server:
         address = f"127.0.0.1:{server.server_port}"
         origin = "http://" + address
         (root / "address").write_text(origin + prefix, encoding="ascii")
@@ -108,4 +120,4 @@ def run(root: Path) -> None:
 
 
 if __name__ == "__main__":
-    run(Path(sys.argv[1]).resolve(strict=True))
+    serve(Path(sys.argv[1]).resolve(strict=True), "practice", PAGE, ("start", "play"), ordered=True)

@@ -31,6 +31,7 @@ from orbit.ipc.methods import (
     UpdatePolicy,
 )
 from orbit.planner.local import CONTROLS, asks_about_view, normalise, requests_preview
+from orbit.planner.scroll import ScrollTurn
 from orbit.privacy import PlaceholderVault, PrivacyBlocked
 from orbit.providers import ProviderError
 from orbit.providers.apple import LocalInput
@@ -152,6 +153,8 @@ class Service:
             or spec.allow_www_redirect
             or spec.selection_id
             or spec.keep_ready
+            or spec.direct_scroll is not None
+            or spec.planner_scroll
         ):
             raise Fault("Automatic startup cannot run a saved workflow.")
         if spec.live_preview and replay:
@@ -251,8 +254,18 @@ class Service:
                 raise Fault("Empty instruction.")
             if self.pool.stopped or t.grant.ended:
                 raise Fault("This task no longer has permission to run.")
+            if (p.direct_scroll is not None or p.planner_scroll) and (
+                (t.spec.target != "web" and not t.spec.target.startswith("chrome:"))
+                or t.spec.read_only
+                or t.spec.mode == "guide"
+                or t.replay
+            ):
+                raise Fault("Use a writable browser workspace for scrolling.")
+            scroll = ScrollTurn.parse(p.goal, p.direct_scroll) if p.direct_scroll else None
             pool.halt(t, interrupt=partial(self._interrupt, will_resume=True))
             t.clear_startup()
+            t.scroll = scroll
+            t.grant.begin_turn(planner_scroll=p.planner_scroll)
             # A follow-up can narrow, never silently broaden, this task's authority.
             t.preview_only |= requests_preview(p.goal)
             t.answer_requested = asks_about_view(p.goal)

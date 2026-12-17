@@ -16,7 +16,12 @@ public enum GlobalControl: String, Sendable {
 private struct Identifier: Codable, Sendable { let id: String }
 private struct Priority: Encodable, Sendable { let id: String; let priority: Int }
 private struct Approval: Encodable, Sendable { let id: String; let nonce: String; let allow: Bool }
-private struct Followup: Encodable, Sendable { let id: String; let goal: String }
+private struct Followup: Encodable, Sendable {
+    let id: String
+    let goal: String
+    let directScroll: ScrollReview?
+    let plannerScroll: Bool
+}
 private struct Configuration: Encodable, Sendable { let maxConcurrency, retentionDays: Int }
 private struct CurrentTab: Encodable, Sendable {
     let allowedOrigins: [String]
@@ -75,8 +80,13 @@ extension EngineClient {
     public func approve(id: String, nonce: String, allow: Bool) async throws {
         _ = try await call("approve", Approval(id: id, nonce: nonce, allow: allow), as: Empty.self)
     }
-    public func followup(id: String, goal: String) async throws {
-        _ = try await call("followup", Followup(id: id, goal: goal), as: Empty.self)
+    public func followup(
+        id: String, goal: String, directScroll: ScrollReview? = nil, plannerScroll: Bool = false
+    ) async throws {
+        _ = try await call(
+            "followup",
+            Followup(id: id, goal: goal, directScroll: directScroll, plannerScroll: plannerScroll),
+            as: Empty.self)
     }
     public func setPriority(id: String, priority: Int) async throws {
         _ = try await call("priority", Priority(id: id, priority: priority), as: Empty.self)

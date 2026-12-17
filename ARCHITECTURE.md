@@ -53,6 +53,12 @@ flowchart LR
 
 [Current tab resolution](extension/src/debugger/current.ts) returns a binding or a reason for stopping. The active tab is never consulted during an already bound action. A per-command selection UUID ties automatic resolution to one first read, including when the user was reviewing model access. The page script keeps local references and a bounded effect check. Browser adapters perform later read-only checks, verify the observed effect against a filtered frame and discard stale evidence on intervention or navigation.
 
+### Which decisions use a model?
+
+[Direct browser scrolling](engine/src/orbit/planner/scroll.py) has a closed vocabulary and a bounded count. The desktop recognises the whole instruction before any key lookup. The engine revalidates it, observes the selected page and verifies every movement. An invalid shortcut cannot fall back to remote planning.
+
+For an open-ended goal, the planner receives filtered controls on each turn and chooses a supported operation or answer. Where the user supplied an unambiguous ordered instruction, [sequence checks](engine/src/orbit/planner/sequence.py) can limit a proposal to the next matching control. An optional planner-selected [text reference](engine/src/orbit/providers/grounding.py) can keep the planner looking for an item beyond the first visible section. These hints do not contain fixture answers or choose a website. The [offline mock](engine/src/orbit/providers/mock.py) has a narrow scripted vocabulary for reproducible tests. The user must select a real configured provider for flexible planning.
+
 ## Lifecycle and execution
 
 ```mermaid
@@ -83,7 +89,7 @@ Any nonterminal state can be paused, failed or cancelled. The exact allowed tran
 1. Create an immutable target assignment. Discover the verbs offered by that backend, intersect with read-only or guide restrictions and check target policy.
 2. Acquire a shared read reservation, observe and filter locally. Release the reservation before planning. Retain filtered states and a digest covering generation, target, controls and relevant rendered pixels. The AF_UNIX transport never provides a direct planner connection.
 3. Prefer a validated replay, then an exact local intent. Otherwise run the optional advisory decision model and planner. Providers use their native request formats, bounded streaming parsers and one complete validated output. A partial frame cannot dispatch.
-4. Reject incompatible, out-of-scope or stale actions. Dry-run ends with a preview. Guide restricts the available verbs. Live changes stop for a single-use review. An adaptive local watcher refreshes waiting approvals without running inference.
+4. Reject incompatible, out-of-scope or stale actions. Dry-run ends with a preview. Guide restricts the available verbs. Live changes stop for a single-use review except for [explicitly permitted browser scrolling](SECURITY.md#action-gate). An adaptive local watcher refreshes waiting approvals without running inference.
 5. Reserve the required resources in deterministic order. Compare expected versions. Reobserve and check the action against the current view. Persist a dispatch intent, check revocation again and execute one supported action. Each backend validates its target immediately before acting.
 6. Compare the backend receipt and observed state, then append a verification row. A write with no observed change is inconclusive. The model cannot close a task without a fresh verified action. An optional user-provided completion literal is matched only in the permitted view. When the literal is absent after a verified action, resuming enters a read-only check with no dispatch or inference. A verified local effect cannot prove an arbitrary business outcome.
 

@@ -50,7 +50,11 @@ struct AgentInspector: View {
                 HStack(spacing: 5) {
                     Text(studio.targetName(task.target, task: task)).lineLimit(1)
                     Text("·")
-                    Text(ProviderKind(rawValue: task.provider)?.title ?? task.provider)
+                    Text(
+                        task.directScroll != nil
+                            ? "Local command"
+                            : ProviderKind(rawValue: task.provider)?.title ?? task.provider
+                    )
                 }.foregroundStyle(.secondary).font(.callout)
             }
             if task.requiresRestart == true {
@@ -209,6 +213,14 @@ struct ReviewBody: View {
                 HStack(spacing: 9) {
                     Button("Decline", role: .destructive) { studio.decide(task, allow: false) }
                     Spacer()
+                    if proposed.verb.rawValue == "scroll"
+                        && (task.target == "web" || task.target.hasPrefix("chrome:"))
+                    {
+                        Button("Scroll permissions…") {
+                            studio.dismissReview()
+                            studio.settings(.permissions)
+                        }.buttonStyle(.link)
+                    }
                     Button("Allow once") { studio.decide(task, allow: true) }
                         .buttonStyle(.borderedProminent)
                         .disabled(!studio.canDispatch)

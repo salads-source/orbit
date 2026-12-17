@@ -1,0 +1,56 @@
+[
+  {
+    "sample": 1,
+    "position": 2,
+    "target": "Lime loop - level terrain",
+    "proposed": "Lime loop - level terrain",
+    "answer": "The walk with the least climbing is the Lime loop - level terrain.",
+    "verified_clicks": 1,
+    "xctest_seconds": 2.658
+  },
+  {
+    "sample": 2,
+    "position": 1,
+    "target": "Maple loop - level terrain",
+    "proposed": "Maple loop - level terrain",
+    "answer": "The walk with the least climbing is the Maple loop - level terrain, as it is explicitly stated in the visible evidence.",
+    "verified_clicks": 1,
+    "xctest_seconds": 2.473
+  },
+  {
+    "sample": 3,
+    "position": 1,
+    "target": "Willow loop - level terrain",
+    "proposed": "Willow loop - level terrain",
+    "answer": "Willow loop is the walk with the least climbing, so the answer is Willow loop.",
+    "verified_clicks": 1,
+    "xctest_seconds": 2.35
+  },
+  {
+    "sample": 4,
+    "position": 2,
+    "target": "Hazel loop - level terrain",
+    "proposed": "Hazel loop - level terrain",
+    "answer": "The walk with the least climbing is the Hazel loop, as it is described as having level terrain.",
+    "verified_clicks": 1,
+    "xctest_seconds": 2.383
+  },
+  {
+    "sample": 5,
+    "position": 1,
+    "target": "Lime loop - level terrain",
+    "proposed": "Lime loop - level terrain",
+    "answer": "The walk with the least climbing is the Lime loop - level terrain.",
+    "verified_clicks": 1,
+    "xctest_seconds": 2.362
+  },
+  {
+    "sample": 6,
+    "position": 3,
+    "target": "Fir loop - level terrain",
+    "proposed": "Fir loop - level terrain",
+    "answer": "The walk with the least climbing is the Fir loop - level terrain.",
+    "verified_clicks": 1,
+    "xctest_seconds": 2.262
+  }
+]

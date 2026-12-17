@@ -93,6 +93,8 @@ class Runner:
             available = capabilities(t.spec, t.backend.capabilities)
             if t.open_only:
                 available &= {"read"}
+            elif t.scroll:
+                available &= {"scroll"}
             elif t.launch_if_needed and raw.fingerprint == "not-running":
                 available &= {"open_application"}
             elif t.answer_requested and not t.replay:
@@ -102,6 +104,7 @@ class Runner:
             ):
                 available -= {"open_application"}
             safe["available_actions"] = [] if t.spec.live_preview else sorted(available)
+            t.grant.observe_page(raw.generation, safe.get("origin") or "")
             t.goal = filtered_goal
             previous = t.buffer.recent[-1] if t.buffer.recent else None
             frame = t.buffer.append(raw, safe, self.resources.versions[t.resource])
@@ -318,9 +321,16 @@ class Runner:
                     "Blocked a repeat of the last verified change. Inspect the result or give a new instruction.",
                 )
                 return
-        if (has_token or t.grant.review(action)) and not pending:
+        if (has_token or t.grant.review(action, scroll=t.scroll)) and not pending:
+            if t.scroll and t.scroll.count > 1:
+                description += f" · {t.scroll.completed + 1} of {t.scroll.count}"
             t.proposal = Proposal.issue(action, frame.signature, frame.version, description)
-            t.move(State.WAITING_FOR_USER, "Review this exact action. It may send or change data.")
+            t.move(
+                State.WAITING_FOR_USER,
+                "Review this scroll. The page may load more content."
+                if action.action == "scroll"
+                else "Review this exact action. It may send or change data.",
+            )
             return
         key = (identity, frame.signature)
         if t.attempts.count(key) >= 2:
@@ -409,6 +419,16 @@ class Runner:
             t.move(State.WAITING_FOR_USER, message)
 
     async def plan(self, t: Task, frame: Frame) -> Action:
+        if t.scroll:
+            # The client skipped remote consent for this turn. No provider,
+            # decision model or saved recipe may be a fallback, even on error.
+            if t.replay or not t.scroll.matches(t.goal) or t.scroll.remaining < 1:
+                raise Denied("The local scroll instruction changed. Give a new instruction.")
+            if t.scroll.generation is None:
+                t.scroll.generation = frame.generation
+            if t.scroll.generation != frame.generation:
+                raise Denied("The page changed during scrolling. Check it before continuing.")
+            return t.scroll.action(frame.view["observation_id"])
         if t.replay:
             try:
                 return t.replay.next(frame)
@@ -446,9 +466,11 @@ class Runner:
             await asyncio.to_thread(validate_outbound)
             t.grant.check()
         with timing(t, "planning_ms"):
+            low_risk = True
             if t.decider:
                 with t.budget.call(t.decider):
                     advisory = await t.decider.decide(t.goal, frame.view, list(t.context))
+                low_risk = advisory.risk == "low"
                 if advisory.possibly_stale:
                     raise Stale("Decision model requested a fresh view")
                 if advisory.risk == "review":
@@ -460,6 +482,7 @@ class Runner:
                     context.append(summary)
             with t.budget.call(t.planner):
                 a = await t.planner.plan(t.goal, frame.view, context)
+            t.grant.consider_scroll(a, low_risk=low_risk)
         return a
 
     async def dispatch(
@@ -480,7 +503,15 @@ class Runner:
             raise Denied("A question about the current view cannot change the target.")
         if read_answer is not None and (a.action != "read" or not t.answer_requested or t.replay):
             raise Denied("Answer verification requires a local read.")
-        if t.grant.review(a) and (
+        if t.scroll and (
+            t.replay
+            or not t.scroll.matches(t.goal)
+            or t.scroll.remaining < 1
+            or t.scroll.generation != frame.generation
+            or a != t.scroll.action(frame.view["observation_id"])
+        ):
+            raise Denied("Only the requested viewport scroll is permitted for this instruction.")
+        if t.grant.review(a, scroll=t.scroll) and (
             not review
             or review.action != a
             or review.signature != frame.signature
@@ -547,6 +578,14 @@ class Runner:
                     )
                 else:
                     execute = a
+                    if (
+                        not review
+                        and not t.scroll
+                        and a.action == "scroll"
+                        and (t.spec.target == "web" or t.spec.target.startswith("chrome:"))
+                    ):
+                        t.grant.consume_planned_scroll(a)
+                        t.stats["planner_scrolls"] = t.stats.get("planner_scrolls", 0) + 1
                     if opening:
                         # Consume the one-shot launch before crossing the native
                         # boundary, including when the backend reports a failure.
@@ -599,6 +638,15 @@ class Runner:
             with timing(t, "verification_ms"):
                 post = await self.observe(t) if write or a.action == "wait" else current
                 verdict = t.verifier.effect(result, current, post, write=write)
+                if (
+                    a.action == "scroll"
+                    and not t.spec.target.startswith("native:")
+                    and (
+                        current.generation != post.generation
+                        or current.view["origin"] != post.view["origin"]
+                    )
+                ):
+                    verdict = "INCONCLUSIVE"
                 if opening and post.fingerprint == "not-running" and verdict == "VERIFIED":
                     verdict = "INCONCLUSIVE"
                 if t.replay and verdict == "VERIFIED":
@@ -622,6 +670,12 @@ class Runner:
             t.context.append(t.history[-1])
             if verdict != "VERIFIED":
                 t.uncertain = write
+                if a.action == "scroll" and not t.spec.target.startswith("native:"):
+                    t.move(
+                        State.WAITING_FOR_USER,
+                        "Scroll unconfirmed. The page may be at its edge or use a separate scrolling area.",
+                    )
+                    return
                 if verdict == "FAILED" and t.spec.target.startswith("chrome:") and write:
                     # Never use page-supplied text or a backend error string as guidance.
                     t.move(
@@ -647,7 +701,15 @@ class Runner:
                 )
                 t.history[-1] += f" · {text[:384]}"
             t.retries = 0
-            if t.open_only:
+            if t.scroll:
+                t.scroll.completed += 1
+                t.stats["direct_scrolls"] = t.stats.get("direct_scrolls", 0) + 1
+                if t.scroll.remaining:
+                    t.move(State.QUEUED, f"Scrolled {t.scroll.completed} of {t.scroll.count} times")
+                else:
+                    times = "" if t.scroll.count == 1 else f" {t.scroll.count} times"
+                    self.finish(t, post, f"Scrolled {t.scroll.direction}{times}.")
+            elif t.open_only:
                 self.finish(t, post, "Website verified.")
             elif launch_only:
                 t.clear_startup()

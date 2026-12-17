@@ -14,6 +14,7 @@ from orbit.planner.sequence import BrowserStep, browser_step
 from orbit.privacy import PrivacyBlocked, SanitizedObservation
 
 from .base import Decision, Provider, ProviderError, ViewAnswer
+from .grounding import BrowserProposal, Grounding, Landmark
 from .options import (
     AnthropicOptions,
     CompatibleOptions,
@@ -35,7 +36,9 @@ _PLANNER = (
     "Propose the next single action. Copy observation_id exactly. Use only available_actions. "
     "Prefer a visible element target by id. Set unused target, value, id, x and y fields to null. "
     "For scroll, value is 'up' or 'down'. For type, use only the user's authorised text. "
-    "Browser scroll has no target. Browser press needs an element and Enter, Escape or an arrow key. "
+    "Browser scroll has no target. Only the current viewport is visible. When looking farther "
+    "through a page, scroll one step at a time. Recheck the new evidence before scrolling again. "
+    "Stop once the requested content is visible. Browser press needs an element and Enter, Escape or an arrow key. "
     "A native shortcut applies to the focused window and has no target. Use points only on "
     "authorised native images. For a drag supply the destination as 'x,y' in viewport points. "
     "For read or extract, select a visible element when possible. For ask_user, put the "
@@ -71,6 +74,7 @@ class WireRequest:
     # Local binding for a text-only answer, never derived from model-supplied fields.
     answer_for: str | None = field(default=None, repr=False)
     step: BrowserStep | None = field(default=None, repr=False)
+    grounding: Grounding | None = field(default=None, repr=False)
 
     @property
     def streaming(self) -> bool:
@@ -135,6 +139,7 @@ def encode(
     goal: str,
     observation: dict[str, Any],
     history: list[str],
+    landmark: Landmark | None = None,
 ) -> WireRequest:
     if not isinstance(observation, SanitizedObservation):
         raise PrivacyBlocked("The model requires a filtered observation")
@@ -153,6 +158,7 @@ def encode(
     name = output.__name__.lower()
     answer_for = None
     step = None
+    grounding = None
     stream = config.stream
     system = _COMMON + (_PLANNER if output is Action else _DECISION)
     if output is Action:
@@ -201,8 +207,44 @@ def encode(
                     )
             else:
                 system += " If nothing has run, first use read to verify the evidence."
+            if (
+                not step
+                and "scroll" in verbs
+                and snapshot.get("source") in {"chrome", "playwright"}
+            ):
+                grounding = Grounding.prepare(
+                    instruction,
+                    snapshot["origin"],
+                    snapshot["generation"],
+                    tuple(e["text"] for e in snapshot["elements"]),
+                    records,
+                    landmark,
+                )
+                schema = _schema(BrowserProposal)
+                system += (
+                    " When scrolling to find a named item, put only the exact phrase from "
+                    "the user goal in landmark. Otherwise set landmark to null."
+                )
+                if phrase := grounding.phrase:
+                    # Never concatenate untrusted text into the system message.
+                    rows = grounding.matches(phrase)
+                    if rows:
+                        system += (
+                            f" The sought text is now visible at element position(s) {rows[:8]} "
+                            "(counted from one). Stop scrolling. Use the current evidence."
+                        )
+                    else:
+                        system += (
+                            " The sought text is not yet visible. Confirm it before finishing. "
+                            "Continue looking if appropriate or ask the user."
+                        )
             if config.kind == "openai" and config.structured:
                 _openai_action_schema(schema, snapshot, step)
+                if grounding and grounding.phrase:
+                    choices = schema["properties"]["action"]["enum"]
+                    blocked = "scroll" if grounding.matches(grounding.phrase) else "finish"
+                    if blocked in choices and len(choices) > 1:
+                        choices.remove(blocked)
                 if not verbs or not verbs <= READ:
                     # A write proposal is unusable before the complete response.
                     # Choose one body up front, never replay a rejected stream.
@@ -334,4 +376,4 @@ def encode(
             }
     else:
         raise ProviderError("Unsupported provider")
-    return WireRequest(path, headers, body, bool(image), answer_for, step)
+    return WireRequest(path, headers, body, bool(image), answer_for, step, grounding)

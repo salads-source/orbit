@@ -15,6 +15,7 @@ from orbit.execution.verification import has_answer
 from orbit.privacy import PrivacyBlocked, SanitizedObservation
 
 from .base import Capabilities, Decision, Provider, ProviderError, ViewAnswer, empty_metrics
+from .grounding import BrowserProposal, Landmark
 from .parsing import events, invalid, read_object
 from .requests import WireRequest, encode
 from .responses import Decoder, Tokens
@@ -51,8 +52,10 @@ class Gateway:
             limits=httpx.Limits(max_connections=1, max_keepalive_connections=1),
         )
         self._busy = asyncio.Lock()
+        self._landmark: Landmark | None = None
 
     async def close(self) -> None:
+        self._landmark = None
         self._config = self._config.model_copy(update={"api_key": None})
         await self._client.aclose()
 
@@ -130,7 +133,7 @@ class Gateway:
             try:
                 async with asyncio.timeout(50):
                     request = await asyncio.to_thread(
-                        encode, self._config, output, goal, observation, history
+                        encode, self._config, output, goal, observation, history, self._landmark
                     )
                     if self._client.is_closed:
                         raise ProviderError("The provider session is closed", "closed")
@@ -153,6 +156,13 @@ class Gateway:
                             "Check the target and give a new instruction.",
                             "invalid_response",
                         )
+                    if output is Action:
+                        self._landmark = None
+                        if request.grounding and isinstance(result, BrowserProposal):
+                            step = result.executable()
+                            if step.observation_id == observation["observation_id"]:
+                                self._landmark = request.grounding.advance(step, result.landmark)
+                            return step
                     return result
             except PrivacyBlocked:
                 raise ProviderError(
@@ -228,6 +238,8 @@ class Gateway:
                         observation_id=request.answer_for,
                         expected_result="Check the permitted source before showing the answer.",
                     )
+                if request.grounding and output is Action:
+                    return BrowserProposal.model_validate(result)
                 return output.model_validate(result)
             except (ValueError, ValidationError):
                 if request.answer_for is not None:

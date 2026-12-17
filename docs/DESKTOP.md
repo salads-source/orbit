@@ -79,6 +79,17 @@ The offline mock supports the demo and specific deterministic commands. It canno
 
 Use [the Chrome guide](BROWSER.md) for assignment and takeover. The desktop **Chrome** pane shows registration, connection and assigned window and tab numbers. With the packaged app, **Register bridge** exports an unpacked extension to `~/Library/Application Support/Orbit/Extension`. Load that folder in Chrome. The debug installation uses `extension/dist` from the checkout. Keep the app in its final location and update registration after moving it.
 
+## Browser scrolling
+
+For an existing page, enable **Use current tab** once in the extension, bring Chrome to the front and press **Control–Option–Space**. Keep the destination **Automatic** and choose **Background**. You can also use an explicitly selected tab or a private browser that says **Ready**. Check the displayed target if you already have a session open.
+
+The hand menu → **Scroll permissions…** opens **Settings → Permissions**. Both choices start off and are saved locally.
+
+1. **Scroll without asking** applies to complete commands like `Scroll up`, `Scroll down twice` or `Scroll down three times`. Use a number from one to ten. The command runs locally even with OpenAI selected. With the setting off the same shortcut still runs locally and requests review for each movement.
+2. **Include AI-planned scrolling** lets the planner decide when to move, for example when you ask it to find an item lower down. A configured planner is required. The optional allowance covers up to ten vertical movements on one page per instruction, subject to the remaining task budget. More movement needs review. Remote consent and Keychain access still apply to model requests.
+
+These switches grant no click, typing, form submission, native app or workflow permissions. Voice commands require a final transcript and the existing speech consent. Dry run previews. Guide and read-only tasks cannot scroll. Switching these settings off withdraws the relevant allowance. Check the page after any interruption. A page edge or an independently scrolling panel can produce an unconfirmed result. Orbit stops instead of automatically repeating that movement.
+
 ## macOS permissions
 
 Request each capability separately in **Settings → Permissions**. Grant access only to the intended copy of Orbit. If macOS requires a restart, quit and reopen the app before testing. Use **Refresh access** to check status.

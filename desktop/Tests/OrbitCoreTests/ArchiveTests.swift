@@ -22,10 +22,26 @@ final class ArchiveTests: XCTestCase {
         let data = try PreferencesArchive.encode(sample())
         var stored = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
         stored.removeValue(forKey: "whisperModel")
+        stored.removeValue(forKey: "quickScroll")
+        stored.removeValue(forKey: "plannerScroll")
         let loaded = try PreferencesArchive.decode(JSONSerialization.data(withJSONObject: stored))
         var expected = sample()
         expected.masks["https://fixture.test"]?.enabled = true
         XCTAssertEqual(loaded, expected)
+        XCTAssertFalse(loaded.quickScroll)
+        XCTAssertFalse(loaded.plannerScroll)
+    }
+
+    func testScrollChoicesSurviveRelaunchWithoutChangingOtherGrants() throws {
+        var prefs = Preferences()
+        prefs.quickScroll = true
+        for permitted in [false, true] {
+            prefs.plannerScroll = permitted
+            let decoded = try PreferencesArchive.decode(PreferencesArchive.encode(prefs))
+            XCTAssertEqual(decoded, prefs)
+            XCTAssertTrue(decoded.localOnly)
+            XCTAssertEqual(decoded.startMode, .dryRun)
+        }
     }
 
     func testDamagedPolicyCannotSilentlyRevertToDefaults() throws {

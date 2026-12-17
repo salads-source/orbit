@@ -231,6 +231,8 @@ public final class Studio {
     // Start replies and coalesced state events travel independently. A snapshot
     // from just before a new grant must not discard that grant's policy.
     @ObservationIgnored var awaitingSnapshot = Set<String>()
+    @ObservationIgnored var unpublishedScrolls = Set<String>()
+    @ObservationIgnored var quickScrollEpoch = UUID()
     @ObservationIgnored var taskTabs: [String: TabBinding] = [:]
     @ObservationIgnored var statusTask: Task<Void, Never>?
 
@@ -400,6 +402,7 @@ public final class Studio {
         }
         let published = Set(next.tasks.map(\.id))
         awaitingSnapshot.subtract(published)
+        unpublishedScrolls.formIntersection(awaitingSnapshot)
         let running = Set(next.tasks.filter { !$0.state.isTerminal }.map(\.id)).union(awaitingSnapshot)
         runPolicy = runPolicy.filter { running.contains($0.key) }
         let known = published.union(awaitingSnapshot)
@@ -496,6 +499,7 @@ public final class Studio {
     private func retireSession() {
         closedWorkspace()
         awaitingSnapshot.removeAll()
+        unpublishedScrolls.removeAll()
         apply(.init())
         selected = nil
         activeCommand = nil

@@ -79,6 +79,20 @@
       "title": "Instruction",
       "type": "string"
     },
+    "landmark": {
+      "anyOf": [
+        {
+          "maxLength": 120,
+          "minLength": 2,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Landmark"
+    },
     "origin": {
       "maxLength": 2048,
       "title": "Origin",

@@ -8,6 +8,7 @@ from orbit.agent.sharing import BindValue, Share
 from orbit.browser.wire import UUID, opening_scope_schema, validate_opening_scope, web_origin
 from orbit.configuration.run import Run
 from orbit.contracts import Identity, Strict
+from orbit.planner.scroll import ScrollReview, ScrollTurn
 from orbit.privacy import Policy
 from orbit.recovery import METHODS as FILE_METHODS
 from orbit.workflows.library import PlayRecipe, SaveRecipe
@@ -28,6 +29,16 @@ class Approval(Ref):
 
 class Followup(Ref):
     goal: str = Field(min_length=1, max_length=4096)
+    direct_scroll: ScrollReview | None = None
+    planner_scroll: bool = False
+
+    @model_validator(mode="after")
+    def check_scroll(self) -> Self:
+        if self.direct_scroll is not None:
+            if self.planner_scroll:
+                raise ValueError("Choose a direct command or a planner turn")
+            ScrollTurn.parse(self.goal, self.direct_scroll)
+        return self
 
 
 class UpdatePolicy(Ref):

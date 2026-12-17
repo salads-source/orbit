@@ -1,5 +1,33 @@
 # Measured local performance
 
+## Orbit 0.1.6 · On-device browsing
+
+On 17 December 2026 the Mac below ran [12 new trials](benchmarks/results/on-device-browsing.json) with Apple's on-device Foundation Models planner. Each trial started the Swift supervisor, a temporary engine, a loopback server and a private Playwright context. A [new timetable](engine/tests/desktop_browsing.py) shuffled eight station names, generated platform codes and chose a target one to three viewport movements away. The model received the station, the user's instruction and the filtered visible controls. Only the test harness knew the correct platform and depth in advance. A page-side event log independently checked each movement. The harness rejected answers containing a competing platform.
+
+| Instruction variant | Correct answers | What the planner had to infer |
+| --- | ---: | --- |
+| Scroll down until you see the station | 4/4 | When to stop and which platform to report |
+| Find the station farther down the departures page | 4/4 | How to move, when to stop and which platform to report |
+| Look further down the timetable for the station | 4/4 | How to move, when to stop and which platform to report |
+
+The 12 trials needed 26 verified scrolls and 38 on-device model calls. XCTest wall time per case had a median of 3.489 seconds and ranged from 2.100 to 4.118 seconds, including setup and teardown. Other integration tests ran concurrently. No direct scrolling shortcut, site-specific command, remote model, screenshot upload or fixed completion text was used.
+
+Earlier development runs exposed two overshoots and two premature answers, including one invented platform. The measurements cover four consecutive repetitions **after** adding optional text evidence and fixing result reading. This is a small synthetic test of a single layout. It does not predict performance on public sites, other languages or arbitrary UI tasks.
+
+To repeat on an eligible Mac after bootstrap, run the following four times. The page changes on every test.
+
+```sh
+desktop/scripts/swift.sh test -Xswiftc -DORBIT_APPLE_MODEL_TEST --filter BrowsingAppleModelTests
+```
+
+### Choosing by meaning
+
+The [selection test](desktop/Tests/OrbitUITests/RouteAppleModelTests.swift) asked the on-device model to “choose the walk with the least climbing”. A private [fixture](engine/tests/desktop_routes.py) randomised route names, button order and IDs. Only the test harness had the answer key. It approved a single click only if the target origin, complete label and matching control ID were correct. The harness then checked the server event log and the selected route in a fresh view.
+
+In [six consecutive trials](benchmarks/results/on-device-choice.json) the model selected the level route six times. The correct button appeared in all three positions. The test includes no preset stop text. Initial development runs saw wrong choices, an unnecessary scroll after a correct selection, a clarification and an inconclusive result when the asynchronous status had no explicit relationship to the buttons. The final fixture associates the output with **all** buttons using `aria-controls`. Orbit still treats unrelated, asynchronous page changes as insufficient proof. Both the wording and the three route descriptions are fixed for this experiment. This is a check on choosing among shuffled alternatives, with human approval simulated only by the harness.
+
+Run `desktop/scripts/swift.sh test -Xswiftc -DORBIT_APPLE_MODEL_TEST --filter RouteAppleModelTests` to sample one more layout. A different system model or page can give a different answer.
+
 ## Orbit 0.1.5
 
 The [17 December run](benchmarks/results/automatic-macos-arm64.json) began at 05:18 UTC on the same M5 Pro with 48 GiB memory, macOS 26.6.2 arm64, CPython 3.12.14 and Playwright 1.66.0. The benchmark used local synthetic pages in real headless Chromium and deterministic offline decisions. It measured no external inference, public site, microphone or human approval latency.

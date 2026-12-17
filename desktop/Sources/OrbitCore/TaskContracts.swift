@@ -91,7 +91,14 @@ public struct Policy: Codable, Sendable, Equatable {
     }
 }
 
+/// Only an exact user command may request this one-turn permission.
+public enum ScrollReview: String, Codable, Sendable {
+    case review, immediate
+}
+
 public struct Start: Encodable, Sendable {
+    public var directScroll: ScrollReview? = nil
+    public var plannerScroll = false
     public var selectionId: String? = nil
     public var openOnly = false
     public var keepReady = false
@@ -187,6 +194,8 @@ public struct Confirmation: Codable, Sendable {
 }
 
 public struct Agent: Codable, Sendable, Identifiable {
+    public var directScroll: ScrollReview? = nil
+    public var plannerScroll: Bool? = nil
     public var awaitingInstruction: Bool? = nil
     public var reusable: Bool? = nil
     public var needsInstruction: Bool? = nil

@@ -3,6 +3,30 @@ import OrbitCore
 import XCTest
 
 final class CommandIntentTests: XCTestCase {
+    func testDirectScrollAcceptsOnlyOneCompleteUserCommand() {
+        let examples = [
+            "Scroll down": "Scroll down",
+            "Scroll up 3 times": "Scroll up 3 times",
+            "Hey Orbit, can you scroll down, please?": "Scroll down",
+            "Please scroll this page up twice.": "Scroll up 2 times",
+            "Scroll down the page": "Scroll down",
+            "Scroll up ONE time!": "Scroll up",
+            "Scroll down ten times": "Scroll down 10 times",
+            "Scroll down   three times": "Scroll down 3 times",
+        ]
+        for (phrase, goal) in examples {
+            XCTAssertEqual(CommandIntent.browserScroll(phrase), goal, phrase)
+        }
+        for phrase in [
+            "Do not scroll down", "Scroll", "Scroll up or down", "Read “scroll down”",
+            "Scroll down until you see a result", "Click scroll down", "Scroll down 11 times",
+            "Scroll up +2 times", "Scroll up 0 times", "Scroll down\nand click buy",
+            "Scroll down on another website", "Scroll down 1.5 times", "Scroll down forever",
+        ] {
+            XCTAssertNil(CommandIntent.browserScroll(phrase), phrase)
+        }
+    }
+
     func testControlPhrasesRequireACompleteAddressedRequest() {
         for phrase in ["Hey Orbit, stop!", "please stop", "Can you stop, please?", "STOP."] {
             XCTAssertEqual(CommandIntent.control(phrase), "stop", phrase)

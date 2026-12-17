@@ -13,6 +13,7 @@ from orbit.contracts import Action, Strict, Target, TargetLost, Verb
 from orbit.privacy import PrivacyBlocked, SanitizedObservation
 
 from .base import Capabilities, Decision, ProviderError, empty_metrics
+from .grounding import Grounding, Landmark
 
 Role = Literal["planner", "decision"]
 # Limit the local language model to the forms of interaction it can describe.
@@ -46,6 +47,7 @@ class LocalInput(Strict):
     actions: list[Verb] = Field(max_length=16)
     origin: str = Field(max_length=2048, repr=False)
     source: str = Field(max_length=64)
+    landmark: str | None = Field(default=None, min_length=2, max_length=120, repr=False)
 
 
 class LocalStep(Strict):
@@ -53,6 +55,7 @@ class LocalStep(Strict):
     element: int = Field(ge=0, le=128)
     entry: str = Field(max_length=4096, repr=False)
     message: str = Field(min_length=1, max_length=1024, repr=False)
+    landmark: str | None = Field(default=None, max_length=1024, repr=False)
 
 
 class LocalReply(Strict):
@@ -67,8 +70,12 @@ LocalChannel = Callable[[str, str, LocalInput], Awaitable[dict[str, Any]]]
 
 
 def _prepare(
-    role: Role, observation: SanitizedObservation, goal: str, history: list[str]
-) -> tuple[LocalInput, list[str]]:
+    role: Role,
+    observation: SanitizedObservation,
+    goal: str,
+    history: list[str],
+    reference: Landmark | None = None,
+) -> tuple[LocalInput, list[str], Grounding | None]:
     instruction, snapshot, recent = observation.outbound(goal, history)
     if "image" in snapshot:
         raise PrivacyBlocked("The on-device model only accepts filtered text.")
@@ -79,7 +86,18 @@ def _prepare(
         VisibleControl(number=i, role=e["role"], text=e["text"])
         for i, e in enumerate(snapshot["elements"], 1)
     ]
+    evidence = None
+    if role == "planner" and snapshot["source"] in {"chrome", "playwright"} and "scroll" in actions:
+        evidence = Grounding.prepare(
+            instruction,
+            snapshot["origin"],
+            snapshot["generation"],
+            tuple(c.text for c in controls),
+            recent,
+            reference,
+        )
     request = LocalInput(
+        landmark=evidence.phrase if evidence else None,
         role=role,
         instruction=instruction,
         history=recent[-6:],
@@ -93,7 +111,7 @@ def _prepare(
             "The local view is too large. Narrow the target or choose another provider.",
             "unavailable",
         )
-    return request, [e["id"] for e in snapshot["elements"]]
+    return request, [e["id"] for e in snapshot["elements"]], evidence
 
 
 class AppleProvider:
@@ -102,11 +120,13 @@ class AppleProvider:
     def __init__(self, channel: LocalChannel, task_id: str, target: str):
         self._channel, self._task, self._target = channel, task_id, target
         self._closed = False
+        self._landmark: Landmark | None = None
         self.metrics = empty_metrics()
         self.metrics["estimated_cost_usd"] = 0.0
 
     async def close(self) -> None:
         self._closed = True
+        self._landmark = None
 
     async def _generate(
         self, role: Role, goal: str, observation: dict[str, Any], history: list[str]
@@ -116,7 +136,11 @@ class AppleProvider:
         if not isinstance(observation, SanitizedObservation):
             raise ProviderError("Local inference requires a filtered observation.", "privacy")
         try:
-            request, ids = await asyncio.to_thread(_prepare, role, observation, goal, history)
+            request, ids, evidence = await asyncio.to_thread(
+                _prepare, role, observation, goal, history, self._landmark
+            )
+            if not request.landmark:
+                self._landmark = None
             observation.assert_current()
             if self._closed:
                 raise ProviderError("The on-device session is closed.", "closed")
@@ -150,13 +174,15 @@ class AppleProvider:
                 value = step.entry
             elif step.verb in {"finish", "ask_user"}:
                 value = step.message
-            return Action(
+            action = Action(
                 action=step.verb,
                 target=target,
                 value=value,
                 expected_result=step.message,
                 observation_id=observation["observation_id"],
             )
+            self._landmark = evidence.advance(action, step.landmark) if evidence else None
+            return action
         except PrivacyBlocked:
             raise ProviderError("The private preview is no longer current.", "privacy") from None
         except (ValidationError, ValueError, KeyError, IndexError):

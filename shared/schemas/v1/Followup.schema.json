@@ -1,6 +1,22 @@
 {
   "additionalProperties": false,
   "properties": {
+    "direct_scroll": {
+      "anyOf": [
+        {
+          "enum": [
+            "review",
+            "immediate"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Direct Scroll"
+    },
     "goal": {
       "maxLength": 4096,
       "minLength": 1,
@@ -12,6 +28,11 @@
       "minLength": 1,
       "title": "Id",
       "type": "string"
+    },
+    "planner_scroll": {
+      "default": false,
+      "title": "Planner Scroll",
+      "type": "boolean"
     }
   },
   "required": [

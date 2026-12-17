@@ -15,6 +15,7 @@ from orbit.execution.verification import ActionVerifier, WriteEvidence
 from orbit.observation.buffer import Buffer
 from orbit.planner.budget import Budget
 from orbit.planner.local import asks_about_view, normalise, requests_preview
+from orbit.planner.scroll import ScrollTurn
 from orbit.privacy import FlowPolicy, PlaceholderVault, PrivacyFilter
 from orbit.providers import ModelProvider, Provider, create_provider
 from orbit.providers.apple import LocalChannel
@@ -55,6 +56,9 @@ class Task(Lifecycle):
         self.answer_requested = asks_about_view(spec.goal)
         self.preview_only = spec.mode == "dry_run" or requests_preview(spec.goal)
         self.goal = self.filter.redact(spec.goal)
+        self.scroll = (
+            ScrollTurn.parse(spec.goal, spec.direct_scroll) if spec.direct_scroll else None
+        )
         self.spec = self.spec.model_copy(update={"goal": self.goal})
         self.grant.spec = self.spec
         self.priority = spec.priority
@@ -134,6 +138,8 @@ class Task(Lifecycle):
             "target": self.spec.target,
             "state": self.state,
             "provider": self.spec.provider.kind,
+            "direct_scroll": self.scroll.review if self.scroll else None,
+            "planner_scroll": self.grant.planner_scroll_enabled,
             "labels": sorted(self.flow.labels),
             "reusable": self.state == State.COMPLETED and self.draft.recipe() is not None,
             "summary": self.summary,
@@ -202,6 +208,10 @@ class Task(Lifecycle):
     def interrupt(self, state: State, reason: str) -> None:
         if self.state in TERMINAL:
             return
+        if self.scroll:
+            # An interruption ends hands-free authority, even on resume.
+            self.scroll.review = "review"
+        self.grant.begin_turn(planner_scroll=False)
         if self.event_timer:
             self.event_timer.cancel()
             self.event_timer = None

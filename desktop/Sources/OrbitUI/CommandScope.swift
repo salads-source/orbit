@@ -14,7 +14,12 @@ struct ContinuationAuthority: Equatable {
 
     init(_ scope: CommandScope) {
         mode = scope.mode
-        settings = scope.settings
+        // Scroll permission belongs to the next exact command, never to the
+        // whole workspace. Turning it off must leave a ready page usable.
+        var workspace = scope.settings
+        workspace.quickScroll = false
+        workspace.plannerScroll = false
+        settings = workspace
         labels = scope.labels
         externalLabels = scope.externalLabels
         revision = scope.revision

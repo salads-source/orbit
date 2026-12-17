@@ -6,6 +6,7 @@ from pydantic import Field, model_validator
 
 from orbit.browser.wire import UUID, validate_opening_scope, web_origin
 from orbit.contracts import Mode, Strict
+from orbit.planner.scroll import ScrollReview, ScrollTurn
 from orbit.privacy import Label, Policy
 from orbit.providers import Provider
 
@@ -39,11 +40,15 @@ class Run(Strict):
     launch_if_needed: bool = False
     selection_id: UUID | None = Field(default=None, repr=False)
     allow_visual_input: bool = False
+    direct_scroll: ScrollReview | None = None
+    planner_scroll: bool = False
     labels: list[Label] = Field(default=["PUBLIC"], max_length=5)
     external_labels: list[Label] = Field(default=["PUBLIC"], max_length=5)
 
     @model_validator(mode="after")
     def scope(self) -> Self:
+        if self.direct_scroll is not None:
+            ScrollTurn.parse(self.goal, self.direct_scroll)
         if self.open_only and self.goal.strip().casefold() != "open website":
             raise ValueError("Open only requires a website without a trailing instruction")
         self.check_scope()
@@ -74,6 +79,23 @@ class Run(Strict):
         ):
             raise ValueError("A task cost limit requires both prices for all model providers")
         family = self.target.partition(":")[0]
+        if self.planner_scroll and (
+            family not in {"web", "chrome"}
+            or self.mode not in {"autonomous", "background"}
+            or self.read_only
+            or self.direct_scroll is not None
+            or self.live_preview
+            or self.open_only
+        ):
+            raise ValueError("Planner scrolling requires a writable browser task")
+        if self.direct_scroll is not None and (
+            family not in {"web", "chrome"}
+            or self.open_only
+            or self.live_preview
+            or self.read_only
+            or self.mode == "guide"
+        ):
+            raise ValueError("Direct scrolling requires a permitted browser or a dry run")
         if self.selection_id is not None and family != "chrome":
             raise ValueError("Only an automatic Chrome command may pin a document")
         if self.keep_ready and (

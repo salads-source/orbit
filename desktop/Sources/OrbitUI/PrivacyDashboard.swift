@@ -173,10 +173,13 @@ struct PreviewPanel: View {
                     GridRow {
                         Caption("Provider")
                         Text(
-                            task.livePreview == true
-                                ? "None · local preview"
-                                : studio.recipients[task.id]?.joined(separator: "\n") ?? ProviderKind(
-                                    rawValue: task.provider)?.title ?? task.provider
+                            task.directScroll != nil
+                                ? "None · local command"
+                                : task.livePreview == true
+                                    ? "None · local preview"
+                                    : studio.recipients[task.id]?.joined(separator: "\n")
+                                        ?? ProviderKind(
+                                            rawValue: task.provider)?.title ?? task.provider
                         )
                         .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     }
@@ -195,8 +198,9 @@ struct PreviewPanel: View {
                         }
                     }
                 }.font(.callout)
-                if task.livePreview == true || task.provider == "apple"
-                    || studio.recipients[task.id]?.contains(ProviderKind.apple.title) == true
+                if task.directScroll == nil
+                    && (task.livePreview == true || task.provider == "apple"
+                        || studio.recipients[task.id]?.contains(ProviderKind.apple.title) == true)
                 {
                     DisclosureGroup(
                         task.livePreview == true

@@ -1,3 +1,4 @@
+import Foundation
 import OrbitCapture
 import OrbitCore
 import OrbitIPC
@@ -29,6 +30,21 @@ extension Preferences {
     /// Apply changes at the settings boundary, even when the original pane is gone.
     /// Withdrawals cover completed observations and in-flight task submissions.
     func enforceRestrictions(previous: Preferences) {
+        if (previous.quickScroll && !preferences.quickScroll)
+            || (previous.plannerScroll && !preferences.plannerScroll)
+            || (!previous.readOnly && preferences.readOnly)
+        {
+            quickScrollEpoch = UUID()
+            if connection == .online {
+                for id in unpublishedScrolls { control(.pause, id) }
+                for task in snapshot.tasks
+                where (task.directScroll == .immediate || task.plannerScroll == true)
+                    && task.active && task.awaitingInstruction != true
+                {
+                    control(.pause, task.id)
+                }
+            }
+        }
         if (previous.shareImage && !preferences.shareImage)
             || previous.categories != preferences.categories
         {

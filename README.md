@@ -46,6 +46,15 @@ The app spawns and supervises its own engine. Do not start a second engine on th
 
 Set **Settings → General → New agent mode** to **Background** for new commands that should act immediately after applicable reviews. **Start with floating command bar** controls startup. You can always keep the default **Dry run**. [The desktop guide](docs/DESKTOP.md) explains the supported English destination phrases and exceptions.
 
+### Scroll without repeated prompts
+
+For an existing Chrome page, enable **Use current tab** in the Orbit extension once, then choose **Automatic** and **Background**. Open the hand menu in the command bar and choose **Scroll permissions…**, or go to **Settings → Permissions**.
+
+- **Scroll without asking** lets you say or type `Scroll down three times`. Orbit handles the exact command locally, even with a cloud planner selected. It needs no API key or model call.
+- **Include AI-planned scrolling** also lets the planner move up to ten times per instruction on the same page. Try `Find the section about refunds farther down and summarise it`. Subsequent filtered views can go to the selected provider. The usual model consent and usage costs apply.
+
+Both options start off. Loading more of a page can trigger site activity. Live clicks, edits and submissions still require review. [How scrolling works](docs/DESKTOP.md#browser-scrolling).
+
 ## Use your own target
 
 | Mode | Choose | What to expect |
@@ -66,7 +75,7 @@ Set **Settings → General → New agent mode** to **Background** for new comman
 
 For a read-only trial with a configured model, try `Read this page and summarise it in one sentence. Do not click anything.` In **Agents → Activity**, look for **Model response** and **Read the result**. The read checks that the permitted source stayed the same. Review the answer against **What Orbit sees**. A remote model may charge for the request.
 
-**Upgrading to Orbit 0.1.5** uses extension **0.1.2**. Choose **Chrome → Update registration** to refresh the packaged export. Reload the existing **Orbit · Assigned tabs** entry at `chrome://extensions` once. Automatic connections can then be reused between commands. No extension is required for fresh private websites.
+**Orbit 0.1.6** uses the same **0.1.2** extension as 0.1.5. If Chrome already shows **0.1.2**, no reload is needed for this update. For an older version, choose **Chrome → Update registration** to refresh the packaged export, then reload the existing **Orbit · Assigned tabs** entry at `chrome://extensions` once. No extension is required for fresh private websites.
 
 [Browser setup, troubleshooting and demonstration recording](docs/BROWSER.md) cover host registration, temporary profiles, popup restrictions and real browser tests.
 
@@ -117,7 +126,7 @@ Choose **Settings → Voice** to configure on-device speech. The default voice s
 | `make test-apple` | Opt-in, real Apple on-device planning and advisory tests on synthetic pages and assigned Chrome. Requires macOS 26.4+ and the available model. |
 | `make test-voice-files` | Opt-in, downloads temporary tiny.en weights. Exercises synthetic dictation, an approved scratch-file move and undo without a planner. |
 | `make test-voice` | Opt-in, downloads a temporary verified 78 MB Whisper model. Synthesised speech, local transcription, Apple planner and assigned Chrome. No microphone. |
-| `make test-profiles` | Render provider options, temporary credential controls and restart guidance at minimum width in light and dark mode. No network calls. |
+| `make test-profiles` | Render provider options, credential controls, scroll permissions and restart guidance at minimum width in light and dark mode. No network calls. |
 | `make test-ui` | Rebuild debug app, open its synthetic UI harness and render its own windows in `build/ui-check/` |
 | `make fixture-desktop` | Build and run the self-contained native test fixture |
 | `make lint` / `make format` | Check or format Python, TypeScript and Swift |
@@ -140,6 +149,7 @@ For isolated engine debugging use the [v1 protocol](shared/protocol/v1.md) and t
 - **Waiting after an action** — Check the assigned target. A missing receipt, changed UI or missing required text prevents completion. Inspect before trying again. External actions may already have occurred.
 - **No image or blank controls** — Enable images for a new task only if needed. Confirm the capture grant, review active masks and check whether OCR completed. A lost protected reference blocks the observation.
 - **Permission still unavailable** — Check System Settings → Privacy & Security. macOS may require reopening the app or renewing a grant after an ad-hoc rebuild.
+- **Finder metadata on a local build** — A synced folder can attach `com.apple.FinderInfo` to the bundle after assembly. If strict signature verification reports that specific attribute, check a clean extraction of the archive in an unsynced folder. `make archive` checks the staged app and the extracted distribution with `codesign --verify --deep --strict`. Keep quarantine and provenance intact. This local build has an ad-hoc signature and is not notarised.
 
 ## Source map
 

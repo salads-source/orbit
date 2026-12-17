@@ -148,6 +148,8 @@ public struct Preferences: Codable, Sendable, Equatable {
     public var allowWwwRedirect = true
     public var startMode = Mode.dryRun
     public var readOnly = false
+    public var quickScroll = false
+    public var plannerScroll = false
     public var maxTasks = 3
     public var ttlMinutes = 10
     public var retentionDays = 7

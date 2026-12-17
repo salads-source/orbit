@@ -1,6 +1,73 @@
 import Foundation
 
 extension LocalInput {
+    /// Limit an explicit first-turn choice to a visible option or a question.
+    /// Only the model interprets the criterion. Nothing here selects a control.
+    var isChoiceRequest: Bool {
+        guard role == .planner, history.isEmpty, landmark == nil,
+            actions.contains("click"), actions.contains("ask_user")
+        else { return false }
+        return instruction.range(
+            of: #"^\s*(?:(?:can|could|would) you )?(?:please )?(?:choose|pick|select)\s+"#,
+            options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    /// Check a selected row against a separately generated label.
+    /// Duplicate, empty or long labels need the ordinary numbered view.
+    func distinctLabels(_ rows: [Int]) -> Bool {
+        guard (2...12).contains(rows.count) else { return false }
+        var seen = Set<String>()
+        for number in rows {
+            guard number > 0, number <= controls.count else { return false }
+            let value = controls[number - 1].text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if value.isEmpty || value.count > 96 || !seen.insert(value.lowercased()).inserted {
+                return false
+            }
+        }
+        return true
+    }
+
+    func confirmsLabel(_ label: String, number: Int) -> Bool {
+        guard number > 0, number <= controls.count else { return false }
+        let value = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !value.isEmpty
+            && controls[number - 1].text
+                .trimmingCharacters(in: .whitespacesAndNewlines) == value
+    }
+
+    var reviewingChange: Bool {
+        guard role == .planner, actions.contains("finish"), let verb = lastVerifiedVerb else {
+            return false
+        }
+        return ["click", "type", "select"].contains(verb) && searchPair == nil
+    }
+
+    var canChooseLandmark: Bool {
+        role == .planner && landmark == nil && actions.contains("scroll")
+            && ["playwright", "chrome"].contains(source) && !reviewingChange && searchPair == nil
+    }
+
+    var matchingControls: [Int] {
+        guard let landmark, !landmark.isEmpty else { return [] }
+        return controls.compactMap {
+            $0.text.localizedCaseInsensitiveContains(landmark) ? $0.number : nil
+        }
+    }
+
+    /// A field echo isn't a result. Narrow a read only when a single other row
+    /// shows the user's term. This does not establish successful completion.
+    func resultRows(containing value: String) -> [Int] {
+        guard includesLiteral(value) else { return [] }
+        let inputs: Set<String> = [
+            "input", "textarea", "textbox", "searchbox", "axtextfield", "axtextarea",
+            "axsearchfield", "combobox", "spinbutton", "axcombobox", "select", "password",
+        ]
+        return controls.compactMap {
+            !inputs.contains($0.role.lowercased()) && $0.text.localizedCaseInsensitiveContains(value)
+                ? $0.number : nil
+        }
+    }
+
     var lastVerifiedVerb: String? {
         for record in history.reversed() {
             let parts = record.components(separatedBy: " · ")
@@ -9,6 +76,18 @@ extension LocalInput {
             }
         }
         return nil
+    }
+
+    /// A fresh change summary can follow the last action in the model context.
+    /// Only exact execution records count as evidence of a read.
+    var answeringFromRead: Bool {
+        guard role == .planner, actions.contains("finish"),
+            let verb = lastVerifiedVerb, verb == "read" || verb == "extract"
+        else { return false }
+        return requestsSearch
+            || actions.allSatisfy {
+                ["read", "extract", "highlight", "wait", "ask_user", "finish"].contains($0)
+            }
     }
 
     var requestsHighlight: Bool {

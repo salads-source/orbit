@@ -1,0 +1,122 @@
+[
+  {
+    "sample": 1,
+    "test": "testDiscoverPlatformBeyondViewport",
+    "instruction": "scroll down until you see Pine Ridge, then tell me its platform",
+    "expected_platform": "D97",
+    "answer": "Pine Ridge's platform is D97",
+    "scrolls": 3,
+    "model_calls": 4,
+    "xctest_seconds": 4.109
+  },
+  {
+    "sample": 1,
+    "test": "testFindDepartureFartherDown",
+    "instruction": "find River Bend farther down the departures page and tell me its platform",
+    "expected_platform": "C39",
+    "answer": "River Bend is located on Platform C39.",
+    "scrolls": 1,
+    "model_calls": 2,
+    "xctest_seconds": 2.1
+  },
+  {
+    "sample": 1,
+    "test": "testLookFurtherDownTimetable",
+    "instruction": "look further down the timetable for Sunset Bay and tell me which platform it uses",
+    "expected_platform": "G79",
+    "answer": "Sunset Bay uses Platform G79",
+    "scrolls": 2,
+    "model_calls": 3,
+    "xctest_seconds": 3.297
+  },
+  {
+    "sample": 2,
+    "test": "testDiscoverPlatformBeyondViewport",
+    "instruction": "scroll down until you see Sunset Bay, then tell me its platform",
+    "expected_platform": "F98",
+    "answer": "Sunset Bay's platform is F98",
+    "scrolls": 3,
+    "model_calls": 4,
+    "xctest_seconds": 3.73
+  },
+  {
+    "sample": 2,
+    "test": "testFindDepartureFartherDown",
+    "instruction": "find Cedar Falls farther down the departures page and tell me its platform",
+    "expected_platform": "F10",
+    "answer": "Cedar Falls is on Platform F10.",
+    "scrolls": 3,
+    "model_calls": 4,
+    "xctest_seconds": 3.845
+  },
+  {
+    "sample": 2,
+    "test": "testLookFurtherDownTimetable",
+    "instruction": "look further down the timetable for Maple Grove and tell me which platform it uses",
+    "expected_platform": "H98",
+    "answer": "Maple Grove uses Platform H98.",
+    "scrolls": 1,
+    "model_calls": 2,
+    "xctest_seconds": 2.403
+  },
+  {
+    "sample": 3,
+    "test": "testDiscoverPlatformBeyondViewport",
+    "instruction": "scroll down until you see River Bend, then tell me its platform",
+    "expected_platform": "C91",
+    "answer": "River Bend is on Platform C91.",
+    "scrolls": 2,
+    "model_calls": 3,
+    "xctest_seconds": 2.963
+  },
+  {
+    "sample": 3,
+    "test": "testFindDepartureFartherDown",
+    "instruction": "find Maple Grove farther down the departures page and tell me its platform",
+    "expected_platform": "G68",
+    "answer": "Maple Grove's platform is G68",
+    "scrolls": 3,
+    "model_calls": 4,
+    "xctest_seconds": 3.68
+  },
+  {
+    "sample": 3,
+    "test": "testLookFurtherDownTimetable",
+    "instruction": "look further down the timetable for West Lake and tell me which platform it uses",
+    "expected_platform": "D42",
+    "answer": "West Lake uses Platform D42",
+    "scrolls": 3,
+    "model_calls": 4,
+    "xctest_seconds": 3.894
+  },
+  {
+    "sample": 4,
+    "test": "testDiscoverPlatformBeyondViewport",
+    "instruction": "scroll down until you see West Lake, then tell me its platform",
+    "expected_platform": "H23",
+    "answer": "West Lake's platform is H23",
+    "scrolls": 1,
+    "model_calls": 2,
+    "xctest_seconds": 2.249
+  },
+  {
+    "sample": 4,
+    "test": "testFindDepartureFartherDown",
+    "instruction": "find Pine Ridge farther down the departures page and tell me its platform",
+    "expected_platform": "A34",
+    "answer": "Pine Ridge is located on Platform A34.",
+    "scrolls": 1,
+    "model_calls": 2,
+    "xctest_seconds": 2.206
+  },
+  {
+    "sample": 4,
+    "test": "testLookFurtherDownTimetable",
+    "instruction": "look further down the timetable for Cedar Falls and tell me which platform it uses",
+    "expected_platform": "G12",
+    "answer": "Cedar Falls uses Platform G12",
+    "scrolls": 3,
+    "model_calls": 4,
+    "xctest_seconds": 4.118
+  }
+]

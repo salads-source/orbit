@@ -12,6 +12,12 @@ An Automatic named site normally uses a private browser with empty storage. It c
 
 The waveform starts an explicitly enabled voice session. It can hear other people. Partial text stays out of the task and model until a final command or manual submission. The automatic send preference is separate from the listening permission. Voice cannot approve a remote destination or a reviewed action. Close the bar, press the stop button or say `stop listening` during capture to end listening.
 
+### Scrolling
+
+On a permitted web page, a direct phrase like `Scroll up twice` requires local observation and verification. It invokes neither model role and performs no provider credential lookup. Speech input still uses the selected recognition service. Any scroll can load new content, reveal previously hidden material or trigger page scripts.
+
+**Include AI-planned scrolling** is a second, separate opt-in. Newly visible content is filtered each time. If you approved a remote model, subsequent requests can contain the newly visible permitted text and any images you enabled. Inspect the destination and masks first. The optional text sought during browsing comes only from the filtered user instruction. An in-memory reference identifies a span of that instruction. It cannot retrieve a hidden value.
+
 ## Where data goes
 
 | Channel | Trusted local processing | Potential disclosure or retention |

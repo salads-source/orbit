@@ -54,6 +54,19 @@
           "title": "Entry",
           "type": "string"
         },
+        "landmark": {
+          "anyOf": [
+            {
+              "maxLength": 1024,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Landmark"
+        },
         "message": {
           "maxLength": 1024,
           "minLength": 1,

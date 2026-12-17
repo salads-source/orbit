@@ -81,6 +81,8 @@ public struct SettingsPanel: View {
         case .models: ModelEditor(studio: studio)
         case .privacy: PrivacySettings(studio: studio)
         case .permissions:
+            BrowserScrollSettings(studio: studio)
+            Divider()
             PermissionList(studio: studio)
             Divider()
             Toggle("Allow visual input in Companion", isOn: $studio.preferences.allowVisualInput)

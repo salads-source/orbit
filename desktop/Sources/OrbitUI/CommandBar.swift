@@ -315,6 +315,7 @@ public struct CommandBar: View {
                 Button("Start live local preview") { studio.submit(livePreview: true) }
                     .disabled(!studio.canDispatch)
                 Button("What Orbit sees") { studio.open(.privacy) }
+                Button("Scroll permissions…") { studio.settings(.permissions) }
                 Button("Privacy settings") { studio.settings(.privacy) }
             } label: {
                 Image(systemName: "hand.raised")

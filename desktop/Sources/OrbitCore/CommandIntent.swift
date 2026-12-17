@@ -119,6 +119,45 @@ public enum CommandIntent: Equatable, Sendable {
             from: text)
     }
 
+    /// Recognise a whole user instruction, never a substring, UI label or model answer.
+    /// Canonical output is independently checked by the engine before planning.
+    public static func browserScroll(_ text: String) -> String? {
+        let input = requestBody(text.trimmingCharacters(in: .whitespacesAndNewlines))
+            .lowercased()
+            .replacingOccurrences(
+                of: #"[,.!?\s]+please[.!?\s]*$"#, with: "", options: .regularExpression
+            )
+            .trimmingCharacters(in: CharacterSet(charactersIn: ".!?").union(.whitespacesAndNewlines))
+        var words = input.split(whereSeparator: \.isWhitespace)
+        guard words.first == "scroll" else { return nil }
+        words.removeFirst()
+        func removePage() {
+            if words.starts(with: ["the", "page"]) || words.starts(with: ["this", "page"]) {
+                words.removeFirst(2)
+            }
+        }
+        removePage()
+        guard let direction = words.first, direction == "up" || direction == "down" else {
+            return nil
+        }
+        words.removeFirst()
+        removePage()
+        let action = "Scroll \(direction)"
+        if words.isEmpty || words == ["once"] { return action }
+        if words == ["twice"] { return action + " 2 times" }
+        guard words.count == 2, let number = words.first else { return nil }
+        let numbers: [Substring] = [
+            "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+        ]
+        let count =
+            numbers.firstIndex(of: number).map { $0 + 1 }
+            ?? (Int(number).flatMap { String($0) == number ? $0 : nil })
+        guard let count, (1...10).contains(count),
+            words.last == (count == 1 ? "time" : "times")
+        else { return nil }
+        return count == 1 ? action : "\(action) \(count) times"
+    }
+
     /// Only an entire final command can interrupt, resume or cancel work.
     /// In particular the word “stop” inside a dictated value is ordinary text.
     public static func control(_ text: String) -> String? {

@@ -30,13 +30,30 @@ extension LocalInput {
         return try format(entries, source: source, origin: origin)
     }
 
-    func prompt() throws -> String {
+    func prompt(options: [Int] = []) throws -> String {
         var lines = [try Self.format(controls, source: source, origin: origin)]
         if !history.isEmpty {
             lines.append("Prior steps and untrusted results")
             lines += try history.map(Self.quoted)
         }
-        lines.append("User's task: \(try Self.quoted(instruction))")
+        if options.isEmpty {
+            lines.append("User's task: \(try Self.quoted(instruction))")
+        } else {
+            lines.append("Options:")
+            for control in controls where options.contains(control.number) {
+                lines.append("\(control.number). \(try Self.quoted(control.text))")
+            }
+            lines.append("User request: \(try Self.quoted(instruction))")
+            lines.append("Which numbered option best meets this request? Return the label verbatim.")
+        }
+        if let landmark {
+            let matches = matchingControls
+            lines.append("Text sought in this task: \(try Self.quoted(landmark))")
+            lines.append(
+                matches.isEmpty
+                    ? "Not visible yet. Continue looking in the requested direction if possible."
+                    : "Visible now at row(s) \(matches). Use these rows for the requested answer.")
+        }
         return lines.joined(separator: "\n")
     }
 }

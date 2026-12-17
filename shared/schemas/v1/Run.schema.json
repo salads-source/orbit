@@ -536,6 +536,22 @@
       ],
       "default": null
     },
+    "direct_scroll": {
+      "anyOf": [
+        {
+          "enum": [
+            "review",
+            "immediate"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Direct Scroll"
+    },
     "external_labels": {
       "default": [
         "PUBLIC"
@@ -653,6 +669,11 @@
     "open_only": {
       "default": false,
       "title": "Open Only",
+      "type": "boolean"
+    },
+    "planner_scroll": {
+      "default": false,
+      "title": "Planner Scroll",
       "type": "boolean"
     },
     "policy": {

@@ -9,6 +9,7 @@ from typing import Any
 from orbit.browser.wire import web_origin
 from orbit.configuration.run import Run
 from orbit.contracts import READ, Action, Stale, WriteRestriction
+from orbit.planner.scroll import ScrollTurn
 
 _RESTRICTIONS: dict[WriteRestriction, str] = {
     "external_link": "This link leaves the assigned website or has an unsupported address.",
@@ -76,6 +77,48 @@ class PermissionEvaluator:
         self.expires = monotonic() + spec.ttl_seconds
         self._wall_deadline = time() + spec.ttl_seconds
         self.revoked = False
+        self.begin_turn(planner_scroll=spec.planner_scroll)
+
+    def begin_turn(self, *, planner_scroll: bool) -> None:
+        """Only an explicit user instruction can grant another scroll allowance."""
+        self._scrolls_left = 10 if planner_scroll else 0
+        self._scroll_page: tuple[int, str] | None = None
+        self._next_scroll: Action | None = None
+
+    @property
+    def planner_scroll_enabled(self) -> bool:
+        return self._scrolls_left > 0 and not self.ended
+
+    def observe_page(self, generation: int, origin: str) -> None:
+        # Pin the first document, even if the planner starts with other steps.
+        # Navigating away ends the allowance, including same-origin changes.
+        if self.planner_scroll_enabled:
+            page = (generation, origin)
+            if not origin or self._scroll_page not in {None, page}:
+                self.begin_turn(planner_scroll=False)
+            else:
+                self._scroll_page = page
+
+    def consider_scroll(self, action: Action, *, low_risk: bool) -> None:
+        # A model can suggest a direction, never its own permission. Each
+        # exemption is for one validated proposal on one observation.
+        self._next_scroll = None
+        if (
+            self.planner_scroll_enabled
+            and self._scroll_page
+            and low_risk
+            and action.action == "scroll"
+            and action.target is None
+            and action.value in {"up", "down"}
+        ):
+            self._next_scroll = action
+
+    def consume_planned_scroll(self, action: Action) -> None:
+        self.check()
+        if self._next_scroll != action or not self.planner_scroll_enabled:
+            raise Denied("This scroll requires review.")
+        self._next_scroll = None
+        self._scrolls_left -= 1
 
     @property
     def ended(self) -> bool:
@@ -197,8 +240,23 @@ class PermissionEvaluator:
             if origin != view.get("origin"):
                 raise Denied("Navigation would leave the assigned website.")
 
-    def review(self, action: Action) -> bool:
-        # The isolated, intercepted demo origin is the only auto-write environment.
+    def review(self, action: Action, *, scroll: ScrollTurn | None = None) -> bool:
+        # Neither exception can change another control, target or mode.
+        if (
+            not self.spec.read_only
+            and self.spec.mode in {"background", "autonomous"}
+            and (self.spec.target == "web" or self.spec.target.startswith("chrome:"))
+            and action.action == "scroll"
+            and action.target is None
+        ):
+            if scroll is not None:
+                return not (
+                    scroll.review == "immediate"
+                    and scroll.remaining > 0
+                    and action == scroll.action(action.observation_id)
+                )
+            if self.planner_scroll_enabled and action == self._next_scroll:
+                return False
         return self.spec.target != "demo" and action.action not in READ
 
 

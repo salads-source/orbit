@@ -421,6 +421,24 @@ extension Studio {
         let offlineDemo = route?.target == "demo"
         let selectedTarget = demo ? "demo" : route?.target ?? target
         let context = CommandScope(self, route: route)
+        let previousTask = snapshot.tasks.first { $0.id == context.followup }
+        let destination = previousTask?.target ?? selectedTarget
+        let browser = destination == "web" || destination.hasPrefix("chrome:")
+        let scrollGoal = !local && browser ? CommandIntent.browserScroll(goal) : nil
+        let directScroll: ScrollReview? =
+            scrollGoal == nil ? nil : (preferences.quickScroll ? .immediate : .review)
+        let instruction = scrollGoal ?? goal
+        let scrollEpoch = quickScrollEpoch
+        let actionMode = previousTask?.mode ?? route?.mode ?? mode
+        let plannerScroll =
+            !local && browser && directScroll == nil && route?.openOnly != true
+            && preferences.quickScroll && preferences.plannerScroll && !preferences.readOnly
+            && (actionMode == .background || actionMode == .autonomous)
+        let usesScrollPermission = directScroll == .immediate || plannerScroll
+        if directScroll != nil && (preferences.readOnly || actionMode == .guide) {
+            problem = "Scrolling needs a writable browser task. Guide and read-only tasks cannot scroll."
+            return
+        }
         if !demo && (local || context.followup == nil) && selectedTarget.hasPrefix("chrome:") {
             guard let tab = assignedTab(selectedTarget), route == nil || route?.binding == tab else {
                 problem = "This Chrome tab is no longer assigned. Assign it again in Chrome."
@@ -443,7 +461,7 @@ extension Studio {
                 problem = "The task changed. Review the instruction and destination again."
                 return
             }
-        } else if !local && !offlineDemo && !context.endpoints.isEmpty {
+        } else if !local && !offlineDemo && directScroll == nil && !context.endpoints.isEmpty {
             guard !preferences.localOnly else {
                 problem = "Local-only mode is on. Choose a local provider in Models."
                 return
@@ -461,7 +479,12 @@ extension Studio {
                 }
                 let token = prepareReissue(id)
                 defer { finishReissue(id, token: token) }
-                try await client.followup(id: id, goal: goal)
+                try await client.followup(
+                    id: id, goal: instruction, directScroll: directScroll, plannerScroll: plannerScroll)
+                if usesScrollPermission && scrollEpoch != quickScrollEpoch {
+                    try? await client.control(.pause, id: id)
+                    return
+                }
                 activeCommand = id
                 if followup == id { self.followup = nil }
                 if draft == context.draft { draft = "" }
@@ -518,19 +541,22 @@ extension Studio {
             guard (url?.unicodeScalars.count ?? 0) <= 2048 else {
                 throw UserIssue("Use up to 2,048 characters for the starting URL.")
             }
-            if !local && !offlineDemo {
+            if !local && !offlineDemo && directScroll == nil {
                 try checkFixtureProvider(settings.provider)
                 if let decision = settings.decision { try checkFixtureProvider(decision) }
             }
             var request = Start(
-                goal: goal, mode: mode, target: target, url: url, headless: settings.headless,
+                goal: instruction, mode: mode, target: target, url: url, headless: settings.headless,
                 policy: policy,
                 readOnly: livePreview || display != nil || (!demo && settings.readOnly),
                 ttlSeconds: settings.ttlMinutes * 60)
             request.livePreview = livePreview
+            request.directScroll = directScroll
+            request.plannerScroll = plannerScroll
+            if directScroll != nil { request.policy.shareImage = false }
             request.openOnly = route?.openOnly == true && !local
             request.keepReady =
-                settings.keepWebsiteReady && route?.target == "web"
+                settings.keepWebsiteReady && route?.target == "web" && directScroll == nil
                 && mode == .autonomous && !local && expected.isEmpty && route?.openInChrome == false
             request.allowWwwRedirect = route?.wwwAlias != nil && route?.openInChrome != true
             request.launchIfNeeded = route?.launchIfNeeded == true && !local
@@ -552,7 +578,8 @@ extension Studio {
             request.maxTokens = settings.maxTokens
             request.maxRetries = settings.maxRetries
             request = try await ProviderAccess.configure(
-                request, settings: settings, offline: local || offlineDemo, credentials: credentials
+                request, settings: settings, offline: local || offlineDemo || directScroll != nil,
+                credentials: credentials
             ) {
                 !emergency && previous == cancellationGeneration && revision == policyRevision
                     && connection == .online
@@ -596,6 +623,7 @@ extension Studio {
             let id = try await client.create(request)
             if provisionalTab?.target == request.target { provisionalTab = nil }
             if previous != cancellationGeneration || revision != policyRevision
+                || (usesScrollPermission && scrollEpoch != quickScrollEpoch)
                 || preferences.localOnly
                     && (selected.allowRemote || request.decision?.allowRemote == true)
             {
@@ -632,6 +660,9 @@ extension Studio {
     func registerWorkspace(_ id: String, scope: String, request: Start) {
         let published = snapshot.tasks.first { $0.id == id }
         if published == nil { awaitingSnapshot.insert(id) }
+        if (request.directScroll == .immediate || request.plannerScroll) && published == nil {
+            unpublishedScrolls.insert(id)
+        }
         if taskTabs[id] == nil { taskTabs[id] = assignedTab(request.target) }
         selected = id
         activeCommand = id

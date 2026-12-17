@@ -4,13 +4,14 @@
     import XCTest
     @testable import OrbitUI
 
-    /// Real on-device planner, synthetic transcript and a disposable loopback site.
-    /// Only the two known, ordered fixture buttons can receive approval.
-    @MainActor final class AutomaticAppleModelTests: XCTestCase {
-        func testNamedPracticeSiteThroughAutomatic() async throws {
+    /// Shared disposable website, test-only preferences and the real on-device planner.
+    @MainActor enum AutomaticAppleFixture {
+        case practice, browsing, routes
+
+        func run(_ test: (Studio, String, String, URL) async throws -> Void) async throws {
             if let reason = OnDeviceModel.unavailable { throw XCTSkip(reason) }
             let files = FileManager.default
-            let root = URL(fileURLWithPath: "/private/tmp/orbit-practice-\(UUID().uuidString)")
+            let root = URL(fileURLWithPath: "/private/tmp/orbit-\(self)-\(UUID().uuidString)")
             try files.createDirectory(
                 at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
             let studio = Studio(testDirectory: root)
@@ -26,7 +27,7 @@
             }
             do {
                 let helper = studio.config.projectRoot.appending(
-                    path: "engine/tests/desktop_practice.py")
+                    path: "engine/tests/desktop_\(self).py")
                 site.executableURL = studio.config.python
                 site.arguments = ["-I", "-B", helper.path, root.path]
                 try site.run()
@@ -53,6 +54,19 @@
                 studio.preferences.sites = [origin]
                 studio.preferences.startMode = .background
                 studio.preferences.maxSteps = 6
+                try await test(studio, url, origin, root)
+            } catch {
+                await close()
+                throw error
+            }
+            await close()
+        }
+    }
+
+    /// Only the two known, ordered fixture buttons can receive approval.
+    @MainActor final class AutomaticAppleModelTests: XCTestCase {
+        func testNamedPracticeSiteThroughAutomatic() async throws {
+            try await AutomaticAppleFixture.practice.run { studio, url, origin, root in
                 studio.newAgent()
                 studio.verifyText = "Practice round complete"
                 studio.finishOnMatch = true
@@ -62,11 +76,7 @@
                 XCTAssertTrue(studio.snapshot.tasks.isEmpty)
                 studio.testTranscript(request, final: true)
                 try await review(studio, origin: origin, events: root.appending(path: "events"))
-            } catch {
-                await close()
-                throw error
             }
-            await close()
         }
 
         private func review(_ studio: Studio, origin: String, events: URL) async throws {
