@@ -1,0 +1,1174 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; media-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="color-scheme" content="dark" />
+    <title>Orbit · Test recordings</title>
+    <style>
+      :root {
+        --base: #111419;
+        --panel: #1c2128;
+        --soft: #252b33;
+        --edge: #303640;
+        --text: #f5f7fa;
+        --hint: #aab4c2;
+        --mint: #6bd7ca;
+        --amber: #f6c17b;
+        font:
+          15px/1.5 -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          sans-serif;
+        color: var(--text);
+        background: var(--base);
+        accent-color: var(--mint);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        scroll-padding-top: 18px;
+      }
+      body,
+      h1,
+      h2,
+      h3,
+      p,
+      ol {
+        margin: 0;
+      }
+      button,
+      input {
+        font: inherit;
+        color: inherit;
+      }
+      button,
+      a {
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+      }
+      button {
+        border: 0;
+        background: none;
+        padding: 0;
+      }
+      button:disabled {
+        opacity: 0.35;
+        cursor: default;
+      }
+      button:hover:not(:disabled) {
+        color: white;
+      }
+      a {
+        color: var(--mint);
+        text-underline-offset: 3px;
+      }
+      :focus-visible {
+        outline: 2px solid var(--mint);
+        outline-offset: 3px;
+      }
+      svg {
+        width: 19px;
+        height: 19px;
+        flex: none;
+        stroke: currentColor;
+        stroke-width: 1.85;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        fill: none;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      .sr {
+        position: absolute;
+        overflow: hidden;
+        width: 1px;
+        height: 1px;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+      .wrap {
+        max-width: 1640px;
+        margin: auto;
+        padding: 0 clamp(20px, 3.4vw, 60px);
+      }
+      header {
+        border-bottom: 1px solid var(--edge);
+      }
+      header .wrap,
+      .brand,
+      .row,
+      .controls,
+      .icon,
+      .filter,
+      .verdict,
+      .counts,
+      .label {
+        display: flex;
+        align-items: center;
+      }
+      header .wrap,
+      .row {
+        justify-content: space-between;
+        gap: 16px;
+      }
+      header .wrap {
+        height: 72px;
+      }
+      .brand {
+        gap: 11px;
+        font-size: 20px;
+        letter-spacing: -0.55px;
+        font-weight: 650;
+      }
+      .brand svg {
+        color: var(--mint);
+        width: 32px;
+        height: 32px;
+      }
+      .brand span {
+        font-size: 16px;
+        font-weight: 500;
+        letter-spacing: -0.25px;
+        color: var(--hint);
+        border-left: 1px solid #454b53;
+        padding-left: 18px;
+        margin-left: 6px;
+      }
+      .counts {
+        gap: 18px;
+        font-size: 13px;
+        color: var(--hint);
+      }
+      .counts span,
+      .verdict {
+        display: inline-flex;
+        gap: 6px;
+        align-items: center;
+      }
+      .counts svg {
+        width: 15px;
+      }
+      .good svg,
+      .good.verdict {
+        color: var(--mint);
+      }
+      .bad svg,
+      .bad.verdict {
+        color: var(--amber);
+      }
+      #jump {
+        display: none;
+        color: var(--mint);
+        font-size: 14px;
+      }
+      main.wrap {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) clamp(320px, 26vw, 396px);
+        gap: clamp(24px, 3vw, 48px);
+        padding-top: 32px;
+        padding-bottom: 64px;
+      }
+      article,
+      aside,
+      .details > div,
+      .headings,
+      .entry > span {
+        min-width: 0;
+      }
+      h1 {
+        font-size: clamp(23px, 2vw, 33px);
+        font-weight: 620;
+        letter-spacing: -0.75px;
+        line-height: 1.23;
+        overflow-wrap: anywhere;
+      }
+      h2 {
+        font-size: 18px;
+        line-height: 1.3;
+        font-weight: 600;
+        letter-spacing: -0.27px;
+      }
+      h3 {
+        font-size: 12px;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: var(--hint);
+        font-weight: 600;
+      }
+      #context {
+        font-size: 14px;
+        color: var(--hint);
+        margin: 7px 0 0;
+        overflow-wrap: anywhere;
+      }
+      .actions {
+        display: flex;
+        gap: 6px;
+      }
+      .icon {
+        width: 36px;
+        height: 36px;
+        justify-content: center;
+        border-radius: 8px;
+        color: var(--text);
+      }
+      .icon:hover:not(:disabled) {
+        background: var(--soft);
+      }
+      .actions button {
+        border: 1px solid var(--edge);
+      }
+      .player {
+        background: #0d1015;
+        border-radius: 12px;
+        margin: 20px 0 0;
+        overflow: hidden;
+        border: 1px solid var(--edge);
+      }
+      .video {
+        position: relative;
+        background: #14181d;
+      }
+      video {
+        display: block;
+        width: 100%;
+        aspect-ratio: 16/10;
+        object-fit: contain;
+        cursor: pointer;
+      }
+      #fault {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        align-content: center;
+        justify-items: center;
+        gap: 10px;
+        padding: 16px;
+        background: #14181d;
+        text-align: center;
+      }
+      .controls {
+        gap: 10px;
+        padding: 6px 9px;
+        border-top: 1px solid #292e36;
+        background: #1a1f26;
+        font-size: 13px;
+        font-variant-numeric: tabular-nums;
+      }
+      #seek {
+        margin: 0;
+        flex: 1;
+        min-width: 32px;
+        height: 24px;
+        cursor: pointer;
+      }
+      #play svg {
+        width: 22px;
+        height: 22px;
+      }
+      #time {
+        color: var(--hint);
+        white-space: nowrap;
+      }
+      #speed {
+        font-size: 13px;
+        font-weight: 600;
+        width: 42px;
+      }
+      #player:fullscreen {
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        border: none;
+        border-radius: 0;
+      }
+      #player:fullscreen video {
+        height: calc(100vh - 52px);
+      }
+      #player:fullscreen .controls {
+        width: min(100%, 1300px);
+        align-self: center;
+        border-radius: 8px;
+      }
+      .result {
+        margin: 21px 0 23px;
+        display: flex;
+        align-items: flex-start;
+        gap: 14px;
+      }
+      .verdict {
+        flex-shrink: 0;
+        font-size: 14px;
+        font-weight: 600;
+        line-height: 23px;
+      }
+      .verdict svg {
+        width: 17px;
+      }
+      #outcome {
+        line-height: 1.56;
+        font-size: 15px;
+        color: #e4e8ec;
+      }
+      .details {
+        padding-top: 24px;
+        border-top: 1px solid var(--edge);
+        display: grid;
+        grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
+        gap: clamp(18px, 3vw, 46px);
+      }
+      #goal {
+        margin: 12px 0 18px;
+        font-size: 16px;
+        overflow-wrap: anywhere;
+        line-height: 1.52;
+      }
+      #method,
+      .notes {
+        font-size: 13px;
+        color: var(--hint);
+        line-height: 1.6;
+      }
+      #file {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 13px;
+        margin-top: 20px;
+        text-decoration: none;
+      }
+      #file svg {
+        width: 16px;
+      }
+      ol {
+        padding: 0;
+        list-style: none;
+      }
+      #steps {
+        margin-top: 10px;
+      }
+      .step {
+        width: 100%;
+        display: grid;
+        grid-template-columns: 66px 1fr;
+        gap: 8px;
+        text-align: left;
+        border-radius: 7px;
+        padding: 8px;
+        font-size: 14px;
+        line-height: 1.43;
+        overflow-wrap: anywhere;
+      }
+      .step span:first-child {
+        color: var(--hint);
+        font-size: 13px;
+        font-variant-numeric: tabular-nums;
+      }
+      .step[aria-current] {
+        background: #203230;
+      }
+      .step[aria-current] span:first-child {
+        color: var(--mint);
+      }
+      .step:disabled {
+        opacity: 0.7;
+      }
+      .notes {
+        margin: 12px 0;
+      }
+      aside {
+        align-self: start;
+        position: sticky;
+        top: 22px;
+      }
+      #size {
+        font-size: 14px;
+        color: var(--hint);
+      }
+      .filter {
+        gap: 3px;
+        margin: 16px 0 13px;
+        background: #1b2027;
+        padding: 3px;
+        border-radius: 9px;
+      }
+      .filter button {
+        flex: 1;
+        font-weight: 500;
+        font-size: 13px;
+        white-space: nowrap;
+        color: var(--hint);
+        padding: 6px 2px;
+        border-radius: 7px;
+      }
+      .filter [aria-pressed="true"] {
+        background: #333b46;
+        color: white;
+        box-shadow: 0 1px 3px #0003;
+      }
+      #list {
+        overflow-y: auto;
+        max-height: calc(100vh - 210px);
+        min-height: 230px;
+        scroll-padding: 6px;
+        scrollbar-color: #48515b transparent;
+        scrollbar-width: thin;
+        padding: 4px;
+        margin: -4px;
+      }
+      .entry {
+        display: grid;
+        width: 100%;
+        grid-template-columns: 26px minmax(0, 1fr) 44px;
+        gap: 9px;
+        align-items: center;
+        text-align: left;
+        padding: 12px 10px;
+        border-radius: 10px;
+      }
+      #list li + li {
+        margin-top: 3px;
+      }
+      .entry:hover,
+      .step:hover:not(:disabled) {
+        background: #20262e;
+      }
+      .entry[aria-current],
+      .entry[aria-current]:hover {
+        background: #18322f;
+      }
+      .entry .number {
+        font-size: 13px;
+        color: #8f9aa9;
+        font-variant-numeric: tabular-nums;
+        text-align: center;
+      }
+      .entry strong {
+        display: block;
+        line-height: 1.34;
+        font-weight: 540;
+        font-size: 14px;
+        letter-spacing: -0.1px;
+        overflow-wrap: anywhere;
+      }
+      .entry small {
+        display: block;
+        margin-top: 4px;
+        color: var(--hint);
+        font-size: 12px;
+        overflow-wrap: anywhere;
+      }
+      .entry[aria-current] strong,
+      .entry[aria-current] .number {
+        color: var(--mint);
+      }
+      .length {
+        text-align: right;
+        color: var(--hint);
+        font-variant-numeric: tabular-nums;
+        font-size: 12px;
+      }
+      .length svg {
+        display: block;
+        width: 15px;
+        height: 15px;
+        margin: 0 0 4px auto;
+      }
+      #list .bad small {
+        color: var(--amber);
+      }
+      .shortcuts {
+        border-top: 1px solid var(--edge);
+        margin-top: 15px;
+        padding-top: 16px;
+        display: flex;
+        gap: 9px;
+        align-items: center;
+        font-size: 12px;
+        color: var(--hint);
+      }
+      kbd {
+        padding: 1px 5px;
+        font-size: 12px;
+        border-radius: 4px;
+        border: 1px solid #414955;
+        color: #cbd1d9;
+        font-family: inherit;
+      }
+      @media (max-width: 1020px) {
+        main.wrap {
+          grid-template-columns: minmax(0, 1fr) 302px;
+          gap: 24px;
+        }
+        .details {
+          grid-template-columns: 1fr;
+        }
+        .result {
+          gap: 6px;
+          flex-direction: column;
+        }
+      }
+      @media (max-width: 840px) {
+        header .wrap {
+          height: 61px;
+        }
+        main.wrap {
+          display: flex;
+          flex-direction: column;
+          padding-top: 22px;
+          gap: 26px;
+        }
+        .counts,
+        .shortcuts {
+          display: none;
+        }
+        #jump {
+          display: block;
+        }
+        aside {
+          width: 100%;
+          position: static;
+        }
+        #list {
+          max-height: none;
+          min-height: 0;
+        }
+        .entry {
+          padding: 12px;
+        }
+        .entry strong {
+          font-size: 15px;
+        }
+        .entry small {
+          font-size: 13px;
+        }
+        .filter button {
+          min-height: 39px;
+        }
+        .details {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .brand {
+          font-size: 18px;
+          gap: 6px;
+        }
+        .brand svg {
+          width: 27px;
+        }
+        .brand span {
+          font-size: 14px;
+          padding-left: 10px;
+        }
+      }
+      @media (max-width: 565px) {
+        .wrap {
+          padding: 0 15px;
+        }
+        .controls {
+          gap: 3px;
+          padding: 5px;
+        }
+        .controls .icon {
+          width: 32px;
+        }
+        #speed {
+          width: 34px;
+        }
+        #time {
+          font-size: 11px;
+        }
+        .details {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        h1 {
+          font-size: 21px;
+        }
+        #context {
+          font-size: 13px;
+        }
+        .player {
+          margin: 15px -8px 0;
+          border-radius: 8px;
+        }
+        .actions {
+          gap: 3px;
+        }
+        .step {
+          padding: 11px 8px;
+        }
+      }
+      @media (max-width: 365px) {
+        .brand span {
+          display: none;
+        }
+        .actions button {
+          width: 31px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="0"
+      height="0"
+      style="position: absolute; width: 0; height: 0"
+      aria-hidden="true"
+    >
+      <defs>
+        <symbol id="mark" viewBox="0 0 36 36">
+          <circle cx="18" cy="18" r="12" opacity=".45" />
+          <circle cx="18" cy="18" r="3.8" fill="currentColor" stroke="none" />
+          <g transform="rotate(-38 18 18)">
+            <ellipse cx="18" cy="18" rx="17" ry="7.3" />
+            <circle cx="34" cy="18" r="2.4" fill="currentColor" stroke="none" />
+          </g>
+        </symbol>
+        <symbol id="back" viewBox="0 0 24 24">
+          <path d="m14 6-6 6 6 6" />
+        </symbol>
+        <symbol id="forward" viewBox="0 0 24 24">
+          <path d="m10 6 6 6-6 6" />
+        </symbol>
+        <symbol id="verified" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="9" />
+          <path d="m8 12 3 3 5-6" />
+        </symbol>
+        <symbol id="unknown" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 7v6m0 4h.01" />
+        </symbol>
+        <symbol id="playIcon" viewBox="0 0 24 24">
+          <path d="M6 4 20 12 6 20Z" fill="currentColor" />
+        </symbol>
+        <symbol id="pauseIcon" viewBox="0 0 24 24">
+          <path d="M8 5v14M16 5v14" stroke-width="4" />
+        </symbol>
+        <symbol id="audioOn" viewBox="0 0 24 24">
+          <path d="M3 9h4l5-4v14l-5-4H3ZM16 9q3 3 0 6M19 6q6 6 0 12" />
+        </symbol>
+        <symbol id="audioOff" viewBox="0 0 24 24">
+          <path d="M3 9h4l5-4v14l-5-4H3Zm13 0 6 6m0-6-6 6" />
+        </symbol>
+        <symbol id="large" viewBox="0 0 24 24">
+          <path d="M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5" />
+        </symbol>
+        <symbol id="small" viewBox="0 0 24 24">
+          <path d="M9 4v5H4m16 0h-5V4m0 16v-5h5M4 15h5v5" />
+        </symbol>
+        <symbol id="external" viewBox="0 0 24 24">
+          <path d="M15 4h5v5m0-5-9 9m-1-8H5v14h14v-5" />
+        </symbol>
+      </defs>
+    </svg>
+    <header>
+      <div class="wrap">
+        <div class="brand">
+          <svg aria-hidden="true"><use href="#mark" /></svg>
+          Orbit
+          <span>Test recordings</span>
+        </div>
+        <div class="counts">
+          <span class="good">
+            <svg aria-hidden="true"><use href="#verified" /></svg>
+            <span id="passCount"></span>
+          </span>
+          <span class="bad">
+            <svg aria-hidden="true"><use href="#unknown" /></svg>
+            <span id="unknownCount"></span>
+          </span>
+        </div>
+        <button id="jump">Browse all</button>
+      </div>
+    </header>
+    <noscript
+      >Open the MP4 files in this folder to play them without
+      JavaScript.</noscript
+    >
+    <main class="wrap">
+      <article aria-labelledby="title">
+        <div class="row">
+          <div class="headings" aria-live="polite">
+            <h1 id="title"></h1>
+            <p id="context"></p>
+          </div>
+          <div class="actions">
+            <button
+              id="previous"
+              class="icon"
+              title="Previous recording"
+              aria-label="Previous recording"
+              aria-keyshortcuts="["
+            >
+              <svg><use href="#back" /></svg>
+            </button>
+            <button
+              id="next"
+              class="icon"
+              title="Next recording"
+              aria-label="Next recording"
+              aria-keyshortcuts="]"
+            >
+              <svg><use href="#forward" /></svg>
+            </button>
+          </div>
+        </div>
+        <section class="player" id="player" aria-label="Video player">
+          <div class="video">
+            <video
+              id="clip"
+              playsinline
+              disableremoteplayback
+              preload="auto"
+              tabindex="0"
+              aria-describedby="method"
+              aria-keyshortcuts="Space ArrowLeft ArrowRight"
+            ></video>
+            <div id="fault" hidden>
+              Playback unavailable. Check the local MP4 or open it directly.
+            </div>
+          </div>
+          <div class="controls">
+            <button id="play" class="icon">
+              <svg><use href="#playIcon" /></svg>
+            </button>
+            <span id="time"></span>
+            <input
+              id="seek"
+              type="range"
+              value="0"
+              min="0"
+              max="1"
+              step="0.05"
+              aria-label="Playback position"
+            />
+            <button id="audio" class="icon">
+              <svg><use href="#audioOn" /></svg>
+            </button>
+            <button id="speed" class="icon" title="Playback speed">1×</button>
+            <button id="full" class="icon">
+              <svg><use href="#large" /></svg>
+            </button>
+          </div>
+        </section>
+        <div class="result">
+          <div class="verdict" id="verdict">
+            <svg aria-hidden="true"><use /></svg>
+            <span></span>
+          </div>
+          <p id="outcome"></p>
+        </div>
+        <div class="details">
+          <div>
+            <h3>Instruction</h3>
+            <p id="goal"></p>
+            <p id="method"></p>
+            <a id="file" target="_blank" rel="noopener">
+              Open MP4
+              <svg aria-hidden="true"><use href="#external" /></svg>
+            </a>
+          </div>
+          <div>
+            <h3 id="stepsTitle">Actions</h3>
+            <p class="notes" id="stepsHelp">
+              Choose an action to see where Orbit sent it.
+            </p>
+            <ol id="steps" aria-labelledby="stepsTitle"></ol>
+          </div>
+        </div>
+      </article>
+      <aside aria-labelledby="indexHeading">
+        <div class="row">
+          <h2 id="indexHeading">Recordings</h2>
+          <span id="size"></span>
+        </div>
+        <div
+          class="filter"
+          role="group"
+          aria-label="Filter by recording source"
+        >
+          <button data-show="all" aria-pressed="true">All</button>
+          <button data-show="public" aria-pressed="false">Public sites</button>
+          <button data-show="local" aria-pressed="false">Local fixtures</button>
+        </div>
+        <ol id="list"></ol>
+        <div class="shortcuts">
+          <span>
+            <kbd>[</kbd>
+            <kbd>]</kbd>
+          </span>
+          Switch recording
+          <kbd>Space</kbd>
+          Play or pause
+        </div>
+      </aside>
+    </main>
+    <script type="application/json" id="trials">
+      {{TRIALS}}
+    </script>
+    <script>
+      "use strict";
+      const $ = (id) => document.getElementById(id);
+      const data = JSON.parse($("trials").textContent);
+      const files = Object.keys(data);
+      const clip = $("clip");
+      const filters = [...document.querySelectorAll("[data-show]")];
+      const entries = new Map();
+      const formats = {
+        click: "Click",
+        type: "Type",
+        press: "Press",
+        select: "Select",
+        read: "Read",
+      };
+      const summaries = {
+        "01-gutenberg-search.mp4":
+          "The results page opened for “Treasure Island”.",
+        "02-todo.mp4": "Both tasks were added in order and stayed active.",
+        "03-selenium-form.mp4":
+          "Orbit filled the search field and selected “Two”. The form stayed open without submission.",
+        "04-travel-catalogue.mp4":
+          "Orbit followed the Travel category to the product page for “See America”.",
+        "05-2048-voice.mp4":
+          "The test harness chose 12 legal moves and checked the board after each one. Whisper recognized the generated speech. Orbit sent the matching arrow keys.",
+        "06-flight-game.mp4":
+          "Orbit flew all four legs of Beacon Drift and met the landing fuel requirement.",
+        "07-archive.mp4":
+          "Orbit filed “Awake” under Interviews on the Teal rack and added the tag “Murmur”.",
+        "08-proof.mp4":
+          "Orbit inspected Harrier, chose the recommended Canvas paper and saved the proof.",
+        "09-workshops.mp4":
+          "Orbit shortlisted Textiles and Basketry while keeping the earlier choices.",
+        "10-rehearsal.mp4":
+          "Orbit moved Peregrine to Copper, the smallest available studio that fit the cast.",
+        "11-shelf-unconfirmed.mp4":
+          "Orbit opened the Adventure category, then stopped because it could not verify the navigation. Clip 13 shows the successful retest.",
+        "12-documentation.mp4":
+          "Orbit followed two documentation links to the first chapter. A fresh read verified the selected language as English.",
+        "13-shelf-verified.mp4":
+          "Orbit opened the Adventure category, typed Treasure Island without submitting it and checked the sort order. The page showed Popularity.",
+        "14-private-reaction.mp4":
+          "Both seats matched all ten cues. Direct input won 10–0. The median response took 46 ms for direct input and 951 ms for speech, including the phrase.",
+        "15-arrow-hero.mp4":
+          "Orbit delivered ten verified keys and the public game showed 51 points. Repeated prompts can score multiple points without another press.",
+      };
+      const count = files.filter((key) => data[key].passed).length;
+      $("passCount").textContent = count + " verified";
+      $("unknownCount").textContent = files.length - count + " unconfirmed";
+      const clock = (t) =>
+        Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0");
+      const source = (trial) =>
+        trial.fixture ? "Local fixture" : trial.site.replace(/^www\./, "");
+      const selectedHash = () =>
+        files.find((key) => "#" + key.slice(0, -4) === location.hash);
+      let active,
+        visible = files,
+        speed = 1;
+      function icon(node, glyph, caption) {
+        node.querySelector("use").setAttribute("href", "#" + glyph);
+        if (caption) {
+          node.title = caption;
+          node.setAttribute("aria-label", caption);
+        }
+      }
+      function selectButton(element, on, role) {
+        if (on) element.setAttribute("aria-current", role);
+        else element.removeAttribute("aria-current");
+      }
+      function revealPlayer() {
+        const box = $("player").getBoundingClientRect();
+        if (
+          !document.fullscreenElement &&
+          (box.top < 0 || box.bottom > innerHeight)
+        ) {
+          $("player").scrollIntoView({ block: "nearest" });
+        }
+      }
+      function navigate(offset) {
+        const key = visible[visible.indexOf(active) + offset];
+        if (key) {
+          select(key);
+          revealPlayer();
+        }
+      }
+      function intoList(element) {
+        const list = $("list");
+        const r = element.getBoundingClientRect(),
+          area = list.getBoundingClientRect();
+        if (r.top < area.top) list.scrollTop -= area.top - r.top;
+        else if (r.bottom > area.bottom)
+          list.scrollTop += r.bottom - area.bottom;
+      }
+      function syncList() {
+        entries.forEach((item, key) => {
+          item.closest("li").hidden = !visible.includes(key);
+          selectButton(item, key === active, "true");
+        });
+        $("size").textContent =
+          visible.length +
+          (visible.length === files.length ? " clips" : " of " + files.length);
+        $("previous").disabled = visible.indexOf(active) <= 0;
+        $("next").disabled = visible.indexOf(active) === visible.length - 1;
+        if (active) intoList(entries.get(active));
+      }
+      function filter(kind) {
+        visible = files.filter(
+          (key) => kind === "all" || data[key].fixture === (kind === "local"),
+        );
+        filters.forEach((item) =>
+          item.setAttribute("aria-pressed", String(item.dataset.show === kind)),
+        );
+        if (visible.length && !visible.includes(active)) select(visible[0]);
+        else syncList();
+      }
+      for (const item of filters) {
+        const kind = item.dataset.show;
+        item.disabled =
+          kind !== "all" &&
+          !files.some((key) => data[key].fixture === (kind === "local"));
+        item.onclick = () => filter(kind);
+      }
+      files.forEach((key, i) => {
+        const trial = data[key];
+        const li = document.createElement("li"),
+          b = document.createElement("button");
+        b.className = "entry " + (trial.passed ? "good" : "bad");
+        b.innerHTML =
+          '<span class="number"></span><span><strong></strong><small></small></span>' +
+          '<span class="length"><svg aria-hidden="true"><use/></svg><span></span></span>';
+        b.querySelector(".number").textContent = String(i + 1).padStart(2, "0");
+        b.querySelector("strong").textContent = trial.title;
+        b.querySelector("small").textContent =
+          source(trial) + (trial.passed ? "" : " · Unconfirmed");
+        b.querySelector(".length span").textContent = clock(
+          Math.round(trial.duration),
+        );
+        icon(b, trial.passed ? "verified" : "unknown");
+        b.setAttribute(
+          "aria-label",
+          [
+            trial.title,
+            source(trial),
+            trial.passed ? "Verified" : "Unconfirmed",
+            clock(Math.round(trial.duration)),
+          ].join(", "),
+        );
+        b.onclick = () => {
+          select(key);
+          if (matchMedia("(max-width:840px)").matches) {
+            $("play").focus({ preventScroll: true });
+            window.scrollTo(0, 0);
+          } else revealPlayer();
+        };
+        li.append(b);
+        $("list").append(li);
+        entries.set(key, b);
+      });
+      $("list").onkeydown = (event) => {
+        const previous = visible.indexOf(active);
+        const desired = {
+          ArrowUp: previous - 1,
+          ArrowDown: previous + 1,
+          Home: 0,
+          End: visible.length - 1,
+        }[event.key];
+        if (desired === undefined) return;
+        event.preventDefault();
+        const key = visible[Math.max(0, Math.min(visible.length - 1, desired))];
+        select(key);
+        entries.get(key).focus();
+      };
+      function stepText(step, voice) {
+        let action = formats[step.verb] || step.verb;
+        if (voice && step.verb === "press")
+          return "“" + step.label + "” → " + step.value;
+        if (!step.value) return action + " · " + step.label;
+        if (step.verb === "press") return action + " " + step.value;
+        return action + " “" + step.value + "” · " + step.label;
+      }
+      function select(key) {
+        if (key === active) return;
+        active = key;
+        if (!visible.includes(key)) filter("all");
+        const t = data[key];
+        if (selectedHash() !== key) {
+          const fragment = "#" + key.slice(0, -4);
+          try {
+            history.replaceState(null, "", fragment);
+          } catch {
+            location.hash = fragment;
+          }
+        }
+        $("title").textContent = t.title;
+        document.title = t.title + " · Orbit";
+        $("context").textContent =
+          (t.fixture ? "Local fixture" : "Public site · " + source(t)) +
+          "  /  " +
+          t.model;
+        $("goal").textContent = t.goal;
+        $("method").textContent =
+          key === "14-private-reaction.mp4"
+            ? "Two isolated Orbit sessions followed their own visible cues. A test controller spoke to A through local Whisper and entered directions directly on B. The private server scored the match. No human opponents or planner calls."
+            : key === "15-arrow-hero.mp4"
+              ? "The local test driver read the moving arrows in recorded browser frames. Orbit checked each direction on the live site. Site recording was turned off and uploads were blocked. No planner calls."
+              : t.voice
+                ? "macOS generated the spoken commands. Whisper recognized them locally and Orbit converted each transcript into a key press."
+                : "The model received filtered text only. The test harness approved the permitted actions and checked the result.";
+        $("verdict").className = "verdict " + (t.passed ? "good" : "bad");
+        $("verdict").querySelector("span").textContent = t.passed
+          ? "Verified"
+          : "Unconfirmed";
+        icon($("verdict"), t.passed ? "verified" : "unknown");
+        $("outcome").textContent =
+          (t.passed || key === "11-shelf-unconfirmed.mp4") && summaries[key]
+            ? summaries[key]
+            : t.passed
+              ? "The harness verified the final state."
+              : "The requested result could not be verified.";
+        $("stepsTitle").textContent = "Dispatched actions · " + t.steps.length;
+        $("stepsHelp").textContent = t.steps.length
+          ? "Choose an action to jump to its dispatch frame."
+          : "No actions were dispatched.";
+        $("steps").replaceChildren();
+        for (const step of t.steps) {
+          const li = document.createElement("li"),
+            b = document.createElement("button");
+          b.className = "step";
+          b.innerHTML = "<span></span><span></span>";
+          b.firstChild.textContent =
+            clock(step.at) + "." + Math.floor((step.at % 1) * 10 + 0.00001);
+          b.lastChild.textContent = stepText(step, t.voice);
+          b.disabled = step.at >= 180;
+          b.onclick = () => {
+            // Display the first frame at or after the dispatch, even between ticks.
+            seek((Math.ceil(step.at * 12) + 0.05) / 12);
+            revealPlayer();
+          };
+          li.append(b);
+          $("steps").append(li);
+        }
+        clip.pause();
+        $("file").href = key;
+        $("fault").hidden = true;
+        $("audio").hidden = !t.voice;
+        clip.setAttribute("aria-label", t.title);
+        clip.src = key;
+        clip.playbackRate = speed;
+        updatePlayer();
+        syncList();
+      }
+      function updatePlayer() {
+        icon(
+          $("play"),
+          clip.paused ? "playIcon" : "pauseIcon",
+          clip.paused ? "Play" : "Pause",
+        );
+        icon(
+          $("audio"),
+          clip.muted ? "audioOff" : "audioOn",
+          clip.muted ? "Unmute" : "Mute",
+        );
+        icon(
+          $("full"),
+          document.fullscreenElement ? "small" : "large",
+          document.fullscreenElement ? "Exit full screen" : "Full screen",
+        );
+        $("speed").textContent = speed + "×";
+        $("speed").setAttribute(
+          "aria-label",
+          "Playback speed " + speed + "×. Change speed",
+        );
+        const length = clip.duration || data[active].duration;
+        $("seek").max = length;
+        $("seek").value = clip.currentTime;
+        $("time").textContent =
+          clock(clip.currentTime) + " / " + clock(Math.round(length));
+        $("seek").setAttribute("aria-valuetext", $("time").textContent);
+        const latest =
+          data[active].steps.filter((item) => item.at <= clip.currentTime)
+            .length - 1;
+        [...$("steps").children].forEach((row, i) =>
+          selectButton(row.firstChild, latest === i, "step"),
+        );
+      }
+      function seek(time) {
+        if (clip.readyState)
+          clip.currentTime = Math.min(clip.duration, Math.max(0, time));
+        updatePlayer();
+      }
+      function toggle() {
+        if (!clip.paused) clip.pause();
+        else
+          clip.play().catch((error) => {
+            if (error.name !== "AbortError") $("fault").hidden = false;
+          });
+      }
+      $("play").onclick = clip.onclick = toggle;
+      $("seek").oninput = () => seek(Number($("seek").value));
+      $("audio").onclick = () => {
+        clip.muted = !clip.muted;
+      };
+      $("speed").onclick = () => {
+        const rates = [0.5, 1, 1.5, 2];
+        speed = rates[(rates.indexOf(speed) + 1) % rates.length];
+        clip.playbackRate = speed;
+        updatePlayer();
+      };
+      $("full").hidden =
+        !document.fullscreenEnabled && !clip.webkitEnterFullscreen;
+      $("full").onclick = async () => {
+        if (document.fullscreenElement) await document.exitFullscreen();
+        else if (document.fullscreenEnabled)
+          await $("player").requestFullscreen();
+        else clip.webkitEnterFullscreen();
+      };
+      $("previous").onclick = () => navigate(-1);
+      $("next").onclick = () => navigate(1);
+      $("jump").onclick = () => entries.get(active).focus();
+      document.addEventListener("fullscreenchange", updatePlayer);
+      window.addEventListener("hashchange", () => {
+        if (selectedHash()) select(selectedHash());
+      });
+      for (const event of [
+        "pause",
+        "play",
+        "loadedmetadata",
+        "timeupdate",
+        "volumechange",
+        "ended",
+      ])
+        clip.addEventListener(event, updatePlayer);
+      clip.onerror = () => {
+        $("fault").hidden = false;
+      };
+      document.addEventListener("keydown", (event) => {
+        if (
+          event.altKey ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.defaultPrevented
+        )
+          return;
+        if (event.key === "[" || event.key === "]")
+          navigate(event.key === "]" ? 1 : -1);
+        else if (event.target.matches("input,button,a")) return;
+        else if (event.code === "Space") toggle();
+        else if (event.key === "ArrowLeft" || event.key === "ArrowRight")
+          seek(clip.currentTime + (event.key === "ArrowLeft" ? -5 : 5));
+        else return;
+        event.preventDefault();
+      });
+      select(
+        selectedHash() ||
+          (data["05-2048-voice.mp4"] ? "05-2048-voice.mp4" : files[0]),
+      );
+    </script>
+  </body>
+</html>
