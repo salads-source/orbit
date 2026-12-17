@@ -142,6 +142,8 @@ An action can be verified and the larger goal still be incomplete. A model calli
 
 Request each capability separately in **Settings → Permissions**. Grant access only to the intended copy of Orbit. If macOS requires a restart, quit and reopen the app before testing. Use **Refresh access** to check status.
 
+If an old copy such as **Orbit 2** appears in System Settings, choose **Reveal this app** in Orbit. Finder selects the running bundle. In **System Settings → Privacy & Security → Accessibility**, use the add button to select the same bundle if necessary. Reopen it and confirm **Allowed** in Orbit. A matching display name alone cannot identify the running build. Approving a Keychain prompt for a provider is separate from granting access to Mac controls.
+
 | Permission | Used for |
 | --- | --- |
 | Accessibility | Read the selected application's controls and use supported, individually approved actions. |
