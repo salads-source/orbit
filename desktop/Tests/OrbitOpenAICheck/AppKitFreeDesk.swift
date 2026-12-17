@@ -20,7 +20,9 @@
         private var controls = [NSControl]()
         private var roles = [String]()
         private var branch = "", priority = "", transport = ""
+        private var firstSaved: Draft?
         private var saved: Draft?
+        private(set) var saveCount = 0
         private var lastButton: NSButton?
         private var presses = 0
         private(set) var writes = [Action.Verb]()
@@ -31,17 +33,24 @@
                 code: code.stringValue, copies: copies.stringValue, destination: desk.stringValue)
         }
 
+        // These checks are read only by the grader and recording summary. No
+        // answer, correctness flag or hint is shown to the planner.
+        var firstSaveCorrect: Bool? { firstSaved.map(inventory.matches) }
+        var finalSaveCorrect: Bool? { saved.map(inventory.matches) }
+
         var grade: String {
             let result = inventory.grade(saved ?? Draft())
+            let first = firstSaveCorrect.map(String.init) ?? "na"
+            let final = finalSaveCorrect.map(String.init) ?? "na"
             return "saved=\(saved != nil) current=\(saved == draft) item=\(result.item) "
-                + "amount=\(result.amount) delivery=\(result.delivery)"
+                + "amount=\(result.amount) delivery=\(result.delivery) saves=\(saveCount) "
+                + "first_save_correct=\(first) final_save_correct=\(final)"
         }
         var correct: Bool {
             guard let saved, saved == draft, notice.stringValue == confirmation(saved) else {
                 return false
             }
-            let result = inventory.grade(saved)
-            return result.item && result.amount && result.delivery
+            return inventory.matches(saved)
         }
 
         override init() {
@@ -104,8 +113,11 @@
             case "priority": priority = sender.title
             case "transport": transport = sender.title
             case "save":
-                saved = draft
-                notice.stringValue = confirmation(draft)
+                let snapshot = draft
+                if firstSaved == nil { firstSaved = snapshot }
+                saved = snapshot
+                saveCount += 1
+                notice.stringValue = confirmation(snapshot)
             case "clear":
                 code.stringValue = ""
                 copies.stringValue = ""

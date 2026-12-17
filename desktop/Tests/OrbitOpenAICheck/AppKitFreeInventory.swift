@@ -1,7 +1,7 @@
 #if DEBUG && ORBIT_OFFICE_TRIAL && ORBIT_PUBLIC_DAY
     /// Synthetic records for an isolated library inventory. Each branch has
     /// two eligible items, a held one, and an item in an unrelated section.
-    /// Both distractors beat the requested extreme if a condition is ignored.
+    /// Shortages, eligibility and the requested ordering are independent.
     struct AppKitFreeInventory {
         struct Book {
             let code, section: String
@@ -22,40 +22,50 @@
             var destination = ""
         }
 
-        let branches = Array(["Elm", "Hill", "Grove", "Oak", "Vale", "Bay"].shuffled().prefix(3))
-        let priorities = ["Routine", "Urgent"].shuffled()
-        let transports = ["Cart", "Courier"].shuffled()
+        let branches, priorities, transports: [String]
         let branch, section, priority, transport, destination: String
-        let largest = Bool.random()
+        let largest: Bool
         let records: [String: [Book]]
 
         init() {
-            let sections = ["History", "Arts", "Science", "Travel", "Poetry", "Nature"].shuffled()
+            var random = SystemRandomNumberGenerator()
+            self.init(using: &random)
+        }
+
+        init(using random: inout some RandomNumberGenerator) {
+            branches = Array(
+                ["Elm", "Hill", "Grove", "Oak", "Vale", "Bay"].shuffled(using: &random).prefix(3))
+            priorities = ["Routine", "Urgent"].shuffled(using: &random)
+            transports = ["Cart", "Courier"].shuffled(using: &random)
+            let sections = ["History", "Arts", "Science", "Travel", "Poetry", "Nature"].shuffled(
+                using: &random)
             section = sections[0]
-            branch = branches[Int.random(in: branches.indices)]
-            priority = priorities[Int.random(in: priorities.indices)]
-            transport = transports[Int.random(in: transports.indices)]
-            destination = ["Maple", "Willow", "Harbor", "East", "Sunset", "Park"].shuffled()[0]
-            let codes = (11...98).shuffled()
-            let biggest = largest
+            branch = branches[Int.random(in: branches.indices, using: &random)]
+            priority = priorities[Int.random(in: priorities.indices, using: &random)]
+            transport = transports[Int.random(in: transports.indices, using: &random)]
+            destination =
+                ["Maple", "Willow", "Harbor", "East", "Sunset", "Park"].shuffled(
+                    using: &random)[0]
+            let codes = (11...98).shuffled(using: &random)
             var inventory = [String: [Book]]()
             for (index, name) in branches.enumerated() {
-                let gaps = (1...14).shuffled().prefix(4).sorted()
-                let distractors = biggest ? [gaps[2], gaps[3]] : [gaps[0], gaps[1]]
-                let eligible = biggest ? [gaps[0], gaps[1]] : [gaps[2], gaps[3]]
-                let rows = (eligible + distractors).enumerated().map { row, gap in
-                    let stock = Int.random(in: 2...16)
+                // Assign gaps without sorting. Sorting by eligibility would let
+                // a fixed rank win without examining either exclusion.
+                let gaps = (1...14).shuffled(using: &random).prefix(4)
+                let rows = gaps.enumerated().map { row, gap in
+                    let stock = Int.random(in: 2...16, using: &random)
                     // Keep synthetic catalogue identifiers distinct from
                     // financial text such as an IBAN country and check digits.
-                    let prefix = ["Book-", "Read-", "Shelf-", "Text-"].shuffled()[0]
+                    let prefix = ["Book-", "Read-", "Shelf-", "Text-"].shuffled(using: &random)[0]
                     return Book(
                         code: prefix + String(codes[index * 4 + row]),
                         section: row == 3 ? sections[1] : sections[0],
                         stock: stock, target: stock + gap, held: row == 2)
                 }
-                inventory[name] = rows.shuffled()
+                inventory[name] = rows.shuffled(using: &random)
             }
             records = inventory
+            largest = Bool.random(using: &random)
         }
 
         var goal: String {
@@ -81,6 +91,11 @@
                 largest ? item.shortage >= $0.shortage : item.shortage <= $0.shortage
             }
             return (selected, saved.copies == String(item.shortage), delivery)
+        }
+
+        func matches(_ saved: Draft) -> Bool {
+            let result = grade(saved)
+            return result.item && result.amount && result.delivery
         }
 
         /// Mock only. It cannot reason over an inventory, so rehearse each

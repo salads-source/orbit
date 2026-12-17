@@ -136,6 +136,18 @@
             try snapshot()
         }
 
+        private var saveSummary: String {
+            guard let first = fixture.firstSaveCorrect, let final = fixture.finalSaveCorrect else {
+                return "No draft was saved."
+            }
+            if fixture.saveCount == 1 {
+                return first ? "The only save matched the request." : "The only save was incorrect."
+            }
+            let initial = first ? "The first save matched." : "The first save was incorrect."
+            let last = final ? "The final save matched." : "The final save was incorrect."
+            return "The draft was saved \(fixture.saveCount) times. \(initial) \(last)"
+        }
+
         private func evidence(_ passed: Bool, attempts: TrialAttribution) -> [String: String] {
             let decision: String
             if live {
@@ -152,15 +164,13 @@
             if passed {
                 result =
                     "The saved branch, eligible title, exact shortage, priority, transport and receiving desk all matched the request."
-            } else if fixture.correct {
-                result = "The saved values matched, but the run did not pass all verification checks."
             } else {
-                result = "The run ended without verifying a matching saved draft."
+                result = "The run ended before all verification checks passed."
             }
             return [
                 "kind": live ? (attempts.ordered > 0 ? "restricted" : "model") : "script",
                 "decision": decision, "limits": limits,
-                "result": result,
+                "result": saveSummary + " " + result,
             ]
         }
 

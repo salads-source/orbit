@@ -68,7 +68,10 @@
 
         func run() async throws {
             guard taskID == nil, !closed else { throw Failure.target }
-            if !live { try TrialAttribution.checkOffline() }
+            if !live {
+                try TrialAttribution.checkOffline()
+                try AppKitFreeInventoryCheck.run()
+            }
             let root = URL(filePath: "/private/tmp/orbit-inventory-\(UUID().uuidString)")
             try FileManager.default.createDirectory(
                 at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
@@ -112,11 +115,16 @@
                     // Exercise mistakes and a wrong save before the shuffled happy path.
                     try await perform(provider, goal: "Type Wrong into Catalog code.")
                     try await perform(provider, goal: "Click Save local draft.")
-                    guard !desk.correct else { throw Failure.evidence }
+                    guard !desk.correct, desk.saveCount == 1,
+                        desk.firstSaveCorrect == false, desk.finalSaveCorrect == false
+                    else { throw Failure.evidence }
                     try await perform(provider, goal: "Click Clear fields.")
                     for command in desk.rehearsal() {
                         try await perform(provider, goal: command)
                     }
+                    guard desk.saveCount == 2, desk.firstSaveCorrect == false,
+                        desk.finalSaveCorrect == true
+                    else { throw Failure.evidence }
                 }
                 stage = .grade
                 let final = try desk.inspect().view
