@@ -67,6 +67,13 @@ def timing(t: Task, key: str) -> Iterator[None]:
         t.stats[key] = round(t.stats.get(key, 0) + (monotonic() - start) * 1000, 3)
 
 
+def _record_local_completion(t: Task) -> None:
+    """A local result check ended this turn, independently of a planner finish."""
+    t.stats["local_completions"] = t.stats.get("local_completions", 0) + 1
+    if t.stop_from_goal:
+        t.stats["instruction_stops"] = t.stats.get("instruction_stops", 0) + 1
+
+
 class Runner:
     def __init__(
         self,
@@ -381,11 +388,9 @@ class Runner:
         ):
             # The post-action and fresh views must agree. Do not send the
             # result to either model for an avoidable final turn.
-            self.finish(t, frame, "New result text verified locally in two observations.")
-            if t.state == State.COMPLETED or t.awaiting_instruction:
-                t.stats["local_completions"] = 1
-                if t.stop_from_goal:
-                    t.stats["instruction_stops"] = 1
+            self.finish(
+                t, frame, "New result text verified locally in two observations.", local_check=True
+            )
             return
         if t.rechecking:
             # A previously verified step left an explicit local condition unsatisfied.
@@ -393,6 +398,7 @@ class Runner:
             t.stats["completion_rechecks"] = t.stats.get("completion_rechecks", 0) + 1
             if t.last_action and t.verifier.matches(frame):
                 t.rechecking = False
+                _record_local_completion(t)
                 t.move(State.COMPLETED, "Required text is visible in the permitted view.")
             else:
                 t.move(
@@ -566,6 +572,7 @@ class Runner:
                     t,
                     latest,
                     "Required text appeared after the verified action and is still visible.",
+                    local_check=True,
                 )
                 return
             if (
@@ -719,7 +726,14 @@ class Runner:
         )
 
     @staticmethod
-    def finish(t: Task, current: Frame, summary: str, *, answer: str | None = None) -> None:
+    def finish(
+        t: Task,
+        current: Frame,
+        summary: str,
+        *,
+        answer: str | None = None,
+        local_check: bool = False,
+    ) -> None:
         outcome = t.verifier.completion(current, t.last_verified, t.last_action)
         if (
             outcome == "VERIFIED"
@@ -785,11 +799,15 @@ class Runner:
             t.ready_topic = Topic.after_answer(t, current) if answer else None
             t.rechecking = False
             t.needs_instruction = t.awaiting_instruction = True
+            if local_check:
+                _record_local_completion(t)
             t.move(
                 State.WAITING_FOR_USER,
                 "Ready for your next instruction" if t.open_only else summary,
             )
         elif outcome == "VERIFIED":
+            if local_check:
+                _record_local_completion(t)
             t.move(State.COMPLETED, summary)
         else:
             t.stats["unverified_completions"] = t.stats.get("unverified_completions", 0) + 1

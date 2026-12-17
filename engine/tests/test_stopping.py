@@ -7,6 +7,7 @@ from test_loop import until
 from orbit.agent.state import State
 from orbit.agent.task import Task
 from orbit.configuration.run import Run
+from orbit.contracts import Element, RawView
 from orbit.planner.stopping import stopping_text
 
 
@@ -64,6 +65,7 @@ async def test_stopping_condition_needs_proof_and_never_opens_permission(pool, e
     await until(task, State.WAITING_FOR_USER if explicit else State.COMPLETED)
     assert task.backend.writes == 1
     assert task.stats.get("instruction_stops", 0) == int(not explicit)
+    assert task.snapshot()["metrics"].get("local_completions", 0) == int(not explicit)
     assert list(task.history) == ["click · VERIFIED"]
 
 
@@ -81,3 +83,41 @@ async def test_existing_stop_marker_prevents_first_click_and_resets_on_followup(
     assert "already visible" in task.summary
     task.set_response_mode("Show the next record")
     assert not task.stop_from_goal and not task.verifier.matches(task.buffer.recent[-1])
+
+
+async def test_ready_turns_record_one_local_stop_each(pool):
+    site = "https://sample.invalid"
+
+    class Pages(Counter):
+        async def observe(self) -> RawView:
+            view = await super().observe()
+            if self.writes == 2:
+                view.elements.append(Element(id="complete", role="status", text="Archived"))
+            return view.model_copy(update={"target": "web", "origin": site, "source": "playwright"})
+
+    task = Task(
+        Run(
+            goal="Click Save until you see Done",
+            target="web",
+            url=site,
+            mode="autonomous",
+            keep_ready=True,
+        ),
+        pool.changed,
+        Repeater(),
+    )
+    page = Pages()
+    task.backend = page
+    pool.submit(task)
+    for turn in (1, 2):
+        if turn == 2:
+            task.prepare_turn("Click Save until you see Archived")
+            pool.resume(task)
+        await until(task, State.WAITING_FOR_USER)
+        assert task.proposal and not task.awaiting_instruction
+        pool.approve(task, task.proposal.nonce, True)
+        await until(task, State.WAITING_FOR_USER)
+        assert task.awaiting_instruction and task.proposal is None
+        metrics = task.snapshot()["metrics"]
+        assert metrics["local_completions"] == metrics["instruction_stops"] == turn
+        assert len(task.decisions) == page.writes == turn

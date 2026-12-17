@@ -214,10 +214,12 @@ async def test_resume_on_delayed_condition_only_rechecks_without_second_dispatch
     pool.resume(t)
     await until(t, State.WAITING_FOR_USER)
     assert t.proposal is None and t.steps == 1
+    assert not t.stats.get("local_completions")
     t.backend.ready = True
     pool.resume(t)
     await until(t, State.COMPLETED)
     assert t.stats["completion_rechecks"] == 2
+    assert t.snapshot()["metrics"]["local_completions"] == 1
     assert t.steps == 1 and t.backend.writes == 1 and len(t.history) == 1
     assert not t.snapshot()["rechecking"]
 

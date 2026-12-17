@@ -99,6 +99,7 @@ async def test_same_verified_effect_never_triggers_second_click(pool, postcondit
     await until(t, expected)
     assert t.stats["duplicates_blocked"] == 1
     assert t.backend.writes == 1 and list(t.history) == ["click · VERIFIED"]
+    assert t.snapshot()["metrics"].get("local_completions", 0) == int(expected == State.COMPLETED)
     assert not t.proposal
     if expected == State.WAITING_FOR_USER:
         assert "Blocked a repeat" in t.summary
@@ -151,6 +152,13 @@ async def test_completion_evidence_must_survive_model_latency(
     expected = State.WAITING_FOR_USER if change_while_planning else State.COMPLETED
     await until(t, expected)
     assert not t.proposal and backend.writes == 1
+    # A proposed wait or repeat was never dispatched. When the condition
+    # survived, Orbit decided to finish instead of following that proposal.
+    assert [item["verb"] for item in t.decisions] == ["click"]
+    assert t.snapshot()["metrics"].get("local_completions", 0) == int(
+        not change_while_planning and next_verb != "finish"
+    )
+    assert not t.stats.get("instruction_stops")
     assert ("Done" in str(t.snapshot()["preview"])) == (not change_while_planning)
     if change_while_planning:
         assert "unverified" in t.summary
