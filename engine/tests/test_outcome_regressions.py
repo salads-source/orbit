@@ -13,7 +13,9 @@ from orbit.agent.task import Task
 from orbit.configuration.run import Run
 from orbit.contracts import Action, Element, RawView, Rect, Target, Verb
 from orbit.execution.permission import Denied, PermissionEvaluator
+from orbit.execution.requirements import RequiredEffects
 from orbit.execution.verification import ActionVerifier, includes_text
+from orbit.planner.local import ViewIntent, view_intent
 from orbit.planner.progress import Progress
 from orbit.privacy import Policy, PrivacyFilter
 from orbit.providers import MockProvider
@@ -53,6 +55,186 @@ class PrematureFinish(MockProvider):
             value={"type": "Blue", "finish": "Saved successfully"}.get(verb),
             expected_result="Check the current state.",
         )
+
+
+@pytest.mark.parametrize(
+    "goal",
+    [
+        "Save the document.",
+        "Select the Blue row.",
+        "Could you please set the title to Spruce?",
+        'Type "Spruce" into Title, then click Save.',
+        "Please toggle the first switch.",
+        "Rename the folder to ‘This or That’.",
+        "Publish the new schedule.",
+        "Read the panel, then save the document.",
+        "Check the form and click Save.",
+        "Read the first message and archive it.",
+        "Read the title. Then toggle the switch.",
+    ],
+)
+async def test_verified_read_is_not_evidence_of_a_requested_change(pool: Pool, goal: str) -> None:
+    class NativePanel(Fixture):
+        async def observe(self) -> RawView:
+            view = await super().observe()
+            return view.model_copy(
+                update={
+                    "source": "accessibility",
+                    "elements": [
+                        Element(id="row", role="AXRow", text="Blue"),
+                        Element(id="title", role="AXTextField", text="Title: Old"),
+                        Element(id="save", role="AXButton", text="Save"),
+                    ],
+                }
+            )
+
+    task = Task(
+        Run(goal=goal, mode="background", target="native:fixture"),
+        pool.changed,
+        PrematureFinish("read"),
+    )
+    backend = NativePanel()
+    task.backend = backend
+    pool.submit(task)
+    await stopped(task)
+    assert task.state == State.WAITING_FOR_USER
+    assert task.needs_instruction and not task.awaiting_instruction and not task.rechecking
+    assert list(task.history)[0].startswith("read · VERIFIED") and not backend.writes
+    assert "No verified" in task.summary and "Saved successfully" not in task.summary
+
+
+@pytest.mark.parametrize("verb", ["read", "extract", "scroll", "focus_window", "navigate"])
+def test_observation_and_navigation_do_not_satisfy_an_edit(verb: Verb) -> None:
+    effects = RequiredEffects()
+    goal = "Save the changes."
+    action = Action(
+        action=verb,
+        observation_id="sample",
+        expected_result="A new view",
+        value={"scroll": "up", "navigate": "https://example.invalid/"}.get(verb),
+    )
+    effects.verified(goal, action, snapshot("Save"))
+    assert effects.missing(goal) == "change"
+    effects.verified(goal, click(0), snapshot("Save"))
+    assert effects.missing(goal) is None
+    assert effects.missing("Save another copy") == "change"
+    effects.clear()
+    assert effects.missing(goal) == "change"
+
+
+@pytest.mark.parametrize(
+    "goal",
+    [
+        "Which row should I select?",
+        "How do I save the document?",
+        "Explain how to enable the sidebar.",
+        "Save the page only if the title has changed.",
+        "Select the first or second choice.",
+        "Read the title without changing anything.",
+        "Tell me what ‘Submit the form’ means.",
+    ],
+)
+def test_questions_and_conditional_instructions_do_not_imply_a_change(goal: str) -> None:
+    assert RequiredEffects().missing(goal) is None
+
+
+@pytest.mark.parametrize(
+    "goal",
+    [
+        "Read and explain the archive button.",
+        "Read the inbox and archive folders.",
+        "Read the title. Do not toggle the switch.",
+        "Read how to export and archive it.",
+        "Read the label “Review and archive it”.",
+        "Read the entry and describe whether I should toggle the flag.",
+        "Read the message and archive it if helpful.",
+        "Read the message or archive it.",
+    ],
+)
+def test_reading_control_names_never_enables_writes(goal: str) -> None:
+    assert view_intent(goal) in {ViewIntent.READ, ViewIntent.ANSWER}
+
+
+@pytest.mark.parametrize(
+    "goal",
+    [
+        "Read the oldest entry and archive it.",
+        "Please read both notes, then archive them!",
+        "Could you read the selected title and then toggle the lock.",
+    ],
+)
+def test_sequence_requires_planning_but_no_inferred_grant(goal: str) -> None:
+    assert view_intent(goal) == ViewIntent.PLAN
+    assert view_intent(goal, read_only=True) == ViewIntent.READ
+    assert RequiredEffects().missing(goal) == "change"
+
+
+async def test_read_then_archive_requires_exact_review_and_fresh_input(pool: Pool) -> None:
+    class Inbox(Fixture):
+        async def observe(self) -> RawView:
+            view = await super().observe()
+            view.elements[:] = [
+                Element(id="subject", role="text", text="Desk update"),
+                Element(id="file", role="button", text="Restore" if self.writes else "Archive"),
+            ]
+            return view
+
+    class Reader(MockProvider):
+        async def plan(self, goal: str, observation: dict[str, Any], history: list[str]) -> Action:
+            verb: Verb = "read" if not history else "click" if len(history) == 1 else "finish"
+            return Action(
+                action=verb,
+                observation_id=observation["observation_id"],
+                target=Target(type="element", id="file") if verb == "click" else None,
+                expected_result="Review the state of the message.",
+            )
+
+    task = Task(
+        Run(
+            goal="Read the current message and archive it.",
+            mode="background",
+            target="native:fixture",
+        ),
+        pool.changed,
+        Reader(),
+    )
+    backend = Inbox()
+    task.backend = backend
+    pool.submit(task)
+    await stopped(task)
+    assert task.proposal and task.proposal.action.target == Target(type="element", id="file")
+    assert "Archive" in task.proposal.description and backend.writes == 0
+    assert task.history[-1].startswith("read · VERIFIED")
+    pool.approve(task, task.proposal.nonce, True)
+    await stopped(task)
+    assert task.state == State.COMPLETED and backend.writes == 1
+    assert task.history[-1] == "click · VERIFIED"
+
+
+def test_literal_action_words_are_data_and_quoted_steps_remain_ordered() -> None:
+    goal = 'Type "Spring, then click Delete" into Title, then click “Save draft”.'
+    view = snapshot("Title: Old", "Delete", "Save draft")
+    view.view["elements"][0]["role"] = "AXTextField"
+    effects = RequiredEffects()
+    typed = Action(
+        action="type",
+        observation_id="sample",
+        target=Target(type="element", id="local-0"),
+        value="Spring",
+        expected_result="A new title",
+    )
+    effects.verified(goal, click(2), view)
+    effects.verified(goal, typed, view)
+    assert effects.missing(goal) == "type"
+    actual = typed.model_copy(update={"value": "Spring, then click Delete"})
+    effects.verified(goal, actual, view, result_appeared=True)
+    assert effects.missing(goal) == "click"
+    # Completion-only evidence cannot authorize bypassing an earlier stop.
+    assert effects.detour(goal, click(2), view)
+    effects.verified(goal, click(1), view)
+    assert effects.missing(goal) == "click"
+    effects.verified(goal, click(2), view)
+    assert effects.missing(goal) is None
 
 
 @pytest.mark.parametrize("first", ["read", "type"])

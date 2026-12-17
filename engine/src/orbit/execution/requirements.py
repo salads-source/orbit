@@ -17,9 +17,30 @@ _AMBIGUOUS = re.compile(
     r"maybe|might|could be|optionally|ignore|don['’]t)\b|[\"“”‘’'`]",
     re.I,
 )
+# Only an explicit instruction can require a change. A word inside a
+# question, a quoted label or a passage of prose is not an instruction.
+_REQUEST = r"(?:(?:can|could|would|will) you )?(?:please )?"
+_CHANGE = re.compile(
+    _REQUEST + r"(?:save|select|set|toggle|enable|disable|switch|turn (?:on|off)|update|"
+    r"change|edit|rename|add|append|insert|remove|delete|clear|reset|restore|"
+    r"create|duplicate|move|archive|mark|unmark|attach|upload|download|export|"
+    r"paste|submit|publish|send|install|apply|assign|undo|redo|share|pay|buy|"
+    r"purchase|uncheck|check (?:the )?(?:box|checkbox))\b",
+    re.I,
+)
+_INSPECT = re.compile(
+    _REQUEST + r"(?:read|check|inspect|review|find|locate|look at|look for|scan)\b", re.I
+)
+_GUIDANCE = re.compile(r"\b(?:how|why|whether|which|explain|describe|instructions?)\b", re.I)
+_INPUT = frozenset({"click", "double_click", "type", "select", "press", "drag"})
+_QUOTED = re.compile(r"""(?:"[^"\n]+"|“[^“”\n]+”|'[^'\n]+'|‘[^‘’\n]+’)""")
+_OPERAND = re.compile(
+    r"\b(type|enter|click|with)\s+(" + _QUOTED.pattern + r")(?=$|[\s,.!?;])", re.I
+)
+_SEPARATOR = r"[,;.]\s*|\s+(?:and|then)\s+"
+_THEN = r"(?:(?:and\s+)?then\s+)?"
 _STEP = re.compile(
-    r"(?:^|[,;.]\s*|\s+(?:and|then)\s+)(?:(?:and\s+)?then\s+)?"
-    r"(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?"
+    r"(?:^|" + _SEPARATOR + r")" + _THEN + r"(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?"
     r"(?P<verb>double[ -]click|click|type|enter|fill|replace|press|scroll|drag)\s+",
     re.I,
 )
@@ -107,9 +128,44 @@ def _key_name(value: str) -> str:
     return "enter" if key == "return" else key
 
 
+def _requires_change(goal: str) -> bool:
+    if len(goal) > 1024:
+        return False
+    directive = " ".join(_QUOTED.sub("…", goal).split())
+    if _AMBIGUOUS.search(directive):
+        return False
+    if _CHANGE.match(directive):
+        return True
+    # An initial verified read can precede a requested change. Never search
+    # arbitrary prose for an imperative or infer intent from a quoted label.
+    if not _INSPECT.match(directive) or _GUIDANCE.search(directive):
+        return False
+    for clause in re.split(r"(?:" + _SEPARATOR + r")" + _THEN, directive, flags=re.I)[1:]:
+        if _CHANGE.match(clause):
+            return True
+        if (step := _STEP.match(clause)) and step["verb"].casefold() not in {"scroll", "enter"}:
+            return True
+    return False
+
+
 def _requirements(goal: str) -> list[_Effect]:
     goal = goal.strip()
-    if len(goal) > 1024 or _AMBIGUOUS.search(goal):
+    if len(goal) > 1024:
+        return []
+    # A directly quoted operand is data. Hide it from the step grammar,
+    # including any commas or action words inside, then compare the exact
+    # original value to the verified receipt. Never store a literal.
+    literals: dict[str, str] = {}
+
+    def quote(match: re.Match[str]) -> str:
+        key = f"_quoted_{match.start()}_"
+        if key in goal.casefold() or not match[2][1:-1].strip():
+            return match[0]  # ambiguous, so the grammar below will abstain
+        literals[key] = match[2][1:-1]
+        return match[1] + " " + key
+
+    goal = _OPERAND.sub(quote, goal)
+    if _AMBIGUOUS.search(goal):
         return []
     steps = list(_STEP.finditer(goal))
     if not 1 <= len(steps) <= 12 or steps[0].start() != 0:
@@ -140,7 +196,7 @@ def _requirements(goal: str) -> list[_Effect]:
                 _Effect(
                     "type",
                     control=label[1].casefold() if label else "",
-                    value=value if re.fullmatch(r"[\w-]+", value) else "",
+                    value=literals.get(value, value) if re.fullmatch(r"[\w-]+", value) else "",
                 )
             )
         elif verb.endswith("click"):
@@ -148,7 +204,7 @@ def _requirements(goal: str) -> list[_Effect]:
             effects.append(
                 _Effect(
                     "click" if verb == "click" else "double_click",
-                    control=label[1].casefold() if label else "",
+                    control=literals.get(label[1], label[1]).casefold() if label else "",
                 )
             )
         elif verb == "scroll":
@@ -172,6 +228,7 @@ class RequiredEffects:
 
     def clear(self) -> None:
         self._position = 0
+        self._changed = False
         self._binding: int | None = None
         self._saw_result = False
         self._chosen: set[int] = set()
@@ -188,6 +245,7 @@ class RequiredEffects:
     ) -> None:
         if (effect := self._next(goal)) and effect.matches(action, before):
             self._position += 1
+        self._changed |= action.action in _INPUT
         # Only a verified click on a unique, named member of the requested
         # control family contributes. Opening a category does not consume it.
         if (bound := counted_selection(goal)) and action.action == "click" and action.target:
@@ -216,10 +274,19 @@ class RequiredEffects:
         This hint can never approve a write or establish task completion.
         """
         effect = self._next(goal)
-        return self._saw_result and not (effect and effect.matches(action, frame, exact=True))
+        # The additional completion checks never relax a stop condition.
+        return self._saw_result and not (
+            effect and not _AMBIGUOUS.search(goal) and effect.matches(action, frame, exact=True)
+        )
 
     def missing(self, goal: str) -> str | None:
         effect = self._next(goal)
         if self._chosen and not self.selection_limit(goal):
             return "selection"
-        return effect.verb if effect else None
+        if effect:
+            return effect.verb
+        # Without literal controls, require an input. This cannot establish
+        # that the intended change succeeded, it can only veto a finish.
+        if not self._changed and _requires_change(goal):
+            return "change"
+        return None

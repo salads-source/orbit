@@ -62,6 +62,18 @@ class ViewIntent(Enum):
 # a new question form must not require changing a second list in the gateway.
 _PREFACE = r"^(?:(?:please|can you|could you|would you|will you)[, ]+)*"
 _READ = re.compile(_PREFACE + r"read\b")
+# “Archive” and “toggle” can also name visible controls. A follow-up
+# imperative has to be explicit to leave the read-only answer path.
+_AFTER_READ = re.compile(
+    r" (?:and|then) (?:please )?(?:archive|toggle) "
+    r"(?:(?:it|them|this|that|these|those)|(?:the|this|that|these|those) "
+    r"[\w-]+(?: [\w-]+){0,5})$"
+)
+_DISCUSSION = re.compile(
+    r"\b(?:how|why|whether|which|what|where|when|explain|describe|instructions?|"
+    r"if|or|unless|no|not|never|without|avoid|instead|except|before|after|ignore|"
+    r"skip|should|would|could|might)\b|[\"“”‘’'`?]"
+)
 _QUESTION = re.compile(
     r"\b(?:summari[sz]e|describe|explain|extract|list|identify|compare|"
     r"what|which|who|whose|when|where|why|how|tell me|give me|"
@@ -122,6 +134,10 @@ def view_intent(goal: str, *, read_only: bool = False) -> ViewIntent:
     """Narrow capabilities for queries. Mixed goals still need separate action evidence."""
     text = normalise(unicodedata.normalize("NFKC", goal).replace("’", "'"))
     if not text or text in SHORTCUTS or text in CONTROLS:
+        return ViewIntent.PLAN
+    if (reading := _READ.match(text)) and _AFTER_READ.search(text):
+        if read_only or _DISCUSSION.search(text, reading.end()):
+            return ViewIntent.ANSWER if _QUESTION.search(text, reading.end()) else ViewIntent.READ
         return ViewIntent.PLAN
     # A verb in an opening-hours question describes a fact. Exclude only
     # that verb so any other requested operation still requires a plan.
