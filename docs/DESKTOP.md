@@ -140,7 +140,9 @@ An action can be verified and the larger goal still be incomplete. A model calli
 
 ## macOS permissions
 
-Request each capability separately in **Settings → Permissions**. Grant access only to the intended copy of Orbit. If macOS requires a restart, quit and reopen the app before testing. Use **Refresh access** to check status.
+In the running app, choose **Settings → Permissions → Refresh access**. If **Accessibility** shows **Allowed**, leave the grant in place. A separate `--accessibility-status` invocation, debug build or test runner checks its own process. A skipped test there does not establish that the running app lacks access.
+
+Request only the capabilities you need. If macOS requires a restart, quit and reopen the app before testing. For typed commands you can leave **Speech recognition** at **Request**. For Apple Speech, allow both **Microphone** and **Speech recognition**.
 
 If an old copy such as **Orbit 2** appears in System Settings, choose **Reveal this app** in Orbit. Finder selects the running bundle. In **System Settings → Privacy & Security → Accessibility**, use the add button to select the same bundle if necessary. Reopen it and confirm **Allowed** in Orbit. A matching display name alone cannot identify the running build. Approving a Keychain prompt for a provider is separate from granting access to Mac controls.
 
@@ -206,6 +208,16 @@ The engine integration test suspends one isolated test interpreter to exercise t
 The [AppKit integration test](../engine/tests/test_appkit.py) opens the actual fixture, reads its three permitted controls, enters a query, presses the button and verifies the displayed answer through the fixture's own [test API](../fixtures/desktop/FixtureAPI.swift). Only a test invocation with `--fixture-api` reads this private pipe. It has no system input privileges, caller-selected application path or access to other windows. A separate check covers the production cross-process Accessibility implementation.
 
 Run the following manual checks on a Mac when you want to verify capabilities gated by system consent.
+
+**Read-only check in the running app.** Open `build/OrbitFixture.app`. In a new command, use the target menu’s **Choose application…** to select OrbitFixture and its **Orbit Fixture** window. In the hand menu, choose **Preview target with offline mock**. In **What Orbit sees**, look for **Search** and **Run search** and confirm the password value is absent. This checks a real window with a local preview. It does not test model planning, typing or clicking. Leave the installed Orbit app running throughout.
+
+**Background check with your own planner.** Build just the fixture with `make fixture-desktop` if needed. Open `build/OrbitFixture.app` and leave its search blank. Start a fresh **Background** command with **Automatic** while this window is in front. For a cloud planner, check the destination and sharing settings first. Requests may incur charges.
+
+- Say or type “Type Mango into Search, then click Run search.” Use a new term for each run. Check that Orbit picked OrbitFixture before approving anything.
+- Once the window is selected, switch to another app before approving the edit and button press. Do not interact with the fixture during the run. If the target becomes uncertain, stop and inspect it.
+- Compare the action history with the result in the fixture. Look for **Results for Mango** and **Button · In background**. The fixture checks only its own app and key-window state when the action fires. **Field** means the text field submitted the search. **In front** and **Focus uncertain** do not verify a background click. A single reading cannot establish who initiated the action or whether focus stayed away for the entire task.
+
+### Additional checks
 
 1. **Cross-process Accessibility.** Run `desktop/scripts/test-fixture.sh` to try a disposable debug build. It leaves your installed app intact and returns 77 when the test build lacks access. To check an installed developer build instead, quit Orbit, run `make build fixture-desktop`, launch `open build/Orbit.app`, request Accessibility in Permissions and grant it to that build in System Settings. Quit Orbit and any existing OrbitFixture process. Run `build/Orbit.app/Contents/MacOS/Orbit --fixture-check` without rebuilding. It should issue **Open OrbitFixture** through Automatic, then address the fixture by name to type “Nebula”, click **Run search**, read “Results for Nebula”, omit the protected value and close the fixture. It refuses to select another bundle or an already running fixture. This harness exists only in debug builds.
 2. **Window capture and takeover.** Run `open build/OrbitFixture.app` and `open build/Orbit.app`. Choose the fixture app in a new command, use the mock, grant Screen Recording and enable filtered images. Preview the selected window. Move it to a second display and repeat the preview. Select Background and enter “Type Nebula in Search”. Approve once, then run “Click Run search”. Confirm the result by reading the window. Try a new action, interact with the assigned app before approving and verify that the task pauses or the stale action is refused.

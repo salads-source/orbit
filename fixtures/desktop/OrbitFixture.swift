@@ -7,6 +7,7 @@ final class OrbitFixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
   let search = NSTextField()
   let result = NSTextField(labelWithString: "Ready")
+  let receipt = NSTextField(labelWithString: "")
   let button = NSButton()
   let secret = NSSecureTextField()
   let toggle = NSButton(checkboxWithTitle: "Flag result", target: nil, action: nil)
@@ -16,8 +17,10 @@ final class OrbitFixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     let app = NSApplication.shared
     let delegate = OrbitFixture()
     app.delegate = delegate
-    _ = app.setActivationPolicy(
-      CommandLine.arguments.contains("--fixture-api") ? .accessory : .regular)
+    let testing =
+      CommandLine.arguments.contains("--fixture-api")
+      || CommandLine.arguments.contains("--self-test")
+    _ = app.setActivationPolicy(testing ? .accessory : .regular)
     withExtendedLifetime(delegate) { app.run() }
   }
 
@@ -32,16 +35,19 @@ final class OrbitFixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     search.placeholderString = "Search"
     search.delegate = self
     search.target = self
-    search.action = #selector(run)
+    search.action = #selector(run(_:))
     button.title = "Run search"
     button.bezelStyle = .rounded
     button.target = self
-    button.action = #selector(run)
+    button.action = #selector(run(_:))
     button.setAccessibilityIdentifier("fixture-submit")
     result.setAccessibilityIdentifier("fixture-result")
     button.setAccessibilityLinkedUIElements([result])
     search.setAccessibilityLinkedUIElements([result])
     result.isSelectable = true
+    receipt.setAccessibilityIdentifier("fixture-search-focus")
+    receipt.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
+    receipt.textColor = .secondaryLabelColor
     toggle.setAccessibilityIdentifier("fixture-flag")
     secret.stringValue = "dummy-fixture-only"
     secret.setAccessibilityIdentifier("fixture-secret")
@@ -52,7 +58,7 @@ final class OrbitFixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     search.setContentHuggingPriority(.defaultLow, for: .horizontal)
     let label = NSTextField(labelWithString: "Synthetic password field")
     label.textColor = .secondaryLabelColor
-    let column = NSStackView(views: [heading, line, result, toggle, label, secret])
+    let column = NSStackView(views: [heading, line, result, receipt, toggle, label, secret])
     column.orientation = .vertical
     column.spacing = 15
     column.alignment = .leading
@@ -72,26 +78,46 @@ final class OrbitFixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
       startFixtureAPI()
       return
     }
-    window.makeKeyAndOrderFront(nil)
-    window.makeFirstResponder(search)
     if CommandLine.arguments.contains("--self-test") {
+      window.orderFront(nil)
       guard search.accessibilityLabel() == "Search",
         button.accessibilityIdentifier() == "fixture-submit",
-        result.stringValue == "Ready", search.isEditable, button.isEnabled
+        result.stringValue == "Ready", receipt.stringValue.isEmpty,
+        search.isEditable, button.isEnabled
       else { exit(3) }
       search.stringValue = "Nebula"
       button.performClick(nil)
-      guard result.stringValue == "Results for Nebula" else { exit(4) }
+      guard result.stringValue == "Results for Nebula",
+        receipt.stringValue == "Button · In background", !becameActive
+      else { exit(4) }
+      guard search.sendAction(search.action, to: self),
+        receipt.stringValue == "Field · In background",
+        Self.focus(active: true, key: false) == "In front",
+        Self.focus(active: true, key: true) == "In front",
+        Self.focus(active: false, key: true) == "Focus uncertain"
+      else { exit(9) }
       toggle.performClick(nil)
       guard toggle.state == .on else { exit(5) }
-      print("AppKit fixture passed in-process control and accessibility metadata checks.")
+      print("AppKit fixture passed in-process control, focus and accessibility metadata checks.")
       exit(0)
     }
+    window.makeKeyAndOrderFront(nil)
+    window.makeFirstResponder(search)
   }
 
-  @objc func run() {
+  // Only the state of this app at the instant the action fires. Never query
+  // other windows, register an event monitor or infer who initiated the action.
+  private static func focus(active: Bool, key: Bool) -> String {
+    if active { return "In front" }
+    return key ? "Focus uncertain" : "In background"
+  }
+
+  @objc func run(_ sender: NSControl) {
+    let state = Self.focus(active: NSApp.isActive, key: window.isKeyWindow)
+    let source = sender === button ? "Button" : "Field"
     result.stringValue =
       search.stringValue.isEmpty ? "Enter a search" : "Results for " + search.stringValue
+    receipt.stringValue = "\(source) · \(state)"
   }
 
   func applicationDidBecomeActive(_ notification: Notification) { becameActive = true }
