@@ -72,7 +72,7 @@ struct TrialCamera {
         }
         let events = try Data(contentsOf: dir.appendingPathComponent("events.jsonl"))
         let attempts = try TrialAttribution(events: events, live: live)
-        guard !passed || attempts.count == (live ? site.entry.maxActions : 0) else {
+        guard !passed || (live ? site.validInputCount(attempts.count) : attempts.count == 0) else {
             throw OrbitOpenAICheck.Failure.evidence
         }
         let limits: String
@@ -80,6 +80,9 @@ struct TrialCamera {
             limits = "The offline mock was allowed to inspect text only."
         } else if site.entry.readOnly {
             limits = "The harness supplied the public URL and a read-only question."
+        } else if site.listOutcome != nil {
+            limits =
+                "The test opened a clean public practice list. Any of five names, including wrong choices, and Return were allowed in its input field. The final list determined the outcome."
         } else if site.fixture == nil {
             limits =
                 "The harness supplied the public URL and allowed only the expected controls and values."
@@ -90,9 +93,10 @@ struct TrialCamera {
                 + (site.entry.permits.contains { $0.verb == "type" }
                     ? " Text input was limited to the supplied value." : "")
         }
+        let restricted = (site.fixture == nil && site.listOutcome == nil) || attempts.ordered > 0
         let evidence = [
             "kind": live
-                ? (site.fixture == nil || attempts.ordered > 0 ? "restricted" : "model") : "script",
+                ? (restricted ? "restricted" : "model") : "script",
             "decision": live
                 ? attempts.proposals
                 : "The script requested a read-only inspection with the offline mock.",
@@ -114,6 +118,7 @@ struct TrialCamera {
             "search": "Search a public library",
             "rounds": "Prioritize room visits", "switches": "Enable a delayed input",
             "mystery": "Find a book from a clue",
+            "timebox": "Fit two jobs into a time budget",
         ]
         let result: [String: Any] = [
             "title": titles[site.name] ?? "Browser task",

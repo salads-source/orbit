@@ -31,6 +31,21 @@ enum OrbitOpenAICheck {
         do {
             let args = Array(CommandLine.arguments.dropFirst())
             #if DEBUG && ORBIT_OFFICE_TRIAL && ORBIT_PUBLIC_DAY
+                if args == ["--check-timebox"] {
+                    try await InteractionTrial(
+                        live: false, video: true, publicOnly: true,
+                        standalone: [ListOutcome.random().site]
+                    ).run()
+                    return
+                }
+                if args == [EverydayCheck.outcomes] {
+                    let session = CredentialSession()
+                    session.reuseEnabled = true
+                    combinedCredential = session
+                    defer { session.lock(); combinedCredential = nil }
+                    try await EverydayCheck().outcomeChecks()
+                    return
+                }
                 if args == [EverydayCheck.nativeSession] {
                     let session = CredentialSession()
                     session.reuseEnabled = true

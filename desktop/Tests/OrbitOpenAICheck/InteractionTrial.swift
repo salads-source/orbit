@@ -14,7 +14,14 @@ import OrbitIPC
     static let paid = "--approve-one-luna-interaction-session-usd-0.04"
     // Quarters of a microdollar. Reserve one entire in-flight response
     // (49,152 UTF-8 request bytes + 8,192 overhead + 4,096 output tokens).
-    private var limit: Int { standalone != nil ? 96_000 : fresh ? 120_000 : 160_000 }
+    private var limit: Int {
+        if let standalone {
+            // The independently scored list has $0.021 including the
+            // unreported-response reserve, even when run by itself.
+            return standalone.contains(where: { $0.listOutcome != nil }) ? 84_000 : 96_000
+        }
+        return fresh ? 120_000 : 160_000
+    }
     static let reserve = 40_000
     var charged = 0
     var calls = 0
@@ -313,7 +320,7 @@ import OrbitIPC
             ok =
                 ok && first.goal == entry.goal
                 && steps?.filter { !["read", "extract", "wait"].contains($0) } == mutations
-                && mutations.count == entry.maxActions
+                && site.validInputCount(mutations.count)
             var second: InteractionPage?
             if let followup = entry.followup, ok {
                 if site.name == "hours" {
@@ -370,8 +377,10 @@ import OrbitIPC
             trace(
                 "loaded=\(site.name) rows=\(primary.rows.count) visible_permits=\(candidates.count) receipts=\(verify?.count ?? 0)"
             )
+            let editable =
+                site.listOutcome != nil ? PracticeList.empty(primary) : !candidates.isEmpty
             ok =
-                ok && verify == ["read"] && (entry.readOnly || !candidates.isEmpty)
+                ok && verify == ["read"] && (entry.readOnly || editable)
                 && (site.name != "form" || candidates.count == 2)
         } else {
             ok = false

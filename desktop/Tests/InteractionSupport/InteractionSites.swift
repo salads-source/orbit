@@ -37,9 +37,19 @@ package struct InteractionSite {
     package typealias Permit = InteractionPermit
     package let entry: InteractionEntry
     package let origin: String
+    package let listOutcome: ListOutcome?
     package var fixture: InteractionFixture?
-    package init(entry: InteractionEntry, origin: String, fixture: InteractionFixture? = nil) {
+    package init(
+        entry: InteractionEntry, origin: String, fixture: InteractionFixture? = nil,
+        listOutcome: ListOutcome? = nil
+    ) {
         self.entry = entry; self.origin = origin; self.fixture = fixture
+        self.listOutcome = listOutcome
+    }
+
+    package func validInputCount(_ count: Int) -> Bool {
+        if listOutcome != nil { return (1...PracticeList.budget).contains(count) }
+        return count == entry.maxActions
     }
     package var name: String {
         fixture == nil ? entry.id : String(entry.url.dropFirst(origin.count + 1))
@@ -210,6 +220,13 @@ package struct InteractionSite {
         _ approval: Confirmation, view: InteractionPage, used: [Permit], first: InteractionPage?
     ) -> Permit? {
         guard used.count < entry.maxActions, !entry.readOnly else { return nil }
+        if listOutcome != nil {
+            guard fixture == nil, name == "timebox", entry.url == PracticeList.url,
+                origin == PracticeList.origin, entry.maxActions == PracticeList.budget,
+                entry.permits.isEmpty, entry.followup == nil, used.isEmpty == (first == nil)
+            else { return nil }
+            return PracticeList.permit(approval, on: view, first: first)
+        }
         let valid = entry.permits.filter { $0.allows(approval, in: view.rows, origin: origin) }
         guard valid.count == 1 else { return nil }
         let permit = valid[0]
@@ -278,6 +295,10 @@ package struct InteractionSite {
                 && Self.closingTime(reply, friday: false, page: second)
         }
         guard let before, let last, end.observation != last.observation else { return false }
+        if let listOutcome {
+            return second == nil && reply == nil
+                && listOutcome.passed(before: before, last: last, end: end)
+        }
         switch name {
         case "rounds", "switches", "mystery":
             return everydayResult(before: before, last: last, end: end, second: second, reply: reply)

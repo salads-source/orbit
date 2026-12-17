@@ -12,6 +12,40 @@
         static let recheck = "--approve-one-luna-workday-usd-0.051"
         private var local: LunaConsent?
         static let nativeSession = "--approve-luna-inventory-and-paper-usd-0.029"
+        static let outcomes = "--approve-luna-two-outcomes-usd-0.039"
+
+        /// Fresh inventory and list, scored by end state. Neither grader
+        /// approves proposals or teaches the agent how to repair a mistake.
+        /// The two independent ceilings include their in-flight reserves.
+        func outcomeChecks() async throws {
+            let list = ListOutcome.random().site
+            let web = try LunaConsent.load(.browser([PracticeList.origin]))
+            let native = try LunaConsent.load(.nativeFixture)
+            guard web.settings == native.settings,
+                native.settings.activeProfile.model == OrbitOpenAICheck.luna,
+                list.entry.url == PracticeList.url, list.entry.permits.isEmpty,
+                list.fixture == nil, list.entry.followup == nil, try list.entry.routed()
+            else { throw Failure.settings }
+            trace("stage=credential outcomes=true before_requests=true")
+            _ = try await OrbitOpenAICheck.approvedProfile(for: list.origin, consent: web)
+            try web.revalidate(for: list.origin)
+            trace("stage=list cap_milli_usd=21")
+            var passed = 0
+            do {
+                try await InteractionTrial(
+                    live: true, video: true, publicOnly: true, standalone: [list]
+                ).run()
+                passed += 1
+            } catch Failure.evidence { trace("list=unverified") }
+            try native.revalidate(for: FixtureChannel.target)
+            trace("stage=inventory cap_milli_usd=18")
+            do {
+                try await AppKitFree(live: true).run()
+                passed += 1
+            } catch Failure.evidence { trace("inventory=unverified") }
+            trace("outcomes=\(passed)/2")
+            guard passed == 2 else { throw Failure.evidence }
+        }
 
         /// Separate opt-in only. Inventory reserves $0.018 inclusive of its
         /// last unreported call. Reader reserves two times $0.00512.
