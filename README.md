@@ -155,11 +155,12 @@ Choose **Settings → Voice** for Apple Speech, optional [local Whisper](docs/WH
 | `make dev` | Build and open that app |
 | `make whisper` | Build the optional pinned local transcription helper, then rebuild the app to include it |
 | `make package` | Compile a release app with a bundled Python engine and local ad-hoc signature at `build/Orbit.app` |
+| `make stage-update` | Build, extract and check the app and fixture archives in `build/updates/<version>/`. Keep the installed apps and current assignments intact. |
 | `make test-package-apple` | Opt-in after `make archive`. Run the extracted app with the real on-device model against the intercepted site. |
 | `make test-package` | Check the relocated app, signatures, extension export, streamed summaries and approved background search in two Chrome windows against synthetic local Responses endpoints |
 | `make archive` | Build the release, extract and strictly verify `build/Orbit-macOS-arm64.zip` before and after the package tests, then write and verify its SHA-256 checksum |
 | `make test` | Python unit tests, extension tests, Swift tests |
-| `make test-integration` | Real temporary browser and IPC fixtures, interrupted workers, Swift-to-engine integration |
+| `make test-integration` | Disposable signed AppKit fixture, isolated browsers, IPC, interrupted workers and Swift-to-engine integration |
 | `make test-live` | Exercise the interactive session with generated events, temporary files, AppKit and controlled providers. No paid calls. |
 | `make test-live-idle` | Verify the original two-minute timeout in real time, including no observation polling and no extension of grants |
 | `make test-live-speech` | Opt in to local Whisper on generated phrases, real PDFKit and muted AVPlayer. May download temporary weights. Use `make test-live-speech-strict` to disallow recovery. |
@@ -185,7 +186,9 @@ Choose **Settings → Voice** for Apple Speech, optional [local Whisper](docs/WH
 | `make prune-test-builds` | Remove recognised, inactive Swift test build products after tests have stopped. Preview with `engine/.venv/bin/python -I scripts/prune_test_builds.py`. Add `--only live-inventory` to select a single completed build, then add `--apply` to remove its output. |
 | `make clean` | Remove the generated app and extension output and clean Swift build products |
 
-Debug and release builds replace the same output. Quit Orbit before rebuilding. For a tested local archive run `make archive` last. The release uses the separate matching Playwright browser cache on this Mac. It contains no personal profile, API keys or speech model weights. Re-register the Chrome host after moving the app. This is a local ad-hoc build. Distribution to other Macs requires runtime and licence review, browser installation, Apple signing and notarisation. No signing account is needed to build locally.
+**While Orbit is open**, use `make stage-update` to check a new build without replacing either app. It leaves two ZIPs with SHA-256 checksums and runs the package checks using temporary copies. It keeps the existing installed archive. A repeat build can replace the checked pair for the same version. Keep unrelated files outside that version folder.
+
+Debug and release builds replace the same output. Quit Orbit before using `make build`, `make dev`, `make package` or `make archive`. The release uses the separate matching Playwright browser cache on this Mac. It contains no personal profile, API keys or speech model weights. Re-register the Chrome host after moving the app. This is a local ad-hoc build. Distribution to other Macs requires runtime and licence review, browser installation, Apple signing and notarisation. No signing account is needed to build locally.
 
 To verify that a copy matches your local archive, keep the ZIP and its `.sha256` file together and run `(cd build && shasum -a 256 -c Orbit-macOS-arm64.zip.sha256)`. The checksum detects accidental changes. The local build does not provide publisher authentication.
 

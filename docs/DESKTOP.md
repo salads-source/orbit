@@ -14,6 +14,8 @@ open build/Orbit.app
 
 The debug app expects this checkout and its virtual environment to stay in place. Use `make package` for the local release build. Both commands write `build/Orbit.app`. Quit the running copy before rebuilding or switching builds. The local signature is ad hoc. macOS can require you to review permissions again after rebuilding. For the optional Whisper helper, run `make whisper` before building or packaging.
 
+To check an update while you work, run `make stage-update`. It writes verified ZIPs and checksums under `build/updates/<version>/` without replacing the installed applications. Keep using the installed copy until you are ready to switch. Extracting and opening another copy can make it harder to identify the right permission entry in System Settings. The standard integration suite builds the test fixture in a temporary directory, leaving your existing test window alone.
+
 1. Leave **Mock · Offline** selected. Skip system permissions, credentials and Chrome if you just want to explore.
 2. Keep **Local-only models** on and images off.
 3. On the final onboarding page choose **Preview first step**. The dry run should propose typing into the synthetic search field.
@@ -78,6 +80,10 @@ In Background, Orbit checks installed applications first. If you explicitly name
 In Live, a follow-up can stay with its existing window. Saying “type this window into Search” leaves the words to enter intact. To change the destination deliberately, say “In this window” before your instruction.
 
 If an editor switches documents while you speak or review the target, Orbit may stop even though the app is still open. Check the document and start again. A visible local preview lets Live compare the window at the start of a spoken request with the one at the end. If there’s no preview, name the app explicitly or type your request.
+
+If you see **[redacted]** in a native action request, check the destination and send a fresh instruction without private text. A word that also occurred in a protected area may be hidden in your request. Check **Activity** for steps that already went through before asking for more work. Leave your masks in place.
+
+**Typing into a Mac app replaces the entire field.** Review the destination and the text before allowing the edit. Orbit declines to overwrite a value it cannot check in full, including an existing value longer than 1,200 characters in the Accessibility tree. A field that already contains your requested text does not count as a new edit. Orbit cannot roll back native text entry.
 
 | Control | Effect |
 | --- | --- |
@@ -147,6 +153,8 @@ Open **Agents → Activity**. The configured provider at the top can differ from
 Choose **Agent options (…) → Export action sources…** to keep a local copy before closing the app. Each JSON row contains the verb, proposal source, review flag and verification outcome. It omits task IDs, timestamps, model settings, goals, targets, credentials, observations and typed values. Older histories without source records do not offer export. For an interrupted dispatch check the journal. A receipt does not identify who supplied the original instruction or whether an external test controller limited the permitted actions.
 
 An action can be verified and the larger goal still be incomplete. A model calling a save successful after reading the screen produces no evidence of a save. For an important action, include a check you can independently verify and examine an uncertain result before trying again.
+
+For example, changing a checkbox can confirm that a click worked. It cannot confirm a request to click a differently named button. For a direct, named Mac control, Orbit checks the visible label and the exact element identifier from the observation used for that step. Missing, masked or duplicate labels can leave a task waiting for review. Descriptions such as “the first result” and visual point actions have weaker evidence. Check the proposed target before granting input.
 
 ## macOS permissions
 

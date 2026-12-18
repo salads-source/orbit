@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import hashlib
 import json
 import mmap
 import os
@@ -120,21 +121,45 @@ def verify(bundle: Path, *, from_archive: bool = False) -> None:
                     raise RuntimeError(f"Embedded source directory in {path.relative_to(bundle)}")
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--archive", action="store_true")
-    parser.add_argument("--local-planner", action="store_true")
-    args = parser.parse_args()
-    verify(SOURCE)
+def verify_copy(source: Path, extracted: Path) -> None:
+    """Two valid ad-hoc signatures alone cannot rule out a stale ZIP."""
+
+    def manifest(bundle: Path) -> dict[Path, tuple[int, bytes]]:
+        if bundle.is_symlink() or not bundle.is_dir():
+            raise RuntimeError("Expected an application directory")
+        files = {}
+        for path in bundle.rglob("*"):
+            if path.is_symlink() or not (path.is_file() or path.is_dir()):
+                raise RuntimeError("Unexpected object in application bundle")
+            if path.is_file():
+                with path.open("rb") as stream:
+                    digest = hashlib.file_digest(stream, "sha256").digest()
+                files[path.relative_to(bundle)] = (path.stat().st_mode & 0o111, digest)
+        if not files:
+            raise RuntimeError("Empty application bundle")
+        return files
+
+    sealed = manifest(source)
+    if sealed != manifest(extracted):
+        raise RuntimeError("The extracted files do not match the selected local build")
+    print(f"Matched {len(sealed)} files and executable flags for {source.stem}")
+
+
+def check_release(
+    source: Path, archive: Path | None = None, *, local_planner: bool = False
+) -> None:
+    """Run the same check on an installed release or an uninstalled test build."""
+    verify(source)
     with tempfile.TemporaryDirectory(prefix="orbit-release-", dir="/private/tmp") as td:
         root = Path(td)
         app = root / "Orbit Local.app"
-        if args.archive:
-            subprocess.run(["/usr/bin/ditto", "-x", "-k", ARCHIVE, root], check=True)
+        if archive is not None:
+            subprocess.run(["/usr/bin/ditto", "-x", "-k", archive, root], check=True)
             (root / "Orbit.app").rename(app)
         else:
-            subprocess.run(["/usr/bin/ditto", SOURCE, app], check=True)
-        verify(app, from_archive=args.archive)
+            subprocess.run(["/usr/bin/ditto", source, app], check=True)
+        verify(app, from_archive=archive is not None)
+        verify_copy(source, app)
         runtime = app / "Contents/Resources/OrbitRuntime"
         python = runtime / "engine/.venv/bin/python"
         environment = {
@@ -164,7 +189,7 @@ def main() -> None:
             raise RuntimeError("Registration cleanup failed")
         asyncio.run(browser_check(root, runtime, python))
         check = [app / "Contents/MacOS/Orbit", "--ui-check", "-ApplePersistenceIgnoreState", "YES"]
-        if args.local_planner:
+        if local_planner:
             check.append("--check-local-planner")
         subprocess.run(
             check,
@@ -173,10 +198,18 @@ def main() -> None:
             cwd=root,
             timeout=150,
         )
-        verify(app, from_archive=args.archive)
+        verify(app, from_archive=archive is not None)
         print(
             "Relocated release, extension export, bundled engine, native UI and signatures passed"
         )
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--archive", action="store_true")
+    parser.add_argument("--local-planner", action="store_true")
+    args = parser.parse_args()
+    check_release(SOURCE, ARCHIVE if args.archive else None, local_planner=args.local_planner)
 
 
 if __name__ == "__main__":

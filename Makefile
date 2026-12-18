@@ -19,7 +19,7 @@ test-engine:
 	cd engine && .venv/bin/python -m pytest -q -m 'not integration'
 
 test: test-engine test-benchmark
-	$(PY) -B -m unittest scripts.test_prune_test_builds scripts.test_trial_gallery scripts.test_trial_usage
+	$(PY) -B -m unittest scripts.test_prune_test_builds scripts.test_trial_gallery scripts.test_trial_usage scripts.test_stage_update
 	npm --prefix extension test
 	$(SWIFT) test
 
@@ -213,7 +213,14 @@ whisper:
 fixture-desktop:
 	fixtures/desktop/build.sh --self-test
 
-.PHONY: test-package test-package-apple archive
+.PHONY: test-package test-package-apple archive stage-update
+# Build and check a candidate without swapping either running application.
+stage-update:
+	npm --prefix extension run build
+	desktop/scripts/build-app.sh release-binary
+	fixtures/desktop/build.sh --compile-only
+	$(PY) -I -B scripts/stage_update.py
+
 test-package:
 	$(PY) -I -B scripts/check_package.py
 
