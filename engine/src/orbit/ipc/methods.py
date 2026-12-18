@@ -6,6 +6,7 @@ from pydantic import AnyHttpUrl, ConfigDict, Field, model_validator
 
 from orbit.agent.sharing import BindValue, Share
 from orbit.browser.finder import CancelSite, FindSite
+from orbit.browser.recordings import FindRecordings
 from orbit.browser.wire import (
     UUID,
     SelectionStart,
@@ -121,6 +122,7 @@ METHODS: dict[str, type[Strict]] = {
     "preview_window": WindowSample,
     "end_preview_window": EndWindow,
     "find_site": FindSite,
+    "find_recordings": FindRecordings,
     "cancel_site": CancelSite,
     "check_local_text": LocalText,
     "suggest_goal": SuggestGoal,

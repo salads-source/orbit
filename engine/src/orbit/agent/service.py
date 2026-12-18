@@ -12,6 +12,7 @@ from orbit.agent.state import TERMINAL, State
 from orbit.agent.task import Task
 from orbit.browser import BrowserHub, ChromeBackend, PlaywrightBackend
 from orbit.browser.finder import CancelSite, FindSite, SiteFinder
+from orbit.browser.recordings import FindRecordings, RecordingFinder
 from orbit.browser.wire import DEMO, web_origin
 from orbit.concurrency.resources import Coordinator
 from orbit.configuration.run import Run
@@ -63,6 +64,7 @@ class Service:
         self.suggestions = Suggestions()
         self.viewer = WindowViewer()
         self.finder = SiteFinder()
+        self.recordings = RecordingFinder()
         self.maintaining = False
         self.recovery_notice = ""
         self.shutdown = asyncio.Event()
@@ -79,6 +81,7 @@ class Service:
     def end_live(self) -> None:
         self.viewer.clear()
         self.finder.stop()
+        self.recordings.stop()
 
     def _interrupt(self, tid: str, *, will_resume: bool = False) -> None:
         if session := self.control.current:
@@ -388,12 +391,15 @@ class Service:
             return {}
         if isinstance(p, CancelSite):
             self.finder.stop(p.request_id)
+            self.recordings.stop(p.request_id)
             return {}
-        if isinstance(p, (WindowSample, FindSite)):
+        if isinstance(p, (WindowSample, FindSite, FindRecordings)):
             if self.pool.stopped or self.shutdown.is_set():
                 raise Fault("Emergency stop is active.")
             if isinstance(p, WindowSample):
                 return await self.viewer.preview(p)
+            if isinstance(p, FindRecordings):
+                return await self.recordings.search(p)
             return await self.finder.search(p)
         if isinstance(p, CancelSuggestion):
             self.suggestions.interrupt(p.id)

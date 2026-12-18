@@ -77,17 +77,20 @@ struct MusicIdentity: Sendable {
 actor MusicPlaybackNative: MusicPlayer {
     let identity: MusicIdentity
     private let events: MusicEvents
+    private let catalog: RecordingLookup?
     private var proposed: (request: MusicRequest, track: MusicTrack)?
 
-    private init(_ identity: MusicIdentity) {
+    private init(_ identity: MusicIdentity, catalog: RecordingLookup?) {
         self.identity = identity
+        self.catalog = catalog
         self.events = MusicEvents(identity)
     }
 
     @MainActor static func connect(
-        _ app: CommandApp, _ service: MusicService, _ check: MusicCheck
+        _ app: CommandApp, _ service: MusicService, _ check: MusicCheck,
+        catalog: RecordingLookup? = nil
     ) async throws -> any MusicPlayer {
-        guard service != .spotify || AXIsProcessTrusted() else {
+        guard service != .spotify || catalog != nil || AXIsProcessTrusted() else {
             throw UserIssue(
                 "Allow Orbit in Privacy & Security → Accessibility to read Spotify search results.")
         }
@@ -116,7 +119,8 @@ actor MusicPlaybackNative: MusicPlayer {
         let running = try CommandEnvironment.app(at: app.url)
         guard running.bundle == service.bundle, let pid = running.pid, expected == pid
         else { throw MusicIdentity.unavailable }
-        return MusicPlaybackNative(MusicIdentity(service: service, url: app.url, pid: pid))
+        return MusicPlaybackNative(
+            MusicIdentity(service: service, url: app.url, pid: pid), catalog: catalog)
     }
 
     func search(_ request: MusicRequest, check: MusicCheck) async throws -> [MusicTrack] {
@@ -128,7 +132,9 @@ actor MusicPlaybackNative: MusicPlayer {
         try events.authorize()
         try await check()
         let results: [MusicTrack]
-        if request.service == .spotify {
+        if let catalog {
+            results = [try await catalog.find(request, check: check)]
+        } else if request.service == .spotify {
             try await identity.openSearch(request, check: check)
             results = try await spotifyMatches(request, check: check)
         } else {
@@ -143,7 +149,12 @@ actor MusicPlaybackNative: MusicPlayer {
         proposed = nil
         try await check()
         try identity.validate()
-        if identity.service == .spotify {
+        if let catalog {
+            let current = try await catalog.find(proposal.request, check: check)
+            guard current == track else {
+                throw UserIssue("The selected Spotify release changed. No play command was sent.")
+            }
+        } else if identity.service == .spotify {
             // The spoken artist may be a secondary credit. Preserve the
             // actual search and compare the full ordered proof after review.
             var attempt = 0
@@ -161,7 +172,7 @@ actor MusicPlaybackNative: MusicPlayer {
         }
         try await check()
         try identity.validate()
-        guard identity.service != .spotify || AXIsProcessTrusted() else {
+        guard identity.service != .spotify || catalog != nil || AXIsProcessTrusted() else {
             throw UserIssue("Accessibility access ended. No playback request was sent.")
         }
         try events.play(track)

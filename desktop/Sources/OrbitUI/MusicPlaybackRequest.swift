@@ -189,7 +189,7 @@ struct MusicRequest: Equatable, Sendable {
 }
 
 struct MusicTrack: Equatable, Sendable {
-    struct Credit: Equatable, Sendable {
+    struct Credit: Decodable, Equatable, Sendable {
         let id: String
         let name: String
     }
@@ -198,12 +198,19 @@ struct MusicTrack: Equatable, Sendable {
     let title: String
     let artist: String
     let credits: [Credit]
+    struct Release: Equatable, Sendable {
+        let id: String
+        let name: String
+        let alternatives: Int
+    }
+    let release: Release?
 
-    init(id: String, title: String, artist: String, credits: [Credit] = []) {
+    init(id: String, title: String, artist: String, credits: [Credit] = [], release: Release? = nil) {
         self.id = id
         self.title = title
         self.artist = artist
         self.credits = credits
+        self.release = release
     }
 
     var creditedNames: [String] {

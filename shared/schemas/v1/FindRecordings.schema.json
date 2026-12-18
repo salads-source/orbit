@@ -1,0 +1,46 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "artist": {
+      "maxLength": 130,
+      "minLength": 1,
+      "title": "Artist",
+      "type": "string"
+    },
+    "consent": {
+      "const": "spotify_public_search_once",
+      "title": "Consent",
+      "type": "string"
+    },
+    "patterns": {
+      "items": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 16,
+      "title": "Patterns",
+      "type": "array"
+    },
+    "request_id": {
+      "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+      "title": "Request Id",
+      "type": "string"
+    },
+    "title": {
+      "maxLength": 130,
+      "minLength": 1,
+      "title": "Title",
+      "type": "string"
+    }
+  },
+  "required": [
+    "request_id",
+    "title",
+    "artist",
+    "patterns",
+    "consent"
+  ],
+  "title": "FindRecordings",
+  "type": "object"
+}

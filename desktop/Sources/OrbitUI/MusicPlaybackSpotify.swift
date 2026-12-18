@@ -62,6 +62,11 @@ enum SpotifyReference: Equatable {
         return MusicRequest.same(query, request.query)
     }
 
+    static func album(_ address: String) -> Bool {
+        guard let path = route(address), path.count == 2 else { return false }
+        return path[0] == "album" && validID(path[1])
+    }
+
     init?(_ address: String) {
         guard let path = Self.route(address), path.count == 2, Self.validID(path[1]) else { return nil }
         switch path[0] {
@@ -152,10 +157,10 @@ enum SpotifyScan: Sendable, Equatable {
 /// enter the result, a prompt or a diagnostic.
 enum SpotifySearchNode {
     case field(Bool), webArea(Bool?, [Self]), results([Self])
-    case row([Self]), group([Self]), link(SpotifyLink), invalidLink
+    case row([Self]), group([Self]), container([Self]), link(SpotifyLink), invalidLink
 
     static func field(
-        role: String, subrole: String, labels: [String], request: MusicRequest,
+        role: String, subrole: String, labels: [String], hints: [String] = [], request: MusicRequest,
         value: () throws -> String?
     ) rethrows -> Self? {
         guard ["AXTextField", "AXSearchField", "AXComboBox"].contains(role),
@@ -163,9 +168,10 @@ enum SpotifySearchNode {
         else { return nil }
         // Chromium sometimes reports only AXTextField with no accessible
         // label. Do not read named fields unrelated to a search.
-        guard role == "AXSearchField" || subrole == "AXSearchField"
-            || labels.allSatisfy({ $0.allSatisfy(\.isWhitespace) })
-            || labels.contains(where: { $0.localizedCaseInsensitiveContains("search") })
+        guard
+            role == "AXSearchField" || subrole == "AXSearchField"
+                || labels.allSatisfy({ $0.allSatisfy(\.isWhitespace) })
+                || (labels + hints).contains(where: { $0.localizedCaseInsensitiveContains("search") })
         else { return nil }
         guard let text = try value(), text.count <= 300 else { return .field(false) }
         return .field(MusicRequest.same(text, request.query))
@@ -173,15 +179,23 @@ enum SpotifySearchNode {
 
     static func allowsRegion(_ role: String, _ subrole: String, _ label: String) -> Bool {
         let excluded = [
-            "AXToolbar", "AXMenu", "AXOutline", "AXSidebar", "AXLandmarkNavigation",
-            "AXLandmarkComplementary", "AXLandmarkContentInfo", "AXLandmarkBanner",
+            "AXMenu", "AXOutline", "AXSidebar",
+            "AXLandmarkComplementary", "AXLandmarkContentInfo",
         ]
         guard !excluded.contains(role), !excluded.contains(subrole) else { return false }
         // A recommendation, library or player strip can repeat the requested
         // title. Never let such a section establish search result identity.
         return label.range(
-            of: #"(?i)\b(?:recommendations?|recommended|your library|now playing|player controls|play queue|recently played|related artists|made for you)\b"#,
+            of:
+                #"(?i)\b(?:recommendations?|recommended|your library|now playing|player controls|play queue|recently played|related artists|made for you)\b"#,
             options: .regularExpression) == nil
+    }
+
+    /// A search field may live in the Chromium header. Those toolbars can
+    /// also carry persistent links to the current track, which are never rows.
+    static func fieldsOnly(_ role: String, _ subrole: String) -> Bool {
+        let header = ["AXToolbar", "AXLandmarkNavigation", "AXLandmarkBanner", "AXLandmarkSearch"]
+        return header.contains(role) || header.contains(subrole)
     }
 
     static func scan(_ nodes: [Self], for request: MusicRequest) -> SpotifyScan {
@@ -191,6 +205,7 @@ enum SpotifySearchNode {
         var conflicting = false
         var surface = SpotifySurface()
         var invalid = Set<Int>()
+        var documentRange: Range<Int>?
         func visit(_ node: Self, scoped: Bool, row: Int?) {
             switch node {
             case .field(let exact):
@@ -200,9 +215,13 @@ enum SpotifySearchNode {
                 documents += 1
                 if exact == false { conflicting = true }
                 if exact == true { exactPage = true }
+                let first = surface.rows.count
                 for child in children { visit(child, scoped: exact == true, row: nil) }
+                documentRange = first..<surface.rows.count
             case .results(let children):
                 for child in children { visit(child, scoped: true, row: nil) }
+            case .container(let children):
+                for child in children { visit(child, scoped: scoped, row: row) }
             case .row(let children):
                 let index = scoped ? surface.rows.count : nil
                 if scoped { surface.rows.append([]) }
@@ -211,16 +230,22 @@ enum SpotifySearchNode {
                 // Only semantic rows may combine links across nested cells.
                 // An unmarked card must directly own its links. Never combine
                 // a title in one card with an artist in a sibling.
-                let direct = scoped && row == nil && children.contains {
-                    if case .link(let link) = $0, case .track = link.reference { return true }
-                    return false
-                }
+                let direct =
+                    scoped && row == nil
+                    && children.contains {
+                        if case .link(let link) = $0, case .track = link.reference { return true }
+                        return false
+                    }
                 let local = direct ? surface.rows.count : nil
                 if direct { surface.rows.append([]) }
                 for child in children {
                     switch child {
                     case .link, .invalidLink: visit(child, scoped: scoped, row: row ?? local)
-                    default: visit(child, scoped: scoped, row: row)
+                    default:
+                        // A card with multiple nested sets of credits is not
+                        // a compact unmarked row. Do not discard half a credit.
+                        if let local { invalid.insert(local) }
+                        visit(child, scoped: scoped, row: row)
                     }
                 }
             case .link(let link):
@@ -233,13 +258,17 @@ enum SpotifySearchNode {
         guard !conflicting else { return .changedQuery }
         guard request.service == .spotify, documents <= 1, fields <= 1, exactPage || fields == 1
         else { return .missingSearch }
-        for index in invalid {
+        let permitted = documentRange ?? surface.rows.indices
+        for index in invalid where permitted.contains(index) {
             if surface.rows[index].contains(where: {
                 if case .track = $0.reference { return MusicRequest.same($0.label, request.title) }
                 return false
-            }) { return .results([]) }
+            }) {
+                return .results([])
+            }
             surface.rows[index] = []
         }
+        surface.rows = Array(surface.rows[permitted])
         surface.searches = [request.query]
         return surface.scan(request)
     }
@@ -340,11 +369,12 @@ struct SpotifySurface {
         guard let bounds = try root.musicBounds(),
             try root.musicAttribute(kAXMinimizedAttribute) as? Bool != true
         else { return .windowUnavailable }
-        var surface = Self()
         var budget = 850
         let deadline = ContinuousClock.now.advanced(by: .seconds(2))
         let changed = UserIssue("Spotify’s accessible search view is unavailable or changed.")
-        func visit(_ element: AXUIElement, depth: Int, row: Int?) throws {
+        func visit(_ element: AXUIElement, depth: Int, fieldsOnly: Bool = false) throws
+            -> [SpotifySearchNode]
+        {
             try Task.checkCancellation()
             var owner: pid_t = 0
             guard depth < 36, budget > 0, ContinuousClock.now < deadline else { throw changed }
@@ -359,76 +389,85 @@ struct SpotifySurface {
             guard keyResult == .success,
                 let values = raw as? [Any], values.count == keys.count, let role = values[0] as? String
             else { throw changed }
-            if (values[3] as? Bool) == true { return }
+            if (values[3] as? Bool) == true { return [] }
             let subrole = values[1] as? String ?? ""
             guard (values[2] as? Bool) != true, role != kAXSheetRole,
                 !["AXDialog", "AXSystemDialog", "AXSecureTextField"].contains(subrole)
             else { throw changed }
-            var current = row
-            if role == "AXRow" || role == "AXListItem" || (role == "AXGroup" && subrole == "AXListItem")
-            {
-                current = surface.rows.count
-                surface.rows.append([])
-            }
             switch role {
             case "AXTextField", "AXSearchField", "AXComboBox":
                 guard try element.musicBounds()?.intersects(bounds) == true,
                     try element.musicAttribute("AXProtectedContent") as? Bool != true
-                else { return }
-                let searchLabel = try [
-                    kAXRoleDescriptionAttribute, kAXTitleAttribute,
-                    kAXDescriptionAttribute, kAXPlaceholderValueAttribute,
-                ].contains { key in
-                    (try element.musicAttribute(key) as? String)?.localizedCaseInsensitiveContains(
-                        "search")
-                        == true
-                }
-                if subrole == "AXSearchField" || role == "AXSearchField"
-                    || searchLabel
-                {
-                    surface.searches.append(
-                        try element.musicAttribute(kAXValueAttribute) as? String ?? "")
-                }
-                return
+                else { return [] }
+                let labels = try [kAXTitleAttribute, kAXDescriptionAttribute]
+                    .compactMap { try element.musicAttribute($0) as? String }
+                let hints = try [kAXRoleDescriptionAttribute, kAXPlaceholderValueAttribute]
+                    .compactMap { try element.musicAttribute($0) as? String }
+                let field = try SpotifySearchNode.field(
+                    role: role, subrole: subrole, labels: labels, hints: hints, request: request
+                ) { try element.musicAttribute(kAXValueAttribute) as? String }
+                return field.map { [$0] } ?? []
             case "AXLink":
-                guard let current, try element.musicBounds()?.intersects(bounds) == true,
-                    let raw = try element.musicAttribute(kAXURLAttribute),
-                    let href = (raw as? URL)?.absoluteString ?? raw as? String,
-                    let reference = SpotifyReference(href)
-                else { return }
-                var label: String?
+                guard !fieldsOnly, try element.musicBounds()?.intersects(bounds) == true else {
+                    return []
+                }
+                guard try element.musicAttribute("AXProtectedContent") as? Bool != true else {
+                    return [.invalidLink]
+                }
+                guard let href = try element.musicAddress(kAXURLAttribute) else { return [.invalidLink] }
+                guard let reference = SpotifyReference(href) else {
+                    // An album column is neither a title nor an artist credit.
+                    return SpotifyReference.album(href) ? [] : [.invalidLink]
+                }
                 for key in [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute] {
                     if let text = try element.musicAttribute(key) as? String, !text.isEmpty {
-                        label = text
-                        break
+                        guard text.count <= 300 else { throw changed }
+                        return [.link(SpotifyLink(reference: reference, label: text))]
                     }
                 }
-                guard let label, label.count <= 300 else { throw changed }
-                surface.rows[current].append(SpotifyLink(reference: reference, label: label))
-                return
+                throw changed
             case "AXStaticText", "AXImage", "AXButton", "AXMenuBar", "AXScrollBar":
-                return
+                return []
             default: break
             }
-            let key = kAXChildrenAttribute as CFString
-            var count = 0
-            let countRead = AXUIElementGetAttributeValueCount(element, key, &count)
-            if transient(countRead) { throw Loading.changed }
-            if countRead == .attributeUnsupported || countRead == .noValue { return }
-            guard countRead == .success, count <= budget else { throw changed }
-            guard count > 0 else { return }
-            var children: CFArray?
-            let result = AXUIElementCopyAttributeValues(element, key, 0, count, &children)
-            if transient(result) { throw Loading.changed }
-            guard result == .success, let nodes = children as? [AXUIElement]
-            else {
-                throw changed
+            let isRow =
+                role == "AXRow" || role == "AXListItem"
+                || (role == "AXGroup" && subrole == "AXListItem")
+            let region = ["AXGroup", "AXList", "AXTable", "AXGrid", "AXRegion"].contains(role)
+            var label = ""
+            if region && !isRow {
+                label =
+                    try element.musicAttribute(kAXTitleAttribute) as? String
+                    ?? element.musicAttribute(kAXDescriptionAttribute) as? String ?? ""
             }
-            guard nodes.count == count else { throw Loading.changed }
-            for child in nodes { try visit(child, depth: depth + 1, row: current) }
+            guard SpotifySearchNode.allowsRegion(role, subrole, label) else { return [] }
+            let header = fieldsOnly || SpotifySearchNode.fieldsOnly(role, subrole)
+            var children = [SpotifySearchNode]()
+            for child in try element.musicChildren(limit: budget) {
+                children += try visit(child, depth: depth + 1, fieldsOnly: header)
+            }
+            if header { return children }
+            if role == "AXWebArea" {
+                let addresses = try [kAXURLAttribute, kAXDocumentAttribute]
+                    .compactMap { try element.musicAddress($0) }
+                let exact =
+                    addresses.isEmpty
+                    ? nil : addresses.allSatisfy { SpotifyReference.searchPage($0, for: request) }
+                return [.webArea(exact, children)]
+            }
+            guard !children.isEmpty else { return [] }
+            if isRow { return [.row(children)] }
+            if role == "AXGroup" && label.lowercased() == "top result" {
+                return [.results([.group(children)])]
+            }
+            if role == "AXLandmarkMain" || subrole == "AXLandmarkMain"
+                || ["search results", "songs", "top result", "tracks"].contains(label.lowercased())
+            {
+                return [.results(children)]
+            }
+            return role == "AXGroup" ? [.group(children)] : [.container(children)]
         }
-        try visit(root, depth: 0, row: nil)
-        return surface.scan(request)
+        return try SpotifySearchNode.scan(visit(root, depth: 0), for: request)
     }
 }
 
@@ -440,6 +479,31 @@ private extension AXUIElement {
         if status == .attributeUnsupported || status == .noValue { return nil }
         guard status == .success else { throw UserIssue("Spotify’s window couldn’t be checked.") }
         return raw
+    }
+
+    func musicAddress(_ key: String) throws -> String? {
+        guard let raw = try musicAttribute(key) else { return nil }
+        return (raw as? URL)?.absoluteString ?? raw as? String ?? ""
+    }
+
+    func musicChildren(limit: Int) throws -> [AXUIElement] {
+        for key in [kAXVisibleChildrenAttribute, kAXChildrenAttribute] {
+            var count = 0
+            let countRead = AXUIElementGetAttributeValueCount(self, key as CFString, &count)
+            if SpotifySurface.transient(countRead) { throw SpotifySurface.Loading.changed }
+            if countRead == .attributeUnsupported || countRead == .noValue { continue }
+            guard countRead == .success, count <= limit else {
+                throw UserIssue("Spotify’s accessible search view is unavailable or changed.")
+            }
+            guard count > 0 else { return [] }
+            var children: CFArray?
+            let result = AXUIElementCopyAttributeValues(self, key as CFString, 0, count, &children)
+            if SpotifySurface.transient(result) { throw SpotifySurface.Loading.changed }
+            guard result == .success, let nodes = children as? [AXUIElement], nodes.count == count
+            else { throw SpotifySurface.Loading.changed }
+            return nodes
+        }
+        return []
     }
 
     func musicBounds() throws -> CGRect? {

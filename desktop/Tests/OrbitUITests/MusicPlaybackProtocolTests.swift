@@ -70,6 +70,112 @@ final class MusicPlaybackProtocolTests: XCTestCase {
         try XCTUnwrap(SpotifySurface(searches: [song.query], rows: rows).matches(song))
     }
 
+    func testExactSearchDocumentIsBoundToTheWholeEncodedQuery() throws {
+        let web = "https://xpui.app.spotify.com/search/Day%20%26%20Night%20A%2FB%20Club"
+        for url in [
+            web, web + "/tracks", try XCTUnwrap(song.spotifySearch).absoluteString,
+            "https://open.spotify.com/intl-fr/search/Day%20%26%20Night%20A%2FB%20Club",
+        ] {
+            XCTAssertTrue(SpotifyReference.searchPage(url, for: song), url)
+        }
+        for other in [
+            web + "s", web + "/artists", web + "?next=x", web + "#player",
+            web.replacingOccurrences(of: "%2F", with: "/"),
+            web.replacingOccurrences(of: "%2F", with: "%252F"),
+            web.replacingOccurrences(of: "spotify.com", with: "spotify.com.evil"),
+            web.replacingOccurrences(of: "https://", with: "https://user@"),
+            web.replacingOccurrences(of: "/search/", with: "/collection/"),
+            "spotify:search:Unrelated", "spotify:track:" + trackID,
+        ] {
+            XCTAssertFalse(SpotifyReference.searchPage(other, for: song), other)
+        }
+        XCTAssertTrue(SpotifyReference.album("https://open.spotify.com/album/" + trackID))
+        XCTAssertFalse(SpotifyReference.album("https://other.invalid/album/" + trackID))
+    }
+
+    func testExactPageWithoutFieldCanProveGroupedResultOnlyInsideItsOwnDocument() throws {
+        typealias Node = SpotifySearchNode
+        let card = Node.group(collaboration.map(Node.link))
+        let track = try song.exact(results([collaboration]))
+        let page = Node.webArea(true, [card])
+        let scan = Node.scan([page], for: song)
+        XCTAssertEqual(scan, .results([track]))
+        XCTAssertEqual(try scan.review(song, approved: track, attempt: 0), .validated)
+        for unrelated: [Node] in [
+            [.webArea(nil, [card])], [.webArea(false, [card])],
+            [.webArea(true, []), .results([card])], [page, .webArea(true, [])],
+            [page, .field(false)], [page, .field(true), .field(true)],
+            [.field(true), card], [.results([card])],
+        ] {
+            let rejected = Node.scan(unrelated, for: song)
+            XCTAssertThrowsError(try rejected.review(song, approved: track, attempt: 0))
+        }
+    }
+
+    func testUnlabelledSearchNeedsExactValueAndResultBoundary() throws {
+        typealias Node = SpotifySearchNode
+        let field = try XCTUnwrap(
+            Node.field(
+                role: "AXTextField", subrole: "", labels: [], hints: ["Suchen"], request: song
+            ) { song.query })
+        let section = Node.results([
+            .row([.group([.link(titleLink)]), .group(collaboration.dropFirst().map(Node.link))])
+        ])
+        let track = try song.exact(results([collaboration]))
+        XCTAssertEqual(Node.scan([field, section], for: song), .results([track]))
+        XCTAssertEqual(Node.scan([field, field, section], for: song), .missingSearch)
+        let changed = try XCTUnwrap(
+            Node.field(
+                role: "AXComboBox", subrole: "", labels: [], request: song
+            ) { "UNRELATED-PRIVATE-QUERY" })
+        let rejected = Node.scan([changed, section], for: song)
+        XCTAssertEqual(rejected, .changedQuery)
+        XCTAssertFalse(rejected.issue.localizedDescription.contains("UNRELATED"))
+        for (role, subtype, labels) in [
+            ("AXTextField", "AXSecureTextField", []),
+            ("AXTextField", "", ["Email address"]), ("AXTextArea", "", ["Search"]),
+        ] {
+            XCTAssertNil(
+                Node.field(role: role, subrole: subtype, labels: labels, request: song) {
+                    XCTFail("Unrelated or protected edit fields must not be read")
+                    return nil
+                })
+        }
+    }
+
+    func testResultIsolationRejectsCrossCardLinksAndConflictingRecordings() throws {
+        typealias Node = SpotifySearchNode
+        let card = Node.group(collaboration.map(Node.link))
+        let other = SpotifyLink(reference: .track(String(trackID.reversed())), label: song.title)
+        let track = try song.exact(results([collaboration]))
+        for rows: [Node] in [
+            [.group([.link(titleLink)]), .group(collaboration.dropFirst().map(Node.link))],
+            [.group([.link(titleLink), .group(collaboration.dropFirst().map(Node.link))])],
+            [
+                .group([
+                    .container([.link(titleLink)]), .container(collaboration.dropFirst().map(Node.link)),
+                ])
+            ],
+            [.group(collaboration.map(Node.link) + [.group([.link(artistLink("Other", "c"))])])],
+            [.group(collaboration.map(Node.link) + [.invalidLink])],
+            [.group(collaboration.map(Node.link) + [.link(titleLink)])],
+            [card, .group([.link(other), .link(collaboration[2])])],
+            [card, .group([.link(titleLink), .link(collaboration[2])])],
+        ] {
+            let scan = Node.scan([.webArea(true, rows)], for: song)
+            XCTAssertThrowsError(try scan.review(song, approved: track, attempt: 0))
+        }
+        for label in ["Your Library", "Recommended tracks", "Now playing", "Play queue"] {
+            XCTAssertFalse(Node.allowsRegion("AXGroup", "", label))
+        }
+        XCTAssertFalse(Node.allowsRegion("AXGroup", "AXLandmarkContentInfo", ""))
+        XCTAssertFalse(Node.allowsRegion("AXSidebar", "", ""))
+        XCTAssertTrue(Node.allowsRegion("AXGroup", "AXLandmarkMain", "Search results"))
+        XCTAssertTrue(Node.fieldsOnly("AXGroup", "AXLandmarkNavigation"))
+        XCTAssertTrue(Node.fieldsOnly("AXToolbar", ""))
+        XCTAssertFalse(Node.fieldsOnly("AXGroup", "AXLandmarkMain"))
+    }
+
     func testOnlyTransientAXFailureCanRereadBeforePlayback() throws {
         let scan = SpotifySurface(searches: [song.query], rows: [collaboration]).scan(song)
         let track = try song.exact(results([collaboration]))

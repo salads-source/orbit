@@ -63,8 +63,15 @@ struct MusicPlaybackPane: View {
                     Text(choice.service.rawValue).font(.caption).foregroundStyle(.secondary)
                 }
                 if let review = music.outputReview {
+                    if let release = review.release {
+                        Label(
+                            (release.alternatives == 0 ? "Release · " : "Top matching release · ")
+                                + release.name,
+                            systemImage: "opticaldisc"
+                        ).font(.callout.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+                    }
                     Text(
-                        "Check the device in Spotify. Choose “This computer” to listen here. Orbit can’t read or change the selected speaker."
+                        "Check Spotify’s device menu. Choose “This computer” to listen here. Orbit can’t see or change the speaker."
                     )
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -80,14 +87,19 @@ struct MusicPlaybackPane: View {
                         .accessibilityHint("Confirm this song and the device you checked in Spotify.")
                     }.controlSize(.small)
                 } else if let reviewID = music.searchReviewID {
+                    let publicCatalog =
+                        choice.service == .spotify && !music.remember
+                        && RecordingLookup.eligible(in: studio)
                     Text(
-                        choice.service == .spotify
-                            ? "Open Spotify in the background and search for this song and artist using your signed-in account. Check the device before playback."
-                            : "Open Music in the background, search your library and play one exact recording. Music can stream the song to its selected speaker."
+                        publicCatalog
+                            ? "Open Spotify and look up this title and artist on open.spotify.com in a separate signed-out browser. Check the release and device before playback."
+                            : choice.service == .spotify
+                                ? "Open Spotify in the background and search for this song and artist using your signed-in account. Check the device before playback."
+                                : "Open Music in the background, search your library and play one exact recording. Music can stream the song to its selected speaker."
                     )
                     .font(.caption).foregroundStyle(.secondary).fixedSize(
                         horizontal: false, vertical: true)
-                    if !singleUse {
+                    if !singleUse && !publicCatalog {
                         Toggle(
                             "Allow named songs in this app for this Live session (up to \(max(1, min(10, studio.preferences.ttlMinutes))) min)",
                             isOn: $music.remember
@@ -98,7 +110,7 @@ struct MusicPlaybackPane: View {
                         Spacer()
                         Button("Cancel") { music.cancel() }
                         Button(choice.service == .spotify ? "Find song" : "Find & play") {
-                            music.approveSearch(reviewID, in: studio)
+                            music.approveSearch(reviewID, in: studio, publicCatalog: publicCatalog)
                         }
                         .buttonStyle(.borderedProminent).tint(Ink.accent)
                     }.controlSize(.small)

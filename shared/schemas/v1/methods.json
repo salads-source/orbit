@@ -16,6 +16,7 @@
   "file_commit": "FileCommit.schema.json",
   "file_prepare": "FilePrepare.schema.json",
   "files_list": "FilesList.schema.json",
+  "find_recordings": "FindRecordings.schema.json",
   "find_site": "FindSite.schema.json",
   "finish_workspace": "Ref.schema.json",
   "followup": "Followup.schema.json",

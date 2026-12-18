@@ -44,6 +44,7 @@ protocol MusicPlayer: Actor {
     struct OutputReview: Identifiable {
         let id: UUID
         let artists: String
+        let release: MusicTrack.Release?
     }
     private(set) var outputReview: OutputReview?
     @ObservationIgnored private var answer: CheckedContinuation<Bool, Never>?
@@ -246,18 +247,27 @@ protocol MusicPlayer: Actor {
         }
     }
 
-    func approveSearch(_ id: UUID, in studio: Studio) {
+    func approveSearch(_ id: UUID, in studio: Studio, publicCatalog: Bool = false) {
         guard searchReviewID == id else { return }
-        approve(in: studio)
+        if publicCatalog {
+            guard let request, let lookup = RecordingLookup(request, in: studio), !remember else {
+                finish("The public lookup is no longer allowed. No search was sent.")
+                return
+            }
+            approve(in: studio, catalog: lookup)
+        } else {
+            approve(in: studio)
+        }
     }
 
-    func approve(in studio: Studio) {
+    func approve(in studio: Studio, catalog: RecordingLookup? = nil) {
         guard !busy, let next = pending, let choice = request else { return }
         do { try check(next, studio: studio) } catch {
             finish((error as? UserIssue)?.errorDescription ?? "The review ended before search.")
             return
         }
-        let reviewOutput = choice.service == .spotify && permission?.covers(next) != true
+        let reviewOutput =
+            choice.service == .spotify && (catalog != nil || permission?.covers(next) != true)
         if remember {
             let seconds = 60 * max(1, min(10, studio.preferences.ttlMinutes))
             let until = ContinuousClock.now.advanced(by: .seconds(seconds))
@@ -292,12 +302,16 @@ protocol MusicPlayer: Actor {
                     player = try await connect(next.app, choice.service, check)
                 } else {
                     guard !studio.isTesting else { throw CancellationError() }
-                    player = try await MusicPlaybackNative.connect(next.app, choice.service, check)
+                    player = try await MusicPlaybackNative.connect(
+                        next.app, choice.service, check, catalog: catalog)
                 }
                 try check()
                 let matches = try await player.search(choice, check: check)
                 try check()
                 let track = try choice.exact(matches)
+                guard (catalog != nil) == (track.release != nil) else {
+                    throw UserIssue("The recording source changed. No play command was sent.")
+                }
                 if reviewOutput {
                     let credits = track.creditedNames.joined(separator: ", ")
                     if !MusicRequest.same(credits, choice.artist) {
@@ -307,13 +321,22 @@ protocol MusicPlayer: Actor {
                             throw UserIssue("The artist credits were withheld by your privacy settings.")
                         }
                     }
-                    let confirmed = await self.review(next.id, artists: credits)
+                    if let release = track.release {
+                        let name = try await self.filter(studio, release.name)
+                        try check()
+                        guard name.text == release.name, name.labels == ["PUBLIC"],
+                            track.title.count + credits.count + release.name.count <= 180
+                        else { throw UserIssue("The full release couldn’t be shown safely.") }
+                    }
+                    let confirmed = await self.review(next.id, artists: credits, release: track.release)
                     guard confirmed else { return }
                     try check()
                     try await self.checkPrivacy(choice, in: studio, check: check)
                     try check()
                 }
-                self.message = "Checking playback…"
+                self.message =
+                    track.release == nil
+                    ? "Checking playback…" : "Rechecking the release before playback…"
                 // An external player can continue even if verification times
                 // out. Retire the recognizer turn before handing over control.
                 // The user can explicitly re-enable it after the handoff.
@@ -353,10 +376,10 @@ protocol MusicPlayer: Actor {
         }
     }
 
-    private func review(_ id: UUID, artists: String) async -> Bool {
+    private func review(_ id: UUID, artists: String, release: MusicTrack.Release?) async -> Bool {
         await withCheckedContinuation { continuation in
             answer = continuation
-            outputReview = OutputReview(id: id, artists: artists)
+            outputReview = OutputReview(id: id, artists: artists, release: release)
         }
     }
 
