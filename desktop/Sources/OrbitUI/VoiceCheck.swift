@@ -10,7 +10,8 @@ import SwiftUI
 /// Only the ordinary Live review UI can authorize an external operation.
 @MainActor @Observable public final class VoiceCheck: NSObject, NSWindowDelegate {
     private let studio: Studio
-    private let folder: URL
+    private let location: VoiceCheckLocation
+    @ObservationIgnored private var trial: VoiceCheckDirectory?
     private let window = NSWindow(
         contentRect: NSRect(x: 0, y: 0, width: 620, height: 420),
         styleMask: [.titled, .closable], backing: .buffered, defer: false)
@@ -33,18 +34,11 @@ import SwiftUI
     private var lastMark = ""
 
     public init?(studio: Studio, id: String) {
-        guard let token = UUID(uuidString: id), token.uuidString == id else { return nil }
-        let build = Bundle.main.bundleURL.deletingLastPathComponent()
-        let folder = build.appending(
-            path: "voice-check-" + token.uuidString, directoryHint: .isDirectory)
-        var info = stat()
-        guard build.lastPathComponent == "build", folder.resolvingSymlinksInPath().path == folder.path,
-            lstat(folder.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR,
-            info.st_uid == geteuid(), info.st_mode & 0o077 == 0,
-            !FileManager.default.fileExists(atPath: folder.appending(path: "result.mp4").path)
-        else { return nil }
+        guard let location = VoiceCheckLocation(bundle: Bundle.main.bundleURL, id: id) else {
+            return nil
+        }
         self.studio = studio
-        self.folder = folder
+        self.location = location
         super.init()
     }
 
@@ -52,7 +46,7 @@ import SwiftUI
         guard name != lastMark else { return }
         lastMark = name
         // No transcript, window text, track IDs or device metadata in the log.
-        try? Data((name + "\n").utf8).write(to: folder.appending(path: "phase"), options: .atomic)
+        trial?.mark(name)
     }
 
     public func show() {
@@ -99,21 +93,6 @@ import SwiftUI
         return candidate
     }
 
-    private func readSample() throws -> String {
-        let url = folder.appending(path: "sample.txt")
-        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-        guard fd >= 0 else { throw CocoaError(.fileReadNoSuchFile) }
-        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        defer { try? file.close() }
-        var info = stat()
-        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
-            info.st_uid == geteuid(), info.st_nlink == 1, info.st_size > 0, info.st_size <= 160,
-            let data = try file.read(upToCount: 161), data.count == info.st_size,
-            let value = String(data: data, encoding: .utf8)
-        else { throw CocoaError(.fileReadCorruptFile) }
-        return value
-    }
-
     private func run(_ view: NSView) async {
         defer {
             capture?.cancel()
@@ -122,13 +101,17 @@ import SwiftUI
             active = false
             recording = false
             showReview = false
+            trial = nil
             job = nil
         }
         do {
+            let directory = try await location.claim()
+            trial = directory
             mark("setup")
-            let sample = try readSample()
+            let sample = try await directory.readSample()
             let expected = try Self.validate(sample)
-            guard studio.canDispatch, !studio.live.active, studio.active.isEmpty,
+            guard active, window.isVisible, !Task.isCancelled,
+                studio.canDispatch, !studio.live.active, studio.active.isEmpty,
                 !studio.isTesting, studio.draft.isEmpty, !studio.preferences.readOnly,
                 studio.preferences.onboarded, !studio.microphoneActive, !studio.snapshot.stopped
             else { throw UserIssue("Start with an idle, connected app.") }
@@ -138,10 +121,11 @@ import SwiftUI
                 mark("preflight-blocked")
                 return
             }
-            guard window.isVisible, !Task.isCancelled else { throw CancellationError() }
+            try await directory.validate()
+            guard active, window.isVisible, !Task.isCancelled else { throw CancellationError() }
             coldStart = true
             phrase = sample
-            let movie = try TrialMovie(url: folder.appending(path: "result.mp4"), size: size)
+            let movie = try TrialMovie(url: directory.output, size: size)
             defer { movie.cancel() }
             status = "Generating speech locally"
             recording = true
@@ -161,15 +145,16 @@ import SwiftUI
             }
             do {
                 let samples = try await SpokenSample.samples(sample)
+                try await directory.validate()
                 status = "Transcribing with local Whisper"
                 mark("decoding")
                 let start = ContinuousClock.now
-                let output = try await Whisper.transcribeSample(
-                    samples, in: folder.appending(path: "weights", directoryHint: .isDirectory))
+                let output = try await Whisper.transcribeSample(samples, in: directory.weights)
                 let delta = start.duration(to: .now).components
                 let ms = Double(delta.seconds) * 1000 + Double(delta.attoseconds) / 1e15
                 let request = try Self.validate(output, against: expected)
                 let filtered = try await studio.protectText(output)
+                try await directory.validate()
                 guard filtered.text == output, filtered.labels == ["PUBLIC"], !Self.openPlayer(),
                     studio.draft.isEmpty, !studio.microphoneActive, !studio.live.active,
                     studio.active.isEmpty, !studio.music.visible, !studio.music.canRevoke,
@@ -202,9 +187,13 @@ import SwiftUI
             capture?.cancel()
             recording = false
             try movie.sample(view)
+            try await directory.validate()
             try await movie.finish()
             saved = true
             mark(result ? "saved-verified" : "saved-unverified")
+        } catch is CancellationError {
+            status = "Voice test stopped"
+            mark(failedCapture ? "encoder-failed" : "interrupted")
         } catch {
             status = "Couldn’t complete the voice check. No automatic retry."
             mark(failedCapture ? "encoder-failed" : "setup-or-save-failed")
