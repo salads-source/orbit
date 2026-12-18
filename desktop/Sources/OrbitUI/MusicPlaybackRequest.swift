@@ -152,7 +152,23 @@ struct MusicRequest: Equatable, Sendable {
     }
 
     func matches(_ track: MusicTrack) -> Bool {
-        Self.same(title, track.title) && Self.same(artist, track.artist)
+        guard Self.same(title, track.title) else { return false }
+        guard !track.credits.isEmpty else { return Self.same(artist, track.artist) }
+        return service == .spotify && track.hasLinkedSpotifyCredits
+            && track.credits.contains { Self.same(artist, $0.name) }
+    }
+
+    /// The player's artist property is a single string. Only a previously
+    /// approved, linked row can attest that a secondary artist is credited.
+    /// Never tokenize the player's text or try to infer collaborators from it.
+    func confirmsPlayback(of track: MusicTrack, current: MusicTrack) -> Bool {
+        guard !track.id.isEmpty, track.id == current.id, matches(track),
+            Self.same(track.title, current.title),
+            current.credits.isEmpty || current.credits == track.credits
+        else { return false }
+        if Self.same(track.artist, current.artist) { return true }
+        return service == .spotify && track.credits.count > 1
+            && Self.same(track.creditedNames.joined(separator: ", "), current.artist)
     }
 
     func exact(_ tracks: [MusicTrack]) throws -> MusicTrack {
@@ -162,7 +178,9 @@ struct MusicRequest: Equatable, Sendable {
                 "No exact title and artist match in \(service.rawValue). Check the spelling or select the track yourself."
             )
         }
-        guard matches.allSatisfy({ $0.id == first.id }) else {
+        guard matches.allSatisfy({ $0.id == first.id }),
+            tracks.allSatisfy({ $0.id != first.id || $0 == first })
+        else {
             throw UserIssue(
                 "More than one version matched. Choose the recording in \(service.rawValue).")
         }
@@ -171,7 +189,24 @@ struct MusicRequest: Equatable, Sendable {
 }
 
 struct MusicTrack: Equatable, Sendable {
+    struct Credit: Equatable, Sendable {
+        let id: String
+        let name: String
+    }
+
     let id: String
     let title: String
     let artist: String
+    let credits: [Credit]
+
+    init(id: String, title: String, artist: String, credits: [Credit] = []) {
+        self.id = id
+        self.title = title
+        self.artist = artist
+        self.credits = credits
+    }
+
+    var creditedNames: [String] {
+        credits.isEmpty ? [artist] : credits.map(\.name)
+    }
 }

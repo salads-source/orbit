@@ -54,6 +54,123 @@ final class MusicPlaybackProtocolTests: XCTestCase {
         XCTAssertFalse(MusicRequest.same("Song", "Song (Remix)"))
     }
 
+    private var titleLink: SpotifyLink {
+        SpotifyLink(reference: .track(trackID), label: song.title)
+    }
+
+    private func artistLink(_ name: String, _ key: String) -> SpotifyLink {
+        SpotifyLink(reference: .artist(String(repeating: key, count: 22)), label: name)
+    }
+
+    private var collaboration: [SpotifyLink] {
+        [titleLink, artistLink("Fox, Kite & Co", "a"), artistLink(song.artist, "b")]
+    }
+
+    private func results(_ rows: [[SpotifyLink]]) throws -> [MusicTrack] {
+        try XCTUnwrap(SpotifySurface(searches: [song.query], rows: rows).matches(song))
+    }
+
+    func testLinkedCollaboratorHasOrderedCreditsAndOriginalSearch() throws {
+        let surface = SpotifySurface(searches: [song.query], rows: [collaboration])
+        let track = try song.exact(XCTUnwrap(surface.matches(song)))
+        XCTAssertEqual(track.creditedNames, ["Fox, Kite & Co", song.artist])
+        XCTAssertEqual(track.credits.map(\.id), ["a", "b"].map { String(repeating: $0, count: 22) })
+        XCTAssertEqual(track.artist, "Fox, Kite & Co")
+        let primary = MusicRequest(service: .spotify, title: song.title, artist: track.artist)
+        XCTAssertNil(surface.matches(primary))
+        try song.revalidateSpotify(track, in: surface.matches(song))
+        XCTAssertThrowsError(try primary.revalidateSpotify(track, in: surface.matches(primary)))
+        XCTAssertTrue(primary.matches(track))
+        for fragment in ["Fox", "Kite & Co", "Club", "A/B", "Fox, Kite & Co, A/B Club"] {
+            let other = MusicRequest(service: .spotify, title: song.title, artist: fragment)
+            XCTAssertFalse(other.matches(track), fragment)
+        }
+    }
+
+    func testRejectAmbiguousAndIncompleteLinkedRows() throws {
+        let first = collaboration[1]
+        let second = collaboration[2]
+        let tooMany = (0..<8).map { artistLink("Artist \($0)", String($0)) }
+        for row in [
+            collaboration + [titleLink],
+            collaboration + [first],
+            collaboration + [artistLink("Another name", "a")],
+            collaboration + [artistLink(" A/B  CLUB ", "c")],
+            collaboration + [artistLink(" ", "c")],
+            collaboration + [artistLink("Not\u{202E} visible", "c")],
+            collaboration + [SpotifyLink(reference: .artist("bad"), label: "Other")],
+            collaboration + [SpotifyLink(reference: .artist(trackID), label: "Other")],
+            [titleLink, second] + tooMany,
+            [titleLink, artistLink(song.artist + " Tribute", "c")],
+            [SpotifyLink(reference: .track(trackID), label: song.title + " (Remix)"), first, second],
+            [SpotifyLink(reference: .track(trackID), label: song.title + " (Cover)"), first, second],
+        ] {
+            XCTAssertEqual(try results([row]), [])
+        }
+        XCTAssertEqual(try results([[titleLink, first], [second]]), [])
+        XCTAssertEqual(try results([collaboration, [titleLink, first]]), [])
+        XCTAssertEqual(try results([collaboration, collaboration + [second]]), [])
+    }
+
+    func testRecordingAndAllLinkedIdentitiesMustSurviveReview() throws {
+        let track = try song.exact(results([collaboration]))
+        let other = SpotifyLink(reference: .track(String(trackID.reversed())), label: song.title)
+        let first = collaboration[1]
+        let second = collaboration[2]
+        for changed in [
+            [other, first, second],
+            [titleLink, second, first],
+            [titleLink, artistLink(first.label, "c"), second],
+            [titleLink, first, artistLink(song.artist, "d")],
+            [titleLink, artistLink("Other artist", "a"), second],
+            [titleLink, second],
+            collaboration + [artistLink("Third artist", "d")],
+        ] {
+            let replacement = try results([changed])
+            XCTAssertEqual(replacement.count, 1)
+            XCTAssertThrowsError(try song.revalidateSpotify(track, in: replacement))
+            XCTAssertThrowsError(try song.exact([track] + replacement))
+            XCTAssertThrowsError(try song.exact(results([collaboration, changed])))
+        }
+        XCTAssertThrowsError(try song.revalidateSpotify(track, in: nil))
+    }
+
+    func testOnlyApprovedPrimaryOrFullPlayerCreditConfirmsLinkedRecording() throws {
+        let track = try song.exact(results([collaboration]))
+        func report(_ artist: String) -> MusicTrack {
+            MusicTrack(id: trackID, title: song.title, artist: artist)
+        }
+        XCTAssertTrue(song.confirmsPlayback(of: track, current: report("Fox, Kite & Co")))
+        XCTAssertTrue(song.confirmsPlayback(of: track, current: report("FOX, Kite & Co, A/B Club")))
+        for bad in [song.artist, "Fox", "A/B Club, Fox, Kite & Co", "Fox, Kite & Co, A/B Club, Other"] {
+            XCTAssertFalse(song.confirmsPlayback(of: track, current: report(bad)), bad)
+        }
+        let otherID = MusicTrack(id: String(trackID.reversed()), title: song.title, artist: track.artist)
+        let remix = MusicTrack(id: track.id, title: song.title + " (Remix)", artist: track.artist)
+        let otherCredits = try song.exact(results([collaboration + [artistLink("Other", "c")]]))
+        for other in [otherID, remix, otherCredits] {
+            XCTAssertFalse(song.confirmsPlayback(of: track, current: other))
+        }
+    }
+
+    func testUnlinkedAndAppleMusicResultsNeverInferCredits() throws {
+        let track = try song.exact(results([collaboration]))
+        let plain = MusicTrack(id: trackID, title: song.title, artist: song.artist)
+        let joined = MusicTrack(
+            id: trackID, title: song.title, artist: track.creditedNames.joined(separator: ", "))
+        let apple = MusicRequest(service: .music, title: song.title, artist: song.artist)
+        XCTAssertEqual(plain.creditedNames, [song.artist])
+        XCTAssertFalse(apple.matches(track))
+        XCTAssertFalse(apple.confirmsPlayback(of: track, current: joined))
+        for request in [song, apple] {
+            XCTAssertTrue(request.confirmsPlayback(of: plain, current: plain))
+            XCTAssertFalse(request.matches(joined))
+            XCTAssertFalse(request.confirmsPlayback(of: plain, current: joined))
+            XCTAssertFalse(request.confirmsPlayback(of: joined, current: plain))
+        }
+        XCTAssertThrowsError(try song.revalidateSpotify(plain, in: [plain]))
+    }
+
     private func code(_ value: String) -> UInt32 {
         value.utf8.reduce(0) { ($0 << 8) | UInt32($1) }
     }

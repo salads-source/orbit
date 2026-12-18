@@ -104,6 +104,166 @@ private actor TestPlayer: MusicPlayer {
         }
     }
 
+    private func reviewOutput(_ music: MusicPlayback, in studio: Studio) async throws {
+        try await settle { music.outputReview != nil || !music.busy }
+        let review = try XCTUnwrap(music.outputReview)
+        music.confirmOutput(review.id, in: studio)
+    }
+
+    func testOneRequestWaitsForTheCheckedOutputAndPlaysOnce() async throws {
+        let studio = studio()
+        defer { studio.live.stop(studio) }
+        let id = String(repeating: "J", count: 22)
+        let track = MusicTrack(
+            id: id, title: song.title, artist: "Morning Tides",
+            credits: [
+                .init(id: String(repeating: "H", count: 22), name: "Morning Tides"),
+                .init(id: String(repeating: "A", count: 22), name: song.artist),
+            ])
+        let player = TestPlayer(
+            [track], reply: MusicTrack(id: id, title: song.title, artist: "Morning Tides, Paper Planes"))
+        let music = playback(with: player)
+        _ = try await music.handle(example, studio: studio)
+        XCTAssertNil(music.outputReview)
+        music.approve(in: studio)
+        try await settle { music.outputReview != nil }
+        let review = try XCTUnwrap(music.outputReview)
+        XCTAssertEqual(review.artists, "Morning Tides, Paper Planes")
+        music.approve(in: studio)
+        music.confirmOutput(UUID(), in: studio)
+        XCTAssertEqual(music.outputReview?.id, review.id)
+        let beforeApproval = await player.plays
+        XCTAssertTrue(beforeApproval.isEmpty)
+        studio.foregroundChanged()  // Switch to the player's device menu.
+        studio.foregroundChanged()  // Return to the Orbit review.
+        music.confirmOutput(review.id, in: studio)
+        music.confirmOutput(review.id, in: studio)
+        try await settle { !music.needsReview }
+        let searches = await player.searches
+        let dispatched = await player.plays
+        XCTAssertEqual(searches, 1)
+        XCTAssertEqual(dispatched, [track])
+        XCTAssertTrue(music.verified)
+        XCTAssertNil(music.outputReview)
+        XCTAssertFalse(music.canRevoke)
+    }
+
+    func testOneTimeSearchCanOpenAClosedPlayerButNeverStartsPlayback() async throws {
+        let studio = studio()
+        defer { studio.live.stop(studio) }
+        let player = TestPlayer()
+        var opens = 0
+        let music = MusicPlayback(
+            filter: { _, text in ProtectedText(text: text, labels: ["PUBLIC"]) }
+        ) { app, service, check in
+            try check()
+            XCTAssertNil(app.pid)
+            XCTAssertEqual(service, .spotify)
+            opens += 1
+            studio.foregroundChanged()
+            return player
+        }
+        music.allowNextSpotifySearch(in: studio)
+        _ = try await music.handle(example, studio: studio)
+        try await settle { music.outputReview != nil }
+        let first = try XCTUnwrap(music.outputReview)
+        let played = await player.plays
+        XCTAssertTrue(played.isEmpty)
+        XCTAssertEqual(opens, 1)
+        XCTAssertFalse(music.canRevoke)
+        music.confirmOutput(first.id, in: studio)
+        try await settle { music.verified }
+        _ = try await music.handle(example, studio: studio)
+        XCTAssertTrue(music.needsReview)
+        XCTAssertFalse(music.busy)
+        XCTAssertNil(music.outputReview)
+        XCTAssertEqual(opens, 1)
+        let searches = await player.searches
+        let after = await player.plays
+        XCTAssertEqual(searches, 1)
+        XCTAssertEqual(after, [song])
+        music.cancel()
+    }
+
+    func testSearchConsentDoesNotFollowAnotherSessionPlayerOrPolicy() async throws {
+        for change in 0..<5 {
+            let studio = studio()
+            let player = TestPlayer()
+            let music = playback(with: player)
+            music.allowNextSpotifySearch(in: studio)
+            var command = example
+            switch change {
+            case 0:
+                studio.live.stop(studio)
+                studio.live.start(studio, listen: false, window: false, lookup: false)
+            case 1: command = "Play Soft Rain by Paper Planes on Apple Music"
+            case 2:
+                studio.customPatterns = "New private phrase"
+                XCTAssertFalse(studio.live.active)
+                studio.live.start(studio, listen: false, window: false, lookup: false)
+            case 3: music.cancel()
+            default: command = "Play Soft Rain on Spotify"
+            }
+            _ = try await music.handle(command, studio: studio)
+            if music.needsArtist { try await music.specifyArtist(song.artist, studio: studio) }
+            XCTAssertFalse(music.busy)
+            XCTAssertTrue(music.needsReview)
+            let searches = await player.searches
+            XCTAssertEqual(searches, 0)
+            music.cancel()
+            studio.live.stop(studio)
+        }
+    }
+
+    func testChangedOrCancelledOutputReviewNeverStartsPlayback() async throws {
+        for change in 0..<6 {
+            let studio = studio()
+            let player = TestPlayer()
+            let music = playback(with: player)
+            _ = try await music.handle(example, studio: studio)
+            music.remember = true
+            music.approve(in: studio)
+            try await settle { music.outputReview != nil }
+            let id = try XCTUnwrap(music.outputReview?.id)
+            switch change {
+            case 0: music.cancel()
+            case 1: studio.draft = "New command"
+            case 2: studio.live.stop(studio)
+            case 3: studio.emergency = true
+            case 4: studio.preferences.readOnly = true
+            default: studio.preferences.excludedApps.insert(MusicService.spotify.bundle)
+            }
+            music.confirmOutput(id, in: studio)
+            try await settle { !music.busy }
+            let dispatched = await player.plays
+            XCTAssertTrue(dispatched.isEmpty)
+            XCTAssertNil(music.outputReview)
+            XCTAssertFalse(music.verified)
+            XCTAssertFalse(music.canRevoke)
+            studio.live.stop(studio)
+        }
+    }
+
+    func testNoReusedApprovalBetweenSearchResults() async throws {
+        let studio = studio()
+        defer { studio.live.stop(studio) }
+        let player = TestPlayer()
+        let music = playback(with: player)
+        _ = try await music.handle(example, studio: studio)
+        music.approve(in: studio)
+        try await settle { music.outputReview != nil }
+        let old = try XCTUnwrap(music.outputReview?.id)
+        music.cancel()
+        _ = try await music.handle(example, studio: studio)
+        music.approve(in: studio)
+        try await settle { music.outputReview != nil }
+        music.confirmOutput(old, in: studio)
+        XCTAssertNotEqual(music.outputReview?.id, old)
+        let dispatched = await player.plays
+        XCTAssertTrue(dispatched.isEmpty)
+        music.cancel()
+    }
+
     func testExternalPlaybackStopsListeningBeforeDispatchEvenIfVerificationFails() async throws {
         for confirmed in [true, false] {
             let studio = studio()
@@ -119,6 +279,7 @@ private actor TestPlayer: MusicPlayer {
             let music = playback(with: player)
             _ = try await music.handle(example, studio: studio)
             music.approve(in: studio)
+            try await reviewOutput(music, in: studio)
             try await settle { !music.needsReview }
             let plays = await player.plays
             XCTAssertEqual(plays, [song])
@@ -144,6 +305,7 @@ private actor TestPlayer: MusicPlayer {
             let music = playback(with: player)
             _ = try await music.handle(example, studio: studio)
             music.approve(in: studio)
+            if !listen { try await reviewOutput(music, in: studio) }
             try await settle { !music.needsReview }
             let plays = await player.plays
             XCTAssertEqual(plays.count, listen ? 0 : 1)
@@ -255,6 +417,7 @@ private actor TestPlayer: MusicPlayer {
         _ = try await music.handle(example, studio: studio)
         music.remember = true
         music.approve(in: studio)
+        try await reviewOutput(music, in: studio)
         try await settle { !music.needsReview }
         _ = try await music.handle("Play Soft Rain on Spotify", studio: studio)
         XCTAssertTrue(music.needsArtist)
@@ -344,6 +507,7 @@ private actor TestPlayer: MusicPlayer {
         music.remember = true
         music.approve(in: studio)
         music.approve(in: studio)
+        try await reviewOutput(music, in: studio)
         try await settle { !music.needsReview }
         XCTAssertTrue(music.verified)
         XCTAssertTrue(music.canRevoke)
@@ -392,6 +556,7 @@ private actor TestPlayer: MusicPlayer {
             _ = try await music.handle(example, studio: studio)
             music.remember = true
             music.approve(in: studio)
+            try await reviewOutput(music, in: studio)
             try await settle { !music.needsReview }
             let plays = await player.plays
             XCTAssertEqual(plays, [song])
@@ -546,6 +711,11 @@ private actor TestPlayer: MusicPlayer {
                     _ = try await music.handle(example, studio: studio)
                     music.remember = true
                     music.approve(in: studio)
+                    for _ in 0..<400 where music.outputReview == nil && music.busy {
+                        try await Task.sleep(for: .milliseconds(10))
+                    }
+                    let review = try XCTUnwrap(music.outputReview)
+                    music.confirmOutput(review.id, in: studio)
                     try await settled(music)
                     XCTAssertTrue(music.verified && music.canRevoke)
                     _ = try await music.handle("Play \(title) on Spotify", studio: studio)

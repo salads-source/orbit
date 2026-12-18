@@ -69,6 +69,17 @@ struct CommandScope: Equatable {
         return copy == other
     }
 
+    /// A named player stays bound to its own process while the user checks
+    /// the speaker in Spotify. This exception never applies to a UI target.
+    func matchesPlayerReview(_ other: Self) -> Bool {
+        guard mode == .background, target == "automatic", liveID != nil, followup == nil,
+            route == nil, foreground != nil, other.foreground != nil
+        else { return false }
+        var copy = self
+        copy.foreground = other.foreground
+        return copy == other
+    }
+
     /// An explicitly named, already bound background window is independent
     /// of the front app. No other edit or authority change survives lookup.
     func matchesAfterLookup(_ other: Self, intent: CommandIntent, route: ResolvedCommand) -> Bool {

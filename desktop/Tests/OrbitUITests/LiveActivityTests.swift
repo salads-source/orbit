@@ -172,6 +172,10 @@
                 _ = try await music.handle("Play Lake Jetty by The Cedar Choir on Spotify", studio: app)
                 XCTAssertEqual(app.live.activity.count, count)
                 music.approve(in: app)
+                try await settle { music.outputReview != nil }
+                XCTAssertEqual(app.live.activity.count, count)
+                let review = try XCTUnwrap(music.outputReview)
+                music.confirmOutput(review.id, in: app)
                 try await settle { !music.needsReview }
                 XCTAssertEqual(app.live.activity.count, count + 1)
                 XCTAssertEqual(app.live.activity.first?.outcome, .player(.spotify, confirmed: confirmed))

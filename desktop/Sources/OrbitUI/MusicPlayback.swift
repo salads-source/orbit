@@ -39,6 +39,15 @@ protocol MusicPlayer: Actor {
         let until: ContinuousClock.Instant
     }
 
+    /// Spotify's local dictionary reports playback, but not the Connect
+    /// speaker. A first search must never double as an output confirmation.
+    struct OutputReview: Identifiable {
+        let id: UUID
+        let artists: String
+    }
+    private(set) var outputReview: OutputReview?
+    @ObservationIgnored private var answer: CheckedContinuation<Bool, Never>?
+
     private var pending: Pending?
     private var permission: Permit?
     private(set) var request: MusicRequest?
@@ -59,6 +68,24 @@ protocol MusicPlayer: Actor {
     @ObservationIgnored private var job: Task<Void, Never>?
     @ObservationIgnored private var expiry: Task<Void, Never>?
     @ObservationIgnored private var permissionExpiry: Task<Void, Never>?
+    /// One optional search, with independent playback review. Never persisted.
+    private struct SearchGrant {
+        let session: UUID
+        let authority: ContinuationAuthority
+        let patterns: String
+        let until: ContinuousClock.Instant
+    }
+    private var searchGrant: SearchGrant?
+
+    func allowNextSpotifySearch(in studio: Studio) {
+        guard let session = studio.live.id, !needsReview, !studio.preferences.readOnly,
+            !studio.preferences.excludedApps.contains(MusicService.spotify.bundle)
+        else { return }
+        let minutes = max(1, min(10, studio.preferences.ttlMinutes))
+        searchGrant = SearchGrant(
+            session: session, authority: ContinuationAuthority(CommandScope(studio)),
+            patterns: studio.customPatterns, until: .now.advanced(by: .seconds(60 * minutes)))
+    }
 
     init(
         filter: @escaping Filter = { try await $0.protectText($1) },
@@ -133,10 +160,18 @@ protocol MusicPlayer: Actor {
                 self.finish("The request expired. Check the player before requesting another song.")
             }
         }
+        let grant = searchGrant
+        searchGrant = nil
         if permission?.covers(next) == true {
             approve(in: studio)
         } else {
             revoke()
+            if choice.service == .spotify, choice.request != nil, let grant,
+                grant.session == session, grant.authority == ContinuationAuthority(next.scope),
+                grant.patterns == studio.customPatterns, grant.until > .now
+            {
+                approve(in: studio)
+            }
         }
         return true
     }
@@ -163,7 +198,11 @@ protocol MusicPlayer: Actor {
     }
 
     private func check(_ next: Pending, studio: Studio) throws {
-        guard pending?.id == next.id, next.until > .now, next.scope == CommandScope(studio),
+        let current = CommandScope(studio)
+        let sameScope =
+            next.scope == current
+            || (next.prompt.service == .spotify && busy && next.scope.matchesPlayerReview(current))
+        guard pending?.id == next.id, next.until > .now, sameScope,
             studio.live.id == next.session, permission?.covers(next) != false
         else {
             throw UserIssue("The command or permission changed. Check the player before trying again.")
@@ -195,6 +234,7 @@ protocol MusicPlayer: Actor {
         do { try check(next, studio: studio) } catch {
             finish("The command or permission changed. Request the song again."); return
         }
+        let reviewOutput = choice.service == .spotify && permission?.covers(next) != true
         if remember {
             let seconds = 60 * max(1, min(10, studio.preferences.ttlMinutes))
             let until = ContinuousClock.now.advanced(by: .seconds(seconds))
@@ -235,6 +275,21 @@ protocol MusicPlayer: Actor {
                 let matches = try await player.search(choice, check: check)
                 try check()
                 let track = try choice.exact(matches)
+                if reviewOutput {
+                    let credits = track.creditedNames.joined(separator: ", ")
+                    if !MusicRequest.same(credits, choice.artist) {
+                        let protected = try await self.filter(studio, credits)
+                        try check()
+                        guard protected.text == credits, protected.labels == ["PUBLIC"] else {
+                            throw UserIssue("The artist credits were withheld by your privacy settings.")
+                        }
+                    }
+                    let confirmed = await self.review(next.id, artists: credits)
+                    guard confirmed else { return }
+                    try check()
+                    try await self.checkPrivacy(choice, in: studio, check: check)
+                    try check()
+                }
                 self.message = "Checking playback…"
                 // An external player can continue even if verification times
                 // out. Retire the recognizer turn before handing over control.
@@ -249,7 +304,7 @@ protocol MusicPlayer: Actor {
                     try check()
                     let current = try await player.playing()
                     try check()
-                    if let current, track.id == current.id, choice.matches(current) {
+                    if let current, choice.confirmsPlayback(of: track, current: current) {
                         studio.live.record(
                             .player(choice.service, confirmed: true),
                             session: next.session, receipt: next.id)
@@ -275,6 +330,26 @@ protocol MusicPlayer: Actor {
         }
     }
 
+    private func review(_ id: UUID, artists: String) async -> Bool {
+        await withCheckedContinuation { continuation in
+            answer = continuation
+            outputReview = OutputReview(id: id, artists: artists)
+        }
+    }
+
+    /// Only a click on this exact review may release the suspended operation.
+    /// The native adapter re-reads the matching row before sending one event.
+    func confirmOutput(_ id: UUID, in studio: Studio) {
+        guard outputReview?.id == id, let next = pending, next.id == id, let answer else { return }
+        do { try check(next, studio: studio) } catch {
+            finish("The request changed. Check Spotify before trying again.")
+            return
+        }
+        self.answer = nil
+        outputReview = nil
+        answer.resume(returning: true)
+    }
+
     private func revoke() {
         permissionExpiry?.cancel()
         permissionExpiry = nil
@@ -284,6 +359,9 @@ protocol MusicPlayer: Actor {
     private func finish(_ text: String, verified: Bool = false) {
         job?.cancel()
         job = nil
+        outputReview = nil
+        answer?.resume(returning: false)
+        answer = nil
         expiry?.cancel()
         expiry = nil
         pending = nil
@@ -299,6 +377,7 @@ protocol MusicPlayer: Actor {
     /// Cancel pending control. Never send an unsolicited pause to a player.
     func cancel() {
         generation = UUID()
+        searchGrant = nil
         finish("")
         request = nil
     }

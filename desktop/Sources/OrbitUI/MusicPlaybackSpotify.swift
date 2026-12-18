@@ -5,6 +5,14 @@ import OrbitCore
 extension MusicRequest {
     var query: String { title + " " + artist }
 
+    func revalidateSpotify(_ approved: MusicTrack, in results: [MusicTrack]?) throws {
+        guard service == .spotify, approved.hasLinkedSpotifyCredits, let results,
+            try exact(results) == approved
+        else {
+            throw UserIssue("Spotify’s search changed. No playback request was sent.")
+        }
+    }
+
     /// Send only a search to Spotify's own registered scheme. No default
     /// browser, clipboard, key events or arbitrary deep link from the command.
     var spotifySearch: URL? {
@@ -23,6 +31,10 @@ enum SpotifyReference: Equatable {
     case track(String)
     case artist(String)
 
+    static func validID(_ value: String) -> Bool {
+        value.wholeMatch(of: #/[a-zA-Z0-9]{22}/#) != nil
+    }
+
     init?(_ address: String) {
         let components: [String]
         if address.hasPrefix("spotify:") {
@@ -38,7 +50,7 @@ enum SpotifyReference: Equatable {
             }
             components = path
         }
-        guard components.count == 3, components[2].wholeMatch(of: #/[a-zA-Z0-9]{22}/#) != nil else {
+        guard components.count == 3, Self.validID(components[2]) else {
             return nil
         }
         switch components[1] {
@@ -51,7 +63,7 @@ enum SpotifyReference: Equatable {
     /// The player dictionary can return a bare ID. AX links must additionally
     /// identify the kind of resource and the trusted application or host.
     static func trackID(_ value: String) -> String? {
-        if value.wholeMatch(of: #/[a-zA-Z0-9]{22}/#) != nil { return value }
+        if validID(value) { return value }
         guard case .track(let id) = Self(value) else { return nil }
         return id
     }
@@ -62,6 +74,30 @@ struct SpotifyLink {
     let label: String
 }
 
+extension MusicTrack {
+    /// One bounded, ordered set of visible links. Duplicate names, even with
+    /// different artist IDs, cannot identify a single intended artist.
+    var hasLinkedSpotifyCredits: Bool {
+        func validLabel(_ label: String) -> Bool {
+            label.count <= 300 && !label.allSatisfy(\.isWhitespace)
+                && !label.unicodeScalars.contains {
+                    $0.properties.isBidiControl || CharacterSet.controlCharacters.contains($0)
+                }
+        }
+        guard SpotifyReference.validID(id), validLabel(title),
+            (1...8).contains(credits.count), credits.first?.name == artist
+        else { return false }
+        var seen = Set([id])
+        for (index, credit) in credits.enumerated() {
+            guard SpotifyReference.validID(credit.id), seen.insert(credit.id).inserted,
+                validLabel(credit.name),
+                !credits.prefix(index).contains(where: { MusicRequest.same($0.name, credit.name) })
+            else { return false }
+        }
+        return true
+    }
+}
+
 /// Only combine links in the same accessible result row. Neither a web page's
 /// title nor Spotify's now-playing strip is evidence for a search result.
 struct SpotifySurface {
@@ -69,16 +105,42 @@ struct SpotifySurface {
     var rows: [[SpotifyLink]] = []
 
     func matches(_ request: MusicRequest) -> [MusicTrack]? {
-        guard searches.count == 1, MusicRequest.same(searches[0], request.query) else { return nil }
-        return rows.compactMap { row in
-            let tracks = row.filter { if case .track = $0.reference { true } else { false } }
-            let artists = row.filter { if case .artist = $0.reference { true } else { false } }
-            guard tracks.count == 1, artists.count == 1,
-                case let .track(id) = tracks[0].reference
-            else { return nil }
-            let track = MusicTrack(id: id, title: tracks[0].label, artist: artists[0].label)
-            return request.matches(track) ? track : nil
+        guard request.service == .spotify, searches.count == 1,
+            MusicRequest.same(searches[0], request.query)
+        else { return nil }
+        var results = [MusicTrack]()
+        var seen = [String: MusicTrack]()
+        var conflicts = Set<String>()
+        for row in rows {
+            let titles = row.compactMap { link -> (id: String, title: String)? in
+                guard case let .track(id) = link.reference else { return nil }
+                return (id, link.label)
+            }
+            guard let title = titles.first else { continue }
+            let credits = row.compactMap { link -> MusicTrack.Credit? in
+                guard case let .artist(id) = link.reference else { return nil }
+                return MusicTrack.Credit(id: id, name: link.label)
+            }
+            let track = MusicTrack(
+                id: title.id, title: title.title, artist: credits.first?.name ?? "", credits: credits)
+            guard titles.count == 1, track.hasLinkedSpotifyCredits else {
+                // A second malformed rendering must not disappear when it
+                // could be this result or another version of the same song.
+                conflicts.formUnion(titles.map { $0.id })
+                if titles.contains(where: { MusicRequest.same($0.title, request.title) }),
+                    credits.contains(where: { MusicRequest.same($0.name, request.artist) })
+                {
+                    return []
+                }
+                continue
+            }
+            if let other = seen.updateValue(track, forKey: track.id), other != track {
+                conflicts.insert(track.id)
+            }
+            if request.matches(track) { results.append(track) }
         }
+        guard results.allSatisfy({ !conflicts.contains($0.id) }) else { return [] }
+        return results
     }
 
     static func read(_ request: MusicRequest, pid: pid_t) throws -> [MusicTrack]? {

@@ -9,6 +9,7 @@ struct LiveControls: View {
     @State private var observe = true
     @State private var image = false
     @State private var lookup = true
+    @State private var findSong = false
     @State private var share = false
     @State private var remember = false
     @State private var expanded = false
@@ -26,6 +27,7 @@ struct LiveControls: View {
                         lookup = saved.lookup
                     }
                     share = false
+                    findSong = false
                 }
             }
             if live.active {
@@ -62,6 +64,15 @@ struct LiveControls: View {
             if live.canLookUp(studio) {
                 Toggle("Look up public site and game names with Bing and GitHub", isOn: $lookup)
             }
+            if !studio.preferences.readOnly,
+                !studio.preferences.excludedApps.contains(MusicService.spotify.bundle)
+            {
+                Toggle("Open Spotify and find my next named song. Ask before playing.", isOn: $findSong)
+                    .accessibilityIdentifier("live.spotify.search")
+                    .help(
+                        "Once this session, send only the song and artist you name to Spotify for search. This choice isn’t saved."
+                    )
+            }
             if live.canShare(studio) {
                 Toggle(
                     "Allow requests with filtered public text to \(studio.remoteRecipients.joined(separator: ", ")) during Live",
@@ -85,6 +96,8 @@ struct LiveControls: View {
                     live.start(
                         studio, listen: listen, window: observe, image: observe && image,
                         lookup: lookup, shareText: share, remember: remember)
+                    if findSong && live.active { studio.music.allowNextSpotifySearch(in: studio) }
+                    findSong = false
                 }
                 .buttonStyle(.borderedProminent).disabled(!studio.canDispatch)
                 .setupControl("live.begin", studio: studio)

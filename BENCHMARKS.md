@@ -1,5 +1,28 @@
 # Measured local performance
 
+## 18 December 2026 · 0.1.13 local checks
+
+`make lint` and `make test` exited successfully on Apple Silicon. The default run passed 1,833 engine tests, 73 support tests, 36 extension tests and 504 Swift tests. Five Swift checks were skipped and 445 Python integration cases were deselected. This run made no paid calls. The earlier public website discovery failure remains open.
+
+In a separate [speech check](desktop/Tests/OrbitUITests/SpokenMusicTests.swift), a generated voice supplied one request to local Whisper Base English. The title and one artist reached the review UI. The app inventory and engine connection were test doubles. The check ended before account access or playback. It measures recognition and routing under controlled conditions. It provides no evidence of a user microphone, a real player responding or a model deciding the steps.
+
+## 18 December 2026 · Two live Luna runs and an external PDF handoff
+
+The [workflow ledger](benchmarks/results/v0112-workflows.json) records filtered synthetic text sent to OpenAI `gpt-6-luna`. No screenshots were sent. Both recordings are rendered from isolated test views with a timeline of the measured events. Neither video captured the user's desktop, microphone or Spotify account.
+
+| Workflow | Result | Model use | Elapsed | Estimated cost |
+| --- | --- | --- | ---: | ---: |
+| Randomized inventory | One goal, three entries, four presses, one save. The model chose the eligible title with the smallest shortage. All six saved values matched. | 8 calls, 13,766 input and 1,015 output tokens | 14.798 s | US$0.00222825 |
+| Briefing, playback and recovery | 13 verified events including a checked PDF annotation, unchanged original, muted playback, pause, resume, move and undo | 2 calls, 739 combined tokens, for the answer and passage selection | 42.789 s including reading pauses | US$0.00012575 |
+
+The inventory used native controls in the test process. The harness approved bounded proposals without prescribing the answer or order. The second run used successive test instructions and harness approvals. PDFKit, AVPlayer and file operations ran locally. The estimate with earlier reservations is **US$0.938539375 of US$1**. This is usage-based accounting, not an invoice. Run `make verify-trials` to recompute it.
+
+The local folder `recordings/native-0.1.12/` contains `native-inventory.mp4` (197 frames, 16.42 s) and `native-session.mp4` (530 frames, 44.17 s). AVAssetReader decoded all frames at 1536 × 960, 12 fps, with no audio tracks. The recordings include a short final hold. The separate 30-video gallery passed 153 timestamp checks at four widths. Videos stay outside the source repository.
+
+An independent **external Preview** check used a generated four-page PDF. The review distinguished similar lines on pages one and three. The local reader marked page three, exported the copy, reopened it and rejected a replacement at the same path. After the production NSWorkspace handoff the inactive Apple Preview process held the exact generated file, confirmed by a scoped process and inode match. No planner was called. The runner left the document open and did not inspect Preview windows. This verifies delivery to Preview. Scrolling and highlighting were verified inside Orbit's reader.
+
+The user's **Maple** run supplied separate evidence of model-planned, verified typing and clicking through the installed app on another Mac process. Its own fixture reported an inactive button press without prior focus. The OpenAI selection and the two action sources were visible, but there was no per-call usage record for this user-operated run.
+
 ## 18 December 2026 · Separate AppKit process
 
 The [Luna check](desktop/Tests/OrbitOpenAICheck/NativeTrial.swift) used a fresh synthetic term in one instruction. A separate running AppKit child exposed only three controls over [private pipes](desktop/Tests/InteractionSupport/FixtureChannel.swift). The child failed the test if it became active or its window became key. The review gate permitted only model proposals to edit the intended field with that term and then press the intended button. On completion it checked both field and output. This measures a constrained interaction. It provides no test of arbitrary apps or the macOS Accessibility transport.

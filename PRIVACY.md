@@ -2,6 +2,12 @@
 
 Orbit starts in dry-run with the offline **Mock** provider, local-only model access, images off and no live target. No analytics, background microphone permission, account, saved browser profile or upload is required. **Local only** restricts configured model endpoints and disables network speech recognition. Loading a website still contacts that site. A server running on localhost can itself forward data elsewhere. Only configure endpoints you trust.
 
+## Music requests
+
+Explicit requests naming Spotify can use the signed-in desktop app. The local adapter checks the title, artist and combined query against the task's privacy policy before sending the search to Spotify. The player can use its own network and account. The music adapter sends no playlist, screen content, audio or song metadata to the planner. It uses the local player connection and inspects visible search results through Accessibility. The Live activity receipt stores the service and the verification result without the title or credits.
+
+By default the user reviews a search first. Live can instead grant one search for the next named track. This permission is temporary and separate from playback. Spotify controls which device plays the song. Check the device in Spotify before confirming in Orbit. A session permission can allow subsequent named songs without another speaker review while the grant is active. The player can continue after Orbit stops. See [device checks](docs/DESKTOP.md#play-a-song-from-a-cold-start).
+
 ## Automatic scope
 
 While the Automatic command bar is visible, a local hint identifies the front app for unnamed commands. A change of front app during typing requires a fresh send for that kind of request. The hint uses app metadata only. Automatic and Live front-window preview reject [known terminal bundle identifiers](desktop/Sources/OrbitUI/AutomaticAppPolicy.swift) before window lookup. Embedded shells and unlisted terminal apps can escape that check. Exclude their host apps in Privacy. Explicit manual app selection has its own permissions.

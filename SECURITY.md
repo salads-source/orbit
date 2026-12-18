@@ -4,6 +4,10 @@ Orbit is a local developer preview for a trusted macOS user. It can operate real
 
 ## Boundary and authority
 
+The Spotify adapter binds an explicit music request to the installed code signature and running process. A cold launch must finish under the expected identity. A search result needs one track and one to eight distinct, linked artist credits in the same visible row. Title and the named artist must match exactly after case and whitespace normalization. Conflicting versions fail closed. Orbit rechecks the original query, ordered artist identities and recording before one playback request. A foreground change while the user checks the device may leave that named-player request intact. Draft edits, a new session or a policy change still invalidate it.
+
+The player’s local interface does not attest to the current speaker. Choosing **Play on selected device** relies on the user checking Spotify. Playback confirmation requires the expected track ID, title, matching artist metadata and a playing state. It cannot prove audio reached any specific speaker.
+
 For an Accessibility click, a new window title or unrelated label never proves success. A linked output must be visible, within the pinned window and associated with the original sender before and after the press. A replaced output needs a unique stable identifier. An anonymous output requires the original handle, reference and bounds. A clipped tree or an explicit mask disables indirect evidence. If the evidence disappears, Orbit stops without pressing again.
 
 | Principal | Authority | Restrictions |

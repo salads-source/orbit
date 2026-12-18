@@ -55,16 +55,33 @@ struct MusicPlaybackPane: View {
                 HStack(alignment: .firstTextBaseline) {
                     Image(systemName: music.verified ? "checkmark.circle.fill" : "music.note")
                         .foregroundStyle(Ink.accent)
-                    Text(choice.title + " • " + choice.artist)
+                    Text(choice.title + " • " + (music.outputReview?.artists ?? choice.artist))
                         .font(.subheadline.weight(.semibold))
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 6)
                     Text(choice.service.rawValue).font(.caption).foregroundStyle(.secondary)
                 }
-                if music.needsReview && !music.busy {
+                if let review = music.outputReview {
+                    Text(
+                        "Check the device in Spotify. Choose “This computer” to listen here. Orbit can’t read or change the selected speaker."
+                    )
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Label("Waiting for you", systemImage: "speaker.wave.2")
+                            .foregroundStyle(.secondary).font(.caption)
+                        Spacer()
+                        Button("Cancel") { music.cancel() }
+                        Button("Play on selected device") {
+                            music.confirmOutput(review.id, in: studio)
+                        }
+                        .buttonStyle(.borderedProminent).tint(Ink.accent)
+                        .accessibilityHint("Confirm this song and the device you checked in Spotify.")
+                    }.controlSize(.small)
+                } else if music.needsReview && !music.busy {
                     Text(
                         choice.service == .spotify
-                            ? "Open Spotify in the background, search by title and artist, read matching results and play one exact recording. Spotify can use its network and selected speaker."
+                            ? "Open Spotify in the background and search for this song and artist using your signed-in account. Check the device before playback."
                             : "Open Music in the background, search your library and play one exact recording. Music can stream the song to its selected speaker."
                     )
                     .font(.caption).foregroundStyle(.secondary).fixedSize(
@@ -77,8 +94,10 @@ struct MusicPlaybackPane: View {
                     HStack {
                         Spacer()
                         Button("Cancel") { music.cancel() }
-                        Button("Find & play") { music.approve(in: studio) }
-                            .buttonStyle(.borderedProminent).tint(Ink.accent)
+                        Button(choice.service == .spotify ? "Find song" : "Find & play") {
+                            music.approve(in: studio)
+                        }
+                        .buttonStyle(.borderedProminent).tint(Ink.accent)
                     }.controlSize(.small)
                 } else {
                     HStack {

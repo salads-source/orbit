@@ -52,6 +52,7 @@ struct MusicIdentity: Sendable {
         options.activates = false
         options.addsToRecentItems = false
         options.createsNewApplicationInstance = false
+        options.allowsRunningApplicationSubstitution = false
         options.promptsUserIfNeeded = false
         return options
     }
@@ -73,7 +74,7 @@ struct MusicIdentity: Sendable {
 actor MusicPlaybackNative: MusicPlayer {
     let identity: MusicIdentity
     private let events: MusicEvents
-    private var proposed: MusicTrack?
+    private var proposed: (request: MusicRequest, track: MusicTrack)?
 
     private init(_ identity: MusicIdentity) {
         self.identity = identity
@@ -90,19 +91,33 @@ actor MusicPlaybackNative: MusicPlayer {
         try await Task.detached { try MusicIdentity.installed(app, service) }.value
         try check()
         guard try CommandEnvironment.app(at: app.url) == app else { throw MusicIdentity.unavailable }
-        if app.pid == nil {
+        var expected = app.pid
+        if expected == nil {
             try check()
-            _ = try await NSWorkspace.shared.openApplication(
+            let opened = try await NSWorkspace.shared.openApplication(
                 at: app.url, configuration: MusicIdentity.configuration())
+            guard opened.bundleIdentifier == service.bundle, opened.bundleURL?.path == app.url.path
+            else { throw MusicIdentity.unavailable }
+            expected = opened.processIdentifier
+            let deadline = ContinuousClock.now.advanced(by: .seconds(12))
+            while !opened.isFinishedLaunching {
+                try check()
+                guard !opened.isTerminated, ContinuousClock.now < deadline else {
+                    throw UserIssue("The music app didn’t finish opening. Nothing was sent.")
+                }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            guard !opened.isTerminated else { throw MusicIdentity.unavailable }
         }
         try check()
         let running = try CommandEnvironment.app(at: app.url)
-        guard running.bundle == service.bundle, let pid = running.pid, app.pid == nil || app.pid == pid
+        guard running.bundle == service.bundle, let pid = running.pid, expected == pid
         else { throw MusicIdentity.unavailable }
         return MusicPlaybackNative(MusicIdentity(service: service, url: app.url, pid: pid))
     }
 
     func search(_ request: MusicRequest, check: MusicCheck) async throws -> [MusicTrack] {
+        proposed = nil
         guard request.service == identity.service else { throw MusicIdentity.unavailable }
         try await check()
         try identity.validate()
@@ -116,26 +131,25 @@ actor MusicPlaybackNative: MusicPlayer {
         } else {
             results = try events.libraryMatches(request)
         }
-        proposed = try request.exact(results)
+        proposed = (request, try request.exact(results))
         return results
     }
 
     func play(_ track: MusicTrack, check: MusicCheck) async throws {
-        guard track == proposed else { throw MusicIdentity.unavailable }
+        guard let proposal = proposed, track == proposal.track else { throw MusicIdentity.unavailable }
         proposed = nil
         try await check()
         try identity.validate()
         if identity.service == .spotify {
-            let request = MusicRequest(service: .spotify, title: track.title, artist: track.artist)
-            guard let results = try SpotifySurface.read(request, pid: identity.pid),
-                try request.exact(results).id == track.id
-            else {
-                throw UserIssue("Spotify’s search changed. No playback request was sent.")
-            }
+            // The spoken artist may be a secondary credit. Preserve the
+            // actual search and compare the full ordered proof after review.
+            let results = try SpotifySurface.read(proposal.request, pid: identity.pid)
+            try proposal.request.revalidateSpotify(track, in: results)
         } else {
             try events.verifyLibraryReference(track)
         }
         try await check()
+        try identity.validate()
         try events.play(track)
     }
 

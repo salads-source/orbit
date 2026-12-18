@@ -2,7 +2,9 @@
 
 A native keyboard and voice assistant for macOS. Press Control–Option–Space and tell Orbit what you want to do. You can name a website, work in an app, ask about the front window, or find a file in a folder you choose. Once a step starts, its target stays fixed when you switch away. SwiftUI and AppKit own the command bar, voice controls and emergency stop. The local Python engine authorises and verifies one action at a time.
 
-**Local developer preview · 0.1.12.** Choose **Live** for consecutive commands or **Dry run** to preview a proposed action. Live can stay available between instructions. Changing another app normally requires review. See [test evidence and limitations](IMPLEMENTATION_STATUS.md) before enabling external apps and providers.
+**Local developer preview · 0.1.13.** Choose **Live** for consecutive commands or **Dry run** to preview a proposed action. Live can stay available between instructions. Changing another app normally requires review. See [test evidence and limitations](IMPLEMENTATION_STATUS.md) before enabling external apps and providers.
+
+For a [one-utterance Spotify request](docs/DESKTOP.md#play-a-song-from-a-cold-start), start Live with the optional next-song search enabled. Name a song and one credited artist. The device and recording still need your approval before playback.
 
 <img src="docs/images/automatic.png" alt="Orbit’s floating bar with Automatic targeting, voice controls and Dry run" width="646">
 
@@ -113,7 +115,7 @@ For a simple browsing command, try `Click Next page until you see “Release not
 
 For a read-only trial with a configured model, try `Read this page and summarise it in one sentence. Do not click anything.` In **Agents → Activity**, look for **Model response** and **Read the result**. The read checks that the permitted source stayed the same. Review the answer against **What Orbit sees**. A remote model may charge for the request.
 
-**Orbit 0.1.12 ships extension 0.1.6.** If Chrome shows an older version, choose **Chrome → Update registration** in Orbit. Then click the reload arrow on the existing **Orbit · Assigned tabs** entry at `chrome://extensions` once and verify the version. No extension is required for fresh private websites.
+**Orbit 0.1.13 ships extension 0.1.6.** If Chrome shows an older version, choose **Chrome → Update registration** in Orbit. Then click the reload arrow on the existing **Orbit · Assigned tabs** entry at `chrome://extensions` once and verify the version. No extension is required for fresh private websites.
 
 [Browser setup, troubleshooting and demonstration recording](docs/BROWSER.md) cover host registration, temporary profiles, popup restrictions and real browser tests.
 
