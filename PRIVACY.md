@@ -4,7 +4,9 @@ Orbit starts in dry-run with the offline **Mock** provider, local-only model acc
 
 ## Music requests
 
-Explicit requests naming Spotify can use the signed-in desktop app. The local adapter checks the title, artist and combined query against the task's privacy policy before sending the search to Spotify. The player can use its own network and account. The music adapter sends no playlist, screen content, audio or song metadata to the planner. It uses the local player connection and inspects visible search results through Accessibility. The Live activity receipt stores the service and the verification result without the title or credits.
+The experimental Spotify integration checks the title, artist and combined query against the task's privacy policy. Check the destination shown in the review. A public search sends the title and artist to `open.spotify.com` in a separate signed-out browser and repeats the lookup before playback. A desktop search uses the signed-in Spotify app and reads visible results through Accessibility. The player can use its own network and account. Local-only model access still allows these searches.
+
+The music adapter sends no playlist, screen content, audio or song metadata to the planner. The Live activity receipt stores the service and verification result without the title or credits.
 
 By default the user reviews a search first. Live can instead grant one search for the next named track. This permission is temporary and separate from playback. Spotify controls which device plays the song. Check the device in Spotify before confirming in Orbit. A session permission can allow subsequent named songs without another speaker review while the grant is active. The player can continue after Orbit stops. See [device checks](docs/DESKTOP.md#play-a-song-from-a-cold-start).
 

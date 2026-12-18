@@ -14,7 +14,25 @@ This checklist is the continuation point. A checked phase means its integration 
 - [x] 9 · File recovery, dependencies, workflow recording and deterministic replay
 - [x] 10 · Integration, visual QA, benchmark, packaging, docs and final acceptance
 
-## 18 December 2026 · Suggested stopping point
+## 18 December 2026 · General interaction and voice trial
+
+- [x] Check [Freefall's MIT licence](https://github.com/walidboulanouar/freefall/blob/6557f210e3569c6496ae322391da630d515460d6/LICENSE) and inspect its [planner context](https://github.com/walidboulanouar/freefall/blob/6557f210e3569c6496ae322391da630d515460d6/src/freefall/brain/loop.py#L1747-L1776), [activity-sensitive frame loop](https://github.com/walidboulanouar/freefall/blob/6557f210e3569c6496ae322391da630d515460d6/src/freefall/live/agent.py#L366-L423), [AX and pixel resolver](https://github.com/walidboulanouar/freefall/blob/6557f210e3569c6496ae322391da630d515460d6/src/freefall/live/resolve.py#L254-L276) and [interruption handling](https://github.com/walidboulanouar/freefall/blob/6557f210e3569c6496ae322391da630d515460d6/src/freefall/live/agent.py#L529-L558).
+- [x] Open up app-addressed goals in [continuous speech](desktop/Sources/OrbitUI/Voice.swift) and [typed commands](desktop/Sources/OrbitUI/AutomaticRouting.swift). Tests use final transcripts. Require a unique local app name and retain consent boundaries.
+- [x] Carry optional enabled, expanded, selected and focused flags through the native observation, privacy filter, model request and preview. Block known-disabled writes. Synthetic tests cover state-only changes, masking and missing state.
+- [x] Freeze a separate evaluation with three randomized multi-panel goals and a negative-control suite. The [manifest](benchmarks/held_out/SHA256SUMS) digest is `b149411598142191f09c8b90194cb0b73a2c44555cfee08db9c3e9b0609f442b`. Scripted checks validate the grader only.
+- [x] Render only the dedicated in-app test view to video. Test on decoded frames, including dimensions, colour, orientation, time and absence of audio. Synthesis and recognition use in-memory PCM, independent of the microphone.
+- [x] Install and verify 0.1.14. Lint and the default suite passed (1,842 engine tests, 73 supporting checks, 36 extension checks and 522 Swift passes with five skips). The app and fixture matched the staged artifacts.
+- [x] Run one generated instruction through local Whisper with the player closed. The microphone stayed off. The first **Find song** receipt was rejected before launching the player. Decoded the 21.65 s silent panel recording locally (152 frames, 1240 × 840). Preserved the failed attempt as `recordings/Spotify-voice-test-unverified.mp4` outside source control.
+- [x] Reproduce the failure by switching apps before search and restore the exact named request across focus changes. Test duplicate and stale buttons, edits and revocations. Reject incomplete or conflicting track evidence after speaker review. The focused Swift checks passed with two opt-in Apple Music skips.
+- [x] Verify and install 0.1.15. 527 default Swift passes and five skips. Four installed-player metadata checks passed separately. The first new recording correctly stopped at a missing macOS Accessibility grant. After the grant was renewed, Spotify opened from closed and the user saw the requested search result. The AX query-field check could not establish the evidence. Neither attempt sent a playback command. See the local files `recordings/Spotify-voice-test-accessibility.mp4` and `recordings/Spotify-voice-test-cold-start.mp4`.
+- [x] Add a signed-out, scoped results reader with link validation, input and output privacy checks, explicit review of a release, cancellation and a fresh lookup before playback. No title or artist is embedded in the production reader. Live public reads found six candidate releases of Sprinter for Dave, six for Central Cee and four of Blinding Lights for The Weeknd. Get Lucky for Daft Punk yielded no exact candidates. The native client to engine integration test found the same first release twice. These browser reads do not establish playback.
+- [x] Move generated speech test inputs to a private, one-use local temporary directory. Check path ownership, link substitution, cancellation during a suspended open and publication. Never record other windows or user audio.
+- [x] Verify and install 0.1.16. The default Python suite passed 1,851 tests. The package checks and an independent signed-out catalog lookup passed. In the recorded cold start, local speech recognition transcribed the command and Spotify opened. Orbit stopped when it could not verify the player identity. The recording stays local.
+- [ ] Verify playback end to end. The 0.1.16 run stopped before speaker approval or a playback request. This is an experimental app integration and provides no evidence of general model control.
+- [ ] Carry a bounded selection of verified, filtered facts across panels. Keep them out of action authority and completion evidence. Recheck privacy on each turn.
+- [ ] Freeze the production path and measure the unseen tasks independently. Keep fixture, offline and live results separate.
+
+## 18 December 2026 · Earlier checkpoint
 
 **0.1.13, build 15 is a developer preview.** The installed copy was checked against the staged build. The local package is `build/updates/0.1.13/Orbit-macOS-arm64.zip`. The [default checks](BENCHMARKS.md) passed with exclusions. No further playback, account use or developer installation is needed to preserve this checkpoint.
 
@@ -362,7 +380,7 @@ Ran on macOS 26.6.2 arm64 on 17 December 2026 Singapore time. These are local re
 | `make benchmark` | All 19 timed isolated searches verified their results. [Method, timings and raw samples](BENCHMARKS.md). |
 | `make archive test-package test-package-apple` | Ad-hoc signing, ZIP validation and SHA-256 check passed. Ran the copied app and extracted ZIP, registered and removed a temporary host, operated an assigned tab while a second window stayed focused, ran the native walkthrough and verified signatures after exit. The extracted ZIP also completed the optional Apple search. |
 
-The listed suites cover 398 Python, 9 TypeScript and 95 XCTest cases. This count excludes the separate AppKit and release walkthroughs and earlier development reruns. The signed local release is in `build/Orbit.app`. Its archive and checksum are alongside it in `build/`. These are ignored build outputs. Use [the build guide](README.md#build-and-verification) to reproduce them.
+The listed suites cover 398 Python, 9 TypeScript and 95 XCTest cases. This count excludes the separate AppKit and release walkthroughs and earlier development reruns. The signed local release is in `build/Orbit.app`. Its archive and checksum are alongside it in `build/`. These are ignored build outputs. Use [the build guide](docs/GUIDE.md#build-and-verification) to reproduce them.
 
 ## Implementation history
 

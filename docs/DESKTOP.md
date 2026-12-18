@@ -84,9 +84,11 @@ After a successful text-only native turn the original task can wait without poll
 
 ### Play a song from a cold start
 
+**Experimental.** The latest 0.1.16 test opened Spotify but stopped at player verification before playback. The following steps describe the intended flow.
+
 1. Start with Spotify quit and a previously signed-in desktop account. This uses your account and can affect listening history. No Chrome extension, model key or browser assignment is required.
 2. In **Control–Option–Space → Live**, enable **Keep listening on this Mac between requests** and **Open Spotify and find my next named song. Ask before playing.** Choose **Start Live**. If Live is already running, you can simply make the request and click **Find song** once at review.
-3. Speak one sentence, `Open Spotify and play [title] by [artist]`. Name one credited artist. Orbit checks the complete request locally before lookup. macOS may ask to let Orbit control Spotify under Automation. Accessibility lets Orbit inspect the search results. It does not require an additional grant for Terminal.
+3. Speak one sentence, `Open Spotify and play [title] by [artist]`. Name one credited artist. Orbit checks the complete request locally before lookup. macOS may ask to let Orbit control Spotify under Automation. A one-off **Find song** review may offer a separate signed-out lookup at `open.spotify.com`. The desktop search path uses Accessibility to inspect Spotify’s results. Terminal needs no additional access.
 4. Check the title and credits in Orbit. Use [Spotify's device picker](https://support.spotify.com/us/article/spotify-connect/) to check **This computer**. Orbit cannot select or verify the speaker. If the device is unclear, cancel. Otherwise select **Play on selected device** once. Orbit stops listening before playback to avoid treating music as a command.
 5. A verified receipt requires Spotify to report playing the same recording. If the search changed, the result is ambiguous, the wrong title was transcribed or playback was uncertain, inspect the player before making any new request. Orbit does not automatically press play again.
 
