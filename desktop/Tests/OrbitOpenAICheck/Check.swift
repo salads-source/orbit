@@ -38,6 +38,14 @@ enum OrbitOpenAICheck {
             }
             let args = Array(CommandLine.arguments.dropFirst())
             #if DEBUG && ORBIT_OFFICE_TRIAL && ORBIT_PUBLIC_DAY
+                if args == [HeldOutTrial.offline] {
+                    try HeldOutChecks.run()
+                    return
+                }
+                if args == [HeldOutTrial.paid] {
+                    try await HeldOutTrial().run()
+                    return
+                }
                 if args == ["--check-timebox"] {
                     try await InteractionTrial(
                         live: false, video: true, publicOnly: true,
