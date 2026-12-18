@@ -19,7 +19,7 @@ enum PointInput {
         var hit: AXUIElement?
         let root = AXUIElementCreateSystemWide()
         guard AXUIElementCopyElementAtPosition(root, Float(point.x), Float(point.y), &hit) == .success,
-            let hit, hit.pid == tree.process.processIdentifier, !hit.protected,
+            let hit, hit.pid == tree.process.processIdentifier, !hit.protected, tree.permitsWrite(hit),
             let owning = hit.element(kAXWindowAttribute), CFEqual(owning, tree.window)
         else { throw UserIssue("Another window covers this point or the control is protected.") }
         return hit
@@ -125,6 +125,9 @@ enum PointInput {
         down.flags = flags
         up.flags = []
         try requireFocus(tree)
+        guard tree.permitsWrite(focus),
+            let target = tree.app.element(kAXFocusedUIElementAttribute), CFEqual(focus, target)
+        else { throw UserIssue("The focused control changed or became disabled.") }
         try gate.post(down, epoch: epoch)
         // The matching key-up is unconditional, even if an emergency stop just arrived.
         up.setIntegerValueField(.eventSourceUserData, value: NativeGate.eventTag)

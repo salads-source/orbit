@@ -39,6 +39,12 @@ struct NativeEdit: Equatable {
 /// Native AX selection operates on a row or cell itself. It does not take
 /// a second option name like a browser select element.
 enum NativeControlRules {
+    /// Some controls never publish AXEnabled. If an explicit enabled state
+    /// was reviewed, losing that evidence also invalidates the action.
+    static func permitsWrite(observed: Bool?, live: Bool?) -> Bool {
+        live != false && (observed == nil || (observed == true && live == true))
+    }
+
     static func matchesSelection(
         id: String, value: String?, elements: [Element], viewport: CGSize, clipped: Bool
     ) -> Bool {
@@ -79,13 +85,25 @@ enum NativeControlRules {
 }
 
 extension NativeTree {
+    func permitsWrite(_ control: AXUIElement) -> Bool {
+        let live = control.attribute(kAXEnabledAttribute) as? Bool
+        guard live != false, !control.bool("AXHidden") else { return false }
+        for row in elements where row.enabled != nil {
+            guard let handle = handles[row.id], CFEqual(handle, control) else { continue }
+            if !NativeControlRules.permitsWrite(observed: row.enabled, live: live) { return false }
+        }
+        return true
+    }
+
     func matchesControl(_ id: String, control: AXUIElement, requireEnabled: Bool = true) -> Bool {
         guard let current = handles[id], CFEqual(current, control),
             let row = elements.first(where: { $0.id == id }), current.role == row.role,
             !row.sensitive,
             let owner = current.element(kAXWindowAttribute), CFEqual(owner, window),
             current.pid == process.processIdentifier, !current.protected, !current.bool("AXHidden"),
-            !requireEnabled || current.attribute(kAXEnabledAttribute) as? Bool != false,
+            !requireEnabled
+                || NativeControlRules.permitsWrite(
+                    observed: row.enabled, live: current.attribute(kAXEnabledAttribute) as? Bool),
             let bounds = current.frame, bounds.intersects(frame),
             bounds.intersection(frame).offsetBy(dx: -frame.minX, dy: -frame.minY) == row.bounds?.cg
         else { return false }

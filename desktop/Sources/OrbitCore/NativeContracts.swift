@@ -23,13 +23,36 @@ public struct Element: Codable, Sendable, Equatable {
     public let text: String
     public let bounds: Rect?
     public let sensitive: Bool
-    public init(id: String, role: String, text: String, bounds: Rect? = nil, sensitive: Bool = false) {
+    /// Absent means the target didn't report the state. A false value is evidence.
+    public let enabled, selected, expanded, focused: Bool?
+    public init(
+        id: String, role: String, text: String, bounds: Rect? = nil, sensitive: Bool = false,
+        enabled: Bool? = nil, selected: Bool? = nil, expanded: Bool? = nil, focused: Bool? = nil
+    ) {
         self.id = id
         self.role = role
         self.text = text
         self.bounds = bounds
         self.sensitive = sensitive
+        self.enabled = sensitive ? nil : enabled
+        self.selected = sensitive ? nil : selected
+        self.expanded = sensitive ? nil : expanded
+        self.focused = sensitive ? nil : focused
     }
+
+    public var stateDescription: String {
+        describeControl(enabled: enabled, selected: selected, expanded: expanded, focused: focused)
+    }
+}
+
+/// Format only the four platform flags, identically in the local prompt and inspector.
+func describeControl(enabled: Bool?, selected: Bool?, expanded: Bool?, focused: Bool?) -> String {
+    [
+        enabled.map { $0 ? "Enabled" : "Disabled" },
+        selected.map { $0 ? "Selected" : "Not selected" },
+        expanded.map { $0 ? "Expanded" : "Collapsed" },
+        focused.map { $0 ? "Focused" : "Not focused" },
+    ].compactMap { $0 }.joined(separator: " · ")
 }
 
 public struct OCRResult: Codable, Sendable {

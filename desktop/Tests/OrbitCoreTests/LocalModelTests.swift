@@ -4,6 +4,28 @@ import XCTest
 @testable import OrbitCore
 
 final class LocalModelTests: XCTestCase {
+    func testNativeFlagsReachTheLocalPromptExactlyAsInspected() throws {
+        let json = """
+            {"role":"planner","source":"accessibility","origin":"","instruction":"Show details",
+            "actions":["click","read"],"history":[],"controls":[
+                {"number":1,"role":"AXButton","text":"Details","enabled":false,"focused":false},
+                {"number":2,"role":"AXRow","text":"More","expanded":false,"selected":true},
+                {"number":3,"role":"AXButton","text":"Exit"}]}
+            """
+        let request = try Wire.decode(LocalInput.self, Data(json.utf8))
+        let controls = [
+            Element(id: "hidden-id", role: "AXButton", text: "Details", enabled: false, focused: false),
+            Element(id: "row", role: "AXRow", text: "More", selected: true, expanded: false),
+            Element(id: "quit", role: "AXButton", text: "Exit"),
+        ]
+        let view = try LocalInput.observation(controls, source: request.source, origin: "")
+        XCTAssertTrue(try request.prompt().hasPrefix(view + "\n"))
+        XCTAssertTrue(view.contains("\"Details\" | Disabled · Not focused"))
+        XCTAssertTrue(view.contains("\"More\" | Selected · Collapsed"))
+        XCTAssertTrue(view.contains("\"Exit\"\n"))
+        XCTAssertFalse(view.contains("hidden-id"))
+    }
+
     private func query(_ fields: [String], history: [String] = []) -> LocalInput {
         var entries = fields.enumerated().map {
             LocalInput.Control(number: $0.offset + 1, role: "textbox", text: $0.element)

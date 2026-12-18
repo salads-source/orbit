@@ -47,7 +47,7 @@ enum NativeIdentity {
 
     /// Local revision only. Missing and explicitly false states invalidate
     /// each other, but neither is proof of a successful interaction.
-    static func controlState(enabled: Bool?, selected: Bool?, expanded: Bool?, focused: Bool)
+    static func controlState(enabled: Bool?, selected: Bool?, expanded: Bool?, focused: Bool?)
         -> String
     {
         [enabled, selected, expanded, focused].map { flag in
@@ -146,8 +146,8 @@ struct NativeTree {
                 throw UserIssue("A dialog must be reviewed before continuing.")
             }
             guard item.pid == pid, !role.isEmpty, role.count < 128 else { continue }
-            // AXChildren can include hidden rows when AXVisibleChildren is unavailable.
-            if (role == kAXRowRole || role == kAXCellRole) && item.bool("AXHidden") { continue }
+            // AXChildren can include hidden subtrees when AXVisibleChildren is unavailable.
+            if item.bool("AXHidden") { continue }
             let sensitive = item.protected
             if depth >= 14 || frontier.count >= limit { clipped = true }
             if !sensitive && depth < 14 && frontier.count < limit {
@@ -187,7 +187,8 @@ struct NativeTree {
                     edits[moved] = edits.removeValue(forKey: key)
                     elements[first] = Element(
                         id: moved, role: prior.role, text: prior.text,
-                        bounds: prior.bounds, sensitive: prior.sensitive)
+                        bounds: prior.bounds, sensitive: prior.sensitive, enabled: prior.enabled,
+                        selected: prior.selected, expanded: prior.expanded, focused: prior.focused)
                 }
                 key = NativeIdentity.identifier(seed + path, stable: false)
             }
@@ -201,16 +202,25 @@ struct NativeTree {
             }
             bytes += content.utf8.count
             guard bytes < 130_000 else { throw UserIssue("This window contains too much text.") }
+            let enabled = item.attribute(kAXEnabledAttribute) as? Bool
+            let chosen = item.attribute(kAXSelectedAttribute) as? Bool
+            let expanded = item.attribute(kAXExpandedAttribute) as? Bool
+            let focused = selected.map { CFEqual(item, $0) }
+            let interactive =
+                controls.contains(role)
+                || [
+                    "AXComboBox", "AXDisclosureTriangle", "AXLink", "AXMenuButton", "AXMenuBarItem",
+                    "AXPopUpButton", "AXScrollArea", "AXSortButton", "AXIncrementor",
+                ].contains(role)
             elements.append(
                 Element(
                     id: key, role: role, text: sensitive ? "" : content,
-                    bounds: Rect(visible), sensitive: sensitive))
-            let focused = selected.map { CFEqual(item, $0) } ?? false
+                    bounds: Rect(visible), sensitive: sensitive,
+                    enabled: interactive ? enabled : nil, selected: interactive ? chosen : nil,
+                    expanded: interactive ? expanded : nil, focused: interactive ? focused : nil))
             extra.append(
                 NativeIdentity.controlState(
-                    enabled: item.attribute(kAXEnabledAttribute) as? Bool,
-                    selected: item.attribute(kAXSelectedAttribute) as? Bool,
-                    expanded: item.attribute(kAXExpandedAttribute) as? Bool, focused: focused))
+                    enabled: enabled, selected: chosen, expanded: expanded, focused: focused))
         }
         guard window.frame == frame, try WindowMetadata.read(window) == metadata
         else { throw UserIssue("The window changed during observation. Check the target.") }

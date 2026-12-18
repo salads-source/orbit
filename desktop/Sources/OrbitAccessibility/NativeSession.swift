@@ -140,6 +140,7 @@ public actor NativeSession {
         if let id = action.target?.id {
             guard let current = tree.handles[id], !current.protected,
                 current.pid == tree.process.processIdentifier,
+                !action.action.mutates || tree.permitsWrite(current),
                 let rect = current.frame, rect.intersects(tree.frame)
             else {
                 throw UserIssue("The control is protected or unavailable.")
@@ -190,6 +191,9 @@ public actor NativeSession {
             action: action, control: witnessControl, tree: tree, explicitMasks: explicitMasks)
         var scrollReceipt: NativeScrollReceipt?
         let validate = {
+            if let control, !tree.permitsWrite(control) {
+                throw UserIssue("The control is disabled or no longer available.")
+            }
             try self.gate.check(epoch)
             guard AXIsProcessTrusted(), !tree.process.isTerminated else {
                 throw UserIssue("Application access was interrupted.")
@@ -304,12 +308,14 @@ public actor NativeSession {
         }
         func validBar() -> Bool {
             guard selected.pid == tree.process.processIdentifier, vertical(selected),
-                !selected.protected, !selected.bool("AXHidden"),
+                !selected.protected, tree.permitsWrite(selected),
                 let owner = selected.element(kAXWindowAttribute), CFEqual(owner, tree.window),
                 let area = selected.frame, area.intersects(tree.frame)
             else { return false }
             if control != nil {
-                guard let current = linkedBar(), CFEqual(current, selected) else { return false }
+                guard let control, tree.permitsWrite(control),
+                    let current = linkedBar(), CFEqual(current, selected)
+                else { return false }
             }
             return true
         }

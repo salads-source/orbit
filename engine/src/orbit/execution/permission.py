@@ -35,6 +35,17 @@ class Denied(Exception):
     """Safe explanation for the desktop, independent of untrusted text."""
 
 
+def _check_enabled_point(view: dict[str, Any], x: float, y: float) -> None:
+    """A coordinate fallback cannot override an explicitly disabled native control."""
+    for row in view.get("elements", []):
+        if row.get("enabled") is False and (bounds := row.get("bounds")):
+            if (
+                bounds["x"] <= x < bounds["x"] + bounds["width"]
+                and bounds["y"] <= y < bounds["y"] + bounds["height"]
+            ):
+                raise Denied("The control at this point is disabled.")
+
+
 @dataclass(frozen=True, slots=True)
 class Proposal:
     action: Action
@@ -239,6 +250,11 @@ class PermissionEvaluator:
         t = a.target
         if a.action == "press":
             if self.spec.target.startswith("native:"):
+                if any(
+                    e.get("focused") is True and e.get("enabled") is False
+                    for e in view.get("elements", [])
+                ):
+                    raise Denied("The focused control is disabled.")
                 if t or (a.value or "").lower() not in {
                     "return",
                     "enter",
@@ -272,8 +288,15 @@ class PermissionEvaluator:
         if a.action == "scroll" and t and not self.spec.target.startswith("native:"):
             raise Denied("Browser scrolling applies to the assigned viewport.")
         if t and t.type == "element":
-            if not any(t.id == e["id"] for e in view["elements"]):
+            controls = [e for e in view["elements"] if t.id == e["id"]]
+            if len(controls) != 1:
                 raise Denied("The element is hidden, ambiguous or no longer visible.")
+            if (
+                a.action not in READ
+                and self.spec.target.startswith("native:")
+                and controls[0].get("enabled") is False
+            ):
+                raise Denied("The selected control is disabled.")
             if (
                 a.action == "select"
                 and self.spec.target.startswith("native:")
@@ -307,6 +330,8 @@ class PermissionEvaluator:
                 for m in view.get("masked_regions", [])
             ):
                 raise Denied("The point is protected.")
+            if self.spec.target.startswith("native:") and a.action not in READ:
+                _check_enabled_point(view, t.x, t.y)
         if a.action == "press" and (self.spec.policy.masks or self.spec.policy.hidden_ids):
             raise Denied("Use an explicit visible control while masks are active.")
         if a.action == "drag":
@@ -325,6 +350,8 @@ class PermissionEvaluator:
                 and 0 <= y < view["height"]
             ):
                 raise Denied("The drag must end inside the authorised view.")
+            if self.spec.target.startswith("native:"):
+                _check_enabled_point(view, x, y)
         if a.action == "navigate":
             try:
                 origin = web_origin(a.value or "")

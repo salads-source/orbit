@@ -10,7 +10,7 @@ from collections.abc import Iterable
 from typing import Any, get_args
 from urllib.parse import unquote, urlsplit
 
-from orbit.contracts import RawView, Verb
+from orbit.contracts import ControlState, RawView, Verb
 from orbit.observation.layout import table_positions
 
 from .calendar import printed_days
@@ -229,6 +229,19 @@ class PrivacyFilter:
             }
             if item.bounds:
                 element["bounds"] = item.bounds.model_dump()
+            # Only the window's surviving, recognised AX controls can carry
+            # state. Never infer flags from labels, OCR or web-supplied data.
+            if (
+                raw.target.startswith("native:")
+                and raw.source in {"native", "accessibility"}
+                and not item.sensitive
+                and element["role"].startswith("AX")
+                and element["role"] not in {"AXWindow", "AXApplication", "AXStaticText"}
+            ):
+                for key in ControlState.model_fields:
+                    flag = getattr(item, key)
+                    if type(flag) is bool:
+                        element[key] = flag
             used += len(_packed(element))
             if used > 48000:
                 break

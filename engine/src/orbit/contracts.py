@@ -49,7 +49,16 @@ class NavigationHint(Strict):
     enabled: bool
 
 
-class Element(Strict):
+class ControlState(Strict):
+    """Optional native AX evidence. Missing and explicitly false are distinct."""
+
+    enabled: bool | None = None
+    selected: bool | None = None
+    expanded: bool | None = None
+    focused: bool | None = None
+
+
+class Element(ControlState):
     id: Identity
     role: str = Field(min_length=1, max_length=128)
     text: str = Field(max_length=16384)

@@ -10,7 +10,7 @@ from typing import Any, Literal
 
 from pydantic import Field, ValidationError
 
-from orbit.contracts import Action, Rect, Strict, Target, TargetLost, Verb
+from orbit.contracts import Action, ControlState, Rect, Strict, Target, TargetLost, Verb
 from orbit.privacy import PrivacyBlocked, SanitizedObservation
 
 from .base import Capabilities, Decision, ErrorCode, ProviderError, empty_metrics
@@ -64,7 +64,7 @@ SUPPORTED = frozenset(
 )
 
 
-class VisibleControl(Strict):
+class VisibleControl(ControlState):
     number: int = Field(ge=1, le=128)
     role: str = Field(max_length=128)
     text: str = Field(max_length=16384, repr=False)
@@ -179,6 +179,10 @@ def _prepare(
             number=i,
             role=e["role"],
             text=e["text"],
+            enabled=e.get("enabled"),
+            selected=e.get("selected"),
+            expanded=e.get("expanded"),
+            focused=e.get("focused"),
             bounds=e.get("bounds")
             if e["role"] in {"cell", "gridcell", "rowheader", "columnheader"}
             else None,
@@ -207,7 +211,7 @@ def _prepare(
         origin=snapshot["origin"],
         source=snapshot["source"],
     )
-    if len(request.model_dump_json().encode()) > 36_000:
+    if len(request.model_dump_json(exclude_none=True).encode()) > 36_000:
         raise ProviderError(
             "The local view is too large. Narrow the target or choose another provider.",
             "unavailable",

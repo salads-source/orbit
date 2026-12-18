@@ -13,6 +13,10 @@ public struct LocalInput: Codable, Sendable {
         public let role: String
         public let text: String
         public var bounds: Rect? = nil
+        public var enabled: Bool? = nil
+        public var selected: Bool? = nil
+        public var expanded: Bool? = nil
+        public var focused: Bool? = nil
     }
     public let role: Role
     public let instruction: String

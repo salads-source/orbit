@@ -104,7 +104,7 @@ class Service:
         ):
             raise TargetLost("Unexpected model binding")
         return await self.session().call_native(
-            tid, target, "infer", local_input=query.model_dump()
+            tid, target, "infer", local_input=query.model_dump(exclude_none=True)
         )
 
     async def open(self) -> None:

@@ -302,6 +302,13 @@ def encode(
                     )
             else:
                 system += " If nothing has run, first use read to verify the evidence."
+            if snapshot.get("source") in {"native", "accessibility"}:
+                system += (
+                    " When present, enabled, selected, expanded and focused describe the "
+                    "current control. Missing states are unknown. Avoid disabled inputs. "
+                    "Compare the requested state with the observed state before toggling. "
+                    "A focused control alone is not proof that a change succeeded."
+                )
             if image and _visual_target(snapshot):
                 system += (
                     " This native window allows point targets as a fallback when no visible "

@@ -44,9 +44,14 @@ public struct RenderedPreview {
         if case .array(let items) = raw["elements"] {
             elements = items.compactMap { item in
                 guard let id = item["id"]?.string, let role = item["role"]?.string else { return nil }
+                func flag(_ key: String) -> Bool? {
+                    guard case .bool(let value) = item[key] else { return nil }
+                    return value
+                }
                 return Element(
                     id: id, role: role, text: item["text"]?.string ?? "",
-                    bounds: Self.geometry(item["bounds"]))
+                    bounds: Self.geometry(item["bounds"]), enabled: flag("enabled"),
+                    selected: flag("selected"), expanded: flag("expanded"), focused: flag("focused"))
             }
         } else {
             elements = []
@@ -255,6 +260,9 @@ struct PreviewPanel: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(element.role.capitalized).help(element.id)
                                 .font(.caption.weight(.medium)).foregroundStyle(.secondary).lineLimit(2)
+                            if !element.stateDescription.isEmpty {
+                                Text(element.stateDescription).font(.caption).foregroundStyle(.secondary)
+                            }
                             if !element.text.isEmpty { Text(element.text).textSelection(.enabled) }
                         }.frame(maxWidth: .infinity, alignment: .leading)
                         if let scope = studio.maskScope(for: task), element.bounds != nil,

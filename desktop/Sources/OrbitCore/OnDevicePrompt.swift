@@ -26,8 +26,12 @@ extension LocalInput {
                 }
                 lines += orderedColumns(grid)
             } else {
+                let state = describeControl(
+                    enabled: control.enabled, selected: control.selected,
+                    expanded: control.expanded, focused: control.focused)
                 lines.append(
-                    "\(control.number) | \(try quoted(control.role)) | \(try quoted(control.text))")
+                    "\(control.number) | \(try quoted(control.role)) | \(try quoted(control.text))"
+                        + (state.isEmpty ? "" : " | " + state))
                 i += 1
             }
         }
@@ -40,7 +44,10 @@ extension LocalInput {
         -> String
     {
         let entries = elements.enumerated().map { index, element in
-            Control(number: index + 1, role: element.role, text: element.text, bounds: element.bounds)
+            Control(
+                number: index + 1, role: element.role, text: element.text, bounds: element.bounds,
+                enabled: element.enabled, selected: element.selected,
+                expanded: element.expanded, focused: element.focused)
         }
         return try format(entries, source: source, origin: origin)
     }

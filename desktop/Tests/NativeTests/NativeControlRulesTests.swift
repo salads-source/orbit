@@ -7,6 +7,32 @@ import XCTest
 final class NativeControlRulesTests: XCTestCase {
     private let visible = Rect(x: 2, y: 10, width: 72, height: 18)
 
+    func testDisabledOrLostEnabledStateCannotPermitWrites() {
+        for value: Bool? in [nil, false, true] {
+            XCTAssertFalse(NativeControlRules.permitsWrite(observed: false, live: value))
+            XCTAssertFalse(NativeControlRules.permitsWrite(observed: value, live: false))
+        }
+        XCTAssertFalse(NativeControlRules.permitsWrite(observed: true, live: nil))
+        XCTAssertTrue(NativeControlRules.permitsWrite(observed: true, live: true))
+        XCTAssertTrue(NativeControlRules.permitsWrite(observed: nil, live: nil))
+    }
+
+    func testWindowStateWireOmitsUnknownAndProtectedAttributes() throws {
+        let hidden = Element(
+            id: "hidden", role: "AXTextField", text: "", sensitive: true,
+            enabled: true, selected: false, expanded: true, focused: true)
+        let visible = Element(
+            id: "edit", role: "AXTextField", text: "Query", enabled: false, focused: false)
+        let data = try Wire.encode([hidden, visible])
+        let rows = try Wire.decode([[String: JSONValue]].self, data)
+        XCTAssertEqual(Set(rows[0].keys), ["id", "role", "text", "sensitive"])
+        XCTAssertEqual(Set(rows[1].keys), ["id", "role", "text", "sensitive", "enabled", "focused"])
+        XCTAssertEqual(try Wire.decode([Element].self, data), [hidden, visible])
+        let unknown = Element(id: "edit", role: "AXTextField", text: "Query")
+        XCTAssertNotEqual(
+            try NativeIdentity.fingerprint([unknown]), try NativeIdentity.fingerprint([visible]))
+    }
+
     private func field(
         _ value: String?, _ role: String = "AXTextField", sensitive: Bool = false,
         clipped: Bool = false
