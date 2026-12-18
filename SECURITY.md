@@ -4,6 +4,8 @@ Orbit is a local developer preview for a trusted macOS user. It can operate real
 
 ## Boundary and authority
 
+For an Accessibility click, a new window title or unrelated label never proves success. A linked output must be visible, within the pinned window and associated with the original sender before and after the press. A replaced output needs a unique stable identifier. An anonymous output requires the original handle, reference and bounds. A clipped tree or an explicit mask disables indirect evidence. If the evidence disappears, Orbit stops without pressing again.
+
 | Principal | Authority | Restrictions |
 | --- | --- | --- |
 | Signed native client | User input, Keychain access, selection of windows and permissions, task management and emergency stop | Privileged macOS actions require the appropriate OS grants and an active native session. |

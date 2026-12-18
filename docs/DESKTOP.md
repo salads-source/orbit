@@ -155,6 +155,8 @@ Repeated clicks have a separate, much narrower permission. On supported Next and
 
 ## Reading an action receipt
 
+Expand the command bar history or open **Inspect agent → Activity**. Each checked action shows its decision source when the action and receipt agree. **Model planner** and **Model within a requested step** both indicate a model proposal. **Local command** is a direct command. A provider in the picker only indicates a configuration. If the lists cannot be paired exactly, use **Who chose each action? → Show steps** for the separate records. Export before quitting if you want to keep them.
+
 ![Live Activity showing a verified file creation, rename and undo in private test storage](images/live-activity-dark.png)
 
 ![The inspector identifies all three actions of a replay as saved workflow steps](images/controller-workflow-light.png)
@@ -188,6 +190,8 @@ If an old copy such as **Orbit 2** appears in System Settings, choose **Reveal t
 The offline text demonstration and browser targeting do not need desktop capture or microphone permissions. If macOS suppresses events, an application has secure input enabled or a permission is missing, use **Emergency Stop** from the menu bar. Emergency stop is independent of inference. It cannot recall an action already processed by another application or server.
 
 ## How Orbit checks native input
+
+Orbit sends a reviewed press once. When the app links a visible output to that control, Orbit allows extra time for the result to arrive. It checks the original window, the control and the relationship again, including on the follow-up observation. If the action is still unconfirmed, check the app before doing anything else. Repeating a successful but unconfirmed click can duplicate its effect.
 
 An eligible companion task can use a point only when you permit visual input and share an image, a filtered image is available and the exact location is unmasked. Screen coordinates use the pinned window’s top-left origin and logical points. Orbit checks the window, current pixels, access and actual control under the pointer. Browser tasks use their own references. Switching off image sharing still permits eligible Accessibility actions.
 
@@ -244,9 +248,9 @@ Run the following manual checks on a Mac when you want to verify capabilities ga
 
 **Background check with your own planner.** Start with a fresh test window. Quit a previously used fixture first, run `make fixture-desktop` if needed and launch it with `open -g build/OrbitFixture.app`. Leave it untouched in the background. Keep working in another app. Use a new Orbit command with **Automatic** and **Background**. No Chrome extension is needed. Check provider and privacy settings before using a cloud planner. Requests may incur charges.
 
-- Say or type “In Orbit Fixture, type Cedar into Search then click Run search.” Change the term on each run. An unnamed command would target the current app or an existing conversation.
+- Say or type “In Orbit Fixture, type Maple into Search then click Run search.” Change the term on each run. An unnamed command would target the current app or an existing conversation.
 - Check the open-app review for **OrbitFixture** (`org.orbit.fixture`). Approve only the expected edit and button press. Keep the fixture in the background until Orbit stops. Do not finish the search yourself if it fails.
-- In **Inspect agent**, check the target, decision source and action history for **type · VERIFIED** and **click · VERIFIED**. Look for **Results for Cedar** and **Button · In background · No prior focus** in the fixture. A model trial also requires evidence of a model decision. A provider name by itself is insufficient.
+- In the expanded command bar, check the target, source for each step, **type · VERIFIED** and **click · VERIFIED**. Look for **Results for Maple** and **Button · In background · No prior focus** in the fixture. A model trial also requires evidence of a model decision. A provider name by itself is insufficient.
 - **Field** means the field submitted the search. **In front**, **Focus uncertain** or **Had focus earlier** cannot prove a fully background run. The status freezes at submission and uses only this fixture’s activation and key-window callbacks since launch. It cannot identify the caller or detect a later switch. Treat a manually completed search as a fixture check only.
 
 For a developer check of the running fixture’s identity alone, run `desktop/scripts/swift.sh test -Xswiftc -DORBIT_OPEN_APP_CHECK --filter testRunningFixtureResolvesByNameWithoutWindowAccess`. This does not read the window or test input.

@@ -14,6 +14,17 @@ This checklist is the continuation point. A checked phase means its integration 
 - [x] 9 · File recovery, dependencies, workflow recording and deterministic replay
 - [x] 10 · Integration, visual QA, benchmark, packaging, docs and final acceptance
 
+## 0.1.12 · Checking a Mac app’s response
+
+18 December 2026. These checks answer different questions. The developer test uses a private channel to its child app. The installed app uses the system Accessibility interface.
+
+- [x] Reconcile the user's 0.1.11 Cedar screenshots. Orbit showed a verified edit and an inconclusive click on `org.orbit.fixture`. The fixture showed the requested result and **Button · In background · No prior focus**. The search took effect. Attribution of those individual actions was unavailable, and the verification failure remains part of the result. The shown Terminal exclusion applied to the next draft.
+- [x] Run [a separate live Luna search](benchmarks/results/v0112-native.json) against the inactive installed fixture through its private pipe. The engine checked two model proposals and two effects. The test verified a fresh random term, button response, matching final result and no activation. Three calls. The check restricted the allowed actions and it never attempted system input. See [measurements](BENCHMARKS.md).
+- [x] Reproduce a missing relationship on the original button’s AppKit cell. Attach identifiers and links directly to the exposed [fixture controls](fixtures/desktop/OrbitFixture.swift). The updated fixture’s own check and all three AppKit integration tests pass, including an internal negative test with a deliberately incorrect relationship.
+- [x] Test [linked output verification](desktop/Sources/OrbitAccessibility/NativeEffect.swift), bounded waits and control identity. Reject stale, ambiguous and unrelated changes. Recheck the witness on the next native observation. Show [fixed diagnostic messages](engine/tests/test_native_click_diagnostics.py) and stop on uncertainty without a second press.
+- [x] Display [action sources](desktop/Sources/OrbitUI/ActionReceipt.swift) alongside matching history entries. Leave unpaired events unattributed. Run native unit and integration tests plus 1,833 Python unit tests and 36 extension tests.
+- [ ] Verify both receipts in an installed 0.1.12 **Background** task through system Accessibility. Follow the [named-app check](docs/DESKTOP.md#verification-and-troubleshooting). Automatic approval review blocked the independent `--fixture-check` runner from controlling another application. The private channel cannot establish that system path. External Preview control and Spotify playback remain unverified.
+
 ## 0.1.11 · Choosing a Mac app from another window
 
 **Correction to the Mango trial.** The unnamed command selected Terminal. Orbit reported `read · INCONCLUSIVE`. The user then typed and searched manually in Orbit Fixture. This was a failed Orbit run. The result in the fixture proves only that the user could operate the fixture. It provides no evidence of a successful Orbit edit, button press, model call or background behaviour.

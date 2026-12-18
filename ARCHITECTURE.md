@@ -1,5 +1,7 @@
 # Architecture
 
+For native clicks the Swift client keeps the original control and eligible linked outputs in memory for one dispatch. It rechecks a matching witness on the engine’s follow-up observation. The engine requires a changed view and a positive receipt. The command bar pairs the resulting action with its recorded decision source only when the two sequences match. [Native verification](docs/DESKTOP.md#how-orbit-checks-native-input) describes the limits.
+
 Orbit has a native control surface, a local asynchronous runtime, one optional extension and one dedicated native messaging bridge. It needs no background account service. [Design research](docs/REFERENCES.md) records the architectural references and choices.
 
 ```mermaid

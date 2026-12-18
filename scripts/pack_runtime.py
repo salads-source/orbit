@@ -158,6 +158,7 @@ def stage(root: Path) -> None:
         "docs/images/masked.png",
         "benchmarks/results/macos-arm64.json",
         "benchmarks/results/v0111-macos-arm64.json",
+        "benchmarks/results/v0112-native.json",
         "README.md",
         "LICENSE",
         "THIRD_PARTY.md",

@@ -1,5 +1,18 @@
 # Measured local performance
 
+## 18 December 2026 · Separate AppKit process
+
+The [Luna check](desktop/Tests/OrbitOpenAICheck/NativeTrial.swift) used a fresh synthetic term in one instruction. A separate running AppKit child exposed only three controls over [private pipes](desktop/Tests/InteractionSupport/FixtureChannel.swift). The child failed the test if it became active or its window became key. The review gate permitted only model proposals to edit the intended field with that term and then press the intended button. On completion it checked both field and output. This measures a constrained interaction. It provides no test of arbitrary apps or the macOS Accessibility transport.
+
+| Observed outcome | Live OpenAI test |
+| --- | --- |
+| Planner | `gpt-6-luna`, three calls, two reviewed inputs, no retries |
+| Result | Completed, both actions verified, matching result, app stayed inactive |
+| Data | 2,168 input and 286 output tokens. Synthetic text only. Zero screenshots transmitted. |
+| Estimate | US$0.000414 for this run. Cumulative US$0.936185375 including earlier reservations within the US$1 allowance. |
+
+The [sanitised ledger](benchmarks/results/v0112-native.json) covers this run with the pre-update fixture. Use `make verify-trials` to recompute the totals. The ledger excludes credentials, screenshots and model output. There is no recording for this run. A separate user-operated 0.1.11 test produced a background search result but left the click inconclusive. Neither case proves a successful end-to-end run of the 0.1.12 verifier through system Accessibility.
+
 ## Orbit 0.1.11 · Native targeting checks
 
 18 December 2026 in Singapore. The environment is the same Apple Silicon Mac as the results below. These are wall times for individual test runs. They do not measure production model latency.
