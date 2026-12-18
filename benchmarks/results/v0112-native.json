@@ -1,0 +1,94 @@
+{
+  "prior_ledger": "v0110-live.json",
+  "prior_spent_or_reserved_usd": 0.935771375,
+  "total_limit_usd": 1,
+  "provider": "OpenAI",
+  "planner": "gpt-6-luna",
+  "effort": "medium",
+  "prices_usd_per_million": {
+    "input": 0.125,
+    "output": 0.5
+  },
+  "unit_usd": 2.5e-7,
+  "harness": "desktop/Tests/OrbitOpenAICheck/NativeTrial.swift",
+  "adapter": "desktop/Tests/InteractionSupport/FixtureChannel.swift",
+  "scope": {
+    "mode": "background",
+    "target": "native:org.orbit.fixture",
+    "source": "application",
+    "transport": "private stdin/stdout",
+    "system_accessibility": false,
+    "system_input": false,
+    "screenshots_transmitted": 0,
+    "input": "random synthetic search term",
+    "approval": "harness checks ordered model proposals against term, target and observation",
+    "allowed_proposal_sources": [
+      "model",
+      "ordered_model"
+    ],
+    "result_check": "field and result label match the term after the click",
+    "verified_journal_pairs": 2,
+    "distinct_text_previews": 3
+  },
+  "limits": {
+    "session_units": 40000,
+    "in_flight_reserve_units": 21000,
+    "request_bytes": 16384,
+    "input_overhead_tokens": 8192,
+    "output_tokens_per_call": 4096,
+    "max_steps": 6,
+    "max_tokens": 32000,
+    "max_retries": 0,
+    "ttl_seconds": 120
+  },
+  "runs": [
+    {
+      "id": 1,
+      "date_local": "2026-12-18",
+      "fixture": "Pre-existing OrbitFixture.app build, before the linked-control changes.",
+      "clip": null,
+      "passed": true,
+      "live": true,
+      "inactive": true,
+      "approvals": 2,
+      "verified_inputs": [
+        "type",
+        "click"
+      ],
+      "calls": 3,
+      "input": 2168,
+      "output": 286,
+      "units": 1656,
+      "estimated_usd": 0.000414,
+      "call_deltas": [
+        {
+          "verb": "type",
+          "input": 691,
+          "output": 93,
+          "units_delta": 532
+        },
+        {
+          "verb": "click",
+          "input": 726,
+          "output": 85,
+          "units_delta": 533
+        },
+        {
+          "verb": null,
+          "input": 751,
+          "output": 108,
+          "units_delta": 591
+        }
+      ],
+      "telemetry_sha256": "2779089a323a6bf418ca998ca59cfcefd8a1a1fec9a973ecbbadb2ce08d329a1",
+      "telemetry": [
+        "ORBIT_NATIVE stage=snapshot state=WAITING_FOR_USER outcome=review history=0 preview=true units=532/532 llm_calls=1 combined_model_calls=1 input_tokens=691 output_tokens=93 combined_tokens=784 missing_usage=0 incomplete_usage=0 retries=0 screenshots_transmitted=0 steps_used=1 conflicts=0 privacy_redactions=0 unverified_completions=na clarifications=na negative_feedback=na extra_writes_blocked=na",
+        "ORBIT_NATIVE stage=snapshot state=WAITING_FOR_USER outcome=review history=1 preview=true units=1065/1065 llm_calls=2 combined_model_calls=2 input_tokens=1417 output_tokens=178 combined_tokens=1595 missing_usage=0 incomplete_usage=0 retries=0 screenshots_transmitted=0 steps_used=2 conflicts=0 privacy_redactions=0 unverified_completions=na clarifications=na negative_feedback=na extra_writes_blocked=na",
+        "ORBIT_NATIVE stage=snapshot state=COMPLETED outcome=done history=2 preview=true units=1656/1656 llm_calls=3 combined_model_calls=3 input_tokens=2168 output_tokens=286 combined_tokens=2454 missing_usage=0 incomplete_usage=0 retries=0 screenshots_transmitted=0 steps_used=3 conflicts=0 privacy_redactions=0 unverified_completions=na clarifications=na negative_feedback=na extra_writes_blocked=na",
+        "ORBIT_NATIVE passed=true live=true inactive=true writes=2 calls=3 estimated_usd=0.000414",
+        "ORBIT_LUNA known_quarter_micro_usd=1656 known_calls=3 observed_calls=3 unresolved=false"
+      ]
+    }
+  ],
+  "total_spent_or_reserved_usd": 0.936185375
+}

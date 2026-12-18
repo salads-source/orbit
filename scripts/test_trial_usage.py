@@ -5,7 +5,102 @@ import json
 import unittest
 from decimal import Decimal
 
-from scripts.check_trial_usage import check_clip, check_outcome, load, price, reconcile
+from scripts.check_trial_usage import (
+    check_clip,
+    check_outcome,
+    load,
+    price,
+    reconcile,
+    reconcile_native,
+)
+
+
+class NativeTrialUsageTests(unittest.TestCase):
+    def setUp(self):
+        self.prior = reconcile(load("v0110-live.json"), load("v0110-recordings.json"))
+        self.ledger = load("v0112-native.json")
+        self.run = self.ledger["runs"][0]
+
+    def test_inactive_appkit_rounding_carries_previous_reservations_once(self):
+        self.assertEqual(self.prior, Decimal("0.935771375"))
+        self.assertEqual(self.run["estimated_usd"], Decimal("0.000414"))
+        self.assertEqual(self.run["units"], 1656)
+        self.assertEqual(self.prior + self.run["estimated_usd"], Decimal("0.936185375"))
+        self.assertEqual(
+            reconcile_native(self.ledger, self.prior), self.ledger["total_spent_or_reserved_usd"]
+        )
+        # The first call already rounded up by half a unit.
+        self.assertEqual([row["units_delta"] for row in self.run["call_deltas"]], [532, 533, 591])
+        self.run["call_deltas"][-1]["units_delta"] += 1
+        with self.assertRaisesRegex(ValueError, "cumulative units"):
+            reconcile_native(self.ledger, self.prior)
+
+    def test_changing_call_deltas_without_changing_totals_still_fails(self):
+        first, second, _ = self.run["call_deltas"]
+        # One output token costs the same as four inputs.
+        first["input"] += 4
+        first["output"] -= 1
+        second["input"] -= 4
+        second["output"] += 1
+        with self.assertRaisesRegex(ValueError, "telemetry"):
+            reconcile_native(self.ledger, self.prior)
+
+    def test_changed_telemetry_cannot_hide_an_unresolved_charge(self):
+        lines = self.run["telemetry"]
+        lines[-1] = lines[-1].replace("unresolved=false", "unresolved=true")
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            reconcile_native(self.ledger, self.prior)
+        self.run["telemetry_sha256"] = hashlib.sha256(
+            ("\n".join(lines) + "\n").encode()
+        ).hexdigest()
+        with self.assertRaisesRegex(ValueError, "telemetry"):
+            reconcile_native(self.ledger, self.prior)
+
+    def test_followup_trial_adds_only_its_own_cost(self):
+        # A distinct synthetic second report exercises the repeated-run format.
+        extra = self.run | {"id": 2}
+        lines = [line.replace("conflicts=0", "conflicts=1") for line in extra["telemetry"]]
+        extra["telemetry"] = lines
+        extra["telemetry_sha256"] = hashlib.sha256(("\n".join(lines) + "\n").encode()).hexdigest()
+        expected = self.prior + 2 * self.run["estimated_usd"]
+        two = self.ledger | {"runs": [self.run, extra], "total_spent_or_reserved_usd": expected}
+        self.assertEqual(reconcile_native(two, self.prior), expected)
+
+    def test_approvals_do_not_establish_recording_or_system_input(self):
+        for change in [
+            {"system_accessibility": True},
+            {"system_input": True},
+            {"screenshots_transmitted": 1},
+            {"allowed_proposal_sources": ["command"]},
+        ]:
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "scope"):
+                ledger = self.ledger | {"scope": self.ledger["scope"] | change}
+                reconcile_native(ledger, self.prior)
+        for change in [
+            {"clip": 31},
+            {"verified_inputs": ["click", "type"]},
+            {"approvals": 1},
+            {"inactive": False},
+            {"live": False},
+        ]:
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "evidence"):
+                reconcile_native(self.ledger | {"runs": [self.run | change]}, self.prior)
+
+    def test_mismatched_carry_forward_limits_and_duplicate_reports_are_rejected(self):
+        duplicate = self.run | {"id": 2}
+        for change in [
+            {"prior_spent_or_reserved_usd": self.prior - Decimal("0.035")},
+            {"total_spent_or_reserved_usd": self.prior},
+            {"prices_usd_per_million": {"input": 0, "output": 0}},
+            {"limits": self.ledger["limits"] | {"in_flight_reserve_units": 0}},
+            {"runs": []},
+            {"runs": [self.run, duplicate]},
+        ]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                reconcile_native(self.ledger | change, self.prior)
+        near_cap = Decimal("0.999")
+        with self.assertRaisesRegex(ValueError, "Insufficient budget"):
+            reconcile_native(self.ledger | {"prior_spent_or_reserved_usd": near_cap}, near_cap)
 
 
 class TrialUsageTests(unittest.TestCase):

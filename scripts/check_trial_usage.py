@@ -34,6 +34,8 @@ def price(item: dict, ledger: dict) -> Decimal:
         # These document stages retained a combined count and an unrounded estimate.
         total = item["tokens"]
         amount = item.get("estimate_usd", item.get("estimated_usd"))
+        if amount is None:
+            raise ValueError("Missing document estimate")
         out = (amount * 1_000_000 - rates["input"] * total) / (rates["output"] - rates["input"])
         require(out == int(out) and calls <= out <= total - calls, "Inconsistent text usage")
         return amount
@@ -166,7 +168,9 @@ def reconcile(ledger: dict, manifest: dict) -> Decimal:
                 require(cost == site["cumulative_units"] * unit, "Cumulative units differ")
             require(cost == group["estimate_usd"], "Public cost differs")
             tasks.extend(sites)
-        require(tasks and sum(t["passed"] for t in tasks) == run["cases_passed"], "Run verdicts")
+        require(
+            bool(tasks) and sum(t["passed"] for t in tasks) == run["cases_passed"], "Run verdicts"
+        )
         require(sum(t["calls"] or 0 for t in tasks) == run["calls_recorded"], "Run calls")
         amount = sum(price(t, ledger) for t in tasks)
         require(amount == run["spent_or_reserved_usd"], "Run amount differs")
@@ -180,6 +184,184 @@ def reconcile(ledger: dict, manifest: dict) -> Decimal:
     return total
 
 
+def check_report(line: str, prefix: str, **expected: object) -> None:
+    """Compare aggregate fields from the retained harness output, rejecting duplicate keys."""
+    tag, *fields = line.split()
+    values = dict(field.split("=", 1) for field in fields)
+    # These optional counters are outside billing but must never contain application text.
+    if expected.get("stage") == "snapshot":
+        for key in (
+            "conflicts",
+            "privacy_redactions",
+            "unverified_completions",
+            "clarifications",
+            "negative_feedback",
+            "extra_writes_blocked",
+        ):
+            counter = values.get(key, "")
+            require(counter == "na" or counter.isdecimal(), "Invalid native counter")
+            expected[key] = counter
+    require(
+        tag == prefix
+        and len(values) == len(fields)
+        and values == {key: str(value) for key, value in expected.items()},
+        "Native telemetry differs",
+    )
+
+
+def check_native_run(run: dict, ledger: dict) -> Decimal:
+    """Check a successful NativeTrial. Its last model turn has no dispatched input."""
+    require(
+        run["passed"] is True
+        and run["live"] is True
+        and run["inactive"] is True
+        and run["clip"] is None
+        and run["approvals"] == 2
+        and run["calls"] == 3
+        and run["verified_inputs"] == ["type", "click"]
+        and [r["verb"] for r in run["call_deltas"]] == [*run["verified_inputs"], None],
+        "Native evidence differs",
+    )
+    amount = price(run, ledger)
+    lines = run["telemetry"]
+    require(
+        len(lines) == run["calls"] + 2
+        and hashlib.sha256(("\n".join(lines) + "\n").encode()).hexdigest()
+        == run["telemetry_sha256"],
+        "Native report checksum differs",
+    )
+    limits = ledger["limits"]
+    inputs = outputs = units = 0
+    for n, delta in enumerate(run["call_deltas"], 1):
+        review = n < run["calls"]
+        require(
+            all(type(delta[k]) is int and delta[k] >= 0 for k in ("input", "output", "units_delta"))
+            and delta["input"] <= limits["request_bytes"] + limits["input_overhead_tokens"]
+            and delta["output"] <= limits["output_tokens_per_call"],
+            "Native call exceeds token limits",
+        )
+        inputs += delta["input"]
+        outputs += delta["output"]
+        units += delta["units_delta"]
+        # GeneralUsage.cost rounds cumulative input up. The final call can
+        # advance the bill by less than its independently rounded price.
+        require(units == (inputs + 1) // 2 + 2 * outputs, "Native cumulative units differ")
+        require(
+            inputs + outputs <= limits["max_tokens"]
+            and units <= limits["session_units"]
+            and (not review or units < limits["session_units"] - limits["in_flight_reserve_units"]),
+            "Native budget exceeded",
+        )
+        check_report(
+            lines[n - 1],
+            "ORBIT_NATIVE",
+            stage="snapshot",
+            state="WAITING_FOR_USER" if review else "COMPLETED",
+            outcome="review" if review else "done",
+            history=n - 1,
+            preview="true",
+            units=f"{units}/{units}",
+            llm_calls=n,
+            combined_model_calls=n,
+            steps_used=n,
+            input_tokens=inputs,
+            output_tokens=outputs,
+            combined_tokens=inputs + outputs,
+            missing_usage=0,
+            incomplete_usage=0,
+            retries=0,
+            screenshots_transmitted=0,
+        )
+    require(run["units"] == units and run["estimated_usd"] == amount, "Native totals differ")
+    check_report(
+        lines[-2],
+        "ORBIT_NATIVE",
+        passed="true",
+        live="true",
+        inactive="true",
+        writes=run["approvals"],
+        calls=run["calls"],
+        estimated_usd=run["estimated_usd"],
+    )
+    check_report(
+        lines[-1],
+        "ORBIT_LUNA",
+        known_quarter_micro_usd=units,
+        known_calls=run["calls"],
+        observed_calls=run["calls"],
+        unresolved="false",
+    )
+    return amount
+
+
+def reconcile_native(ledger: dict, prior: Decimal) -> Decimal:
+    """Carry prior spending and reservations forward without counting them twice."""
+    require(
+        ledger["prior_ledger"] == "v0110-live.json"
+        and ledger["prior_spent_or_reserved_usd"] == prior,
+        "Native carry-forward differs",
+    )
+    require(
+        ledger["provider"] == "OpenAI"
+        and ledger["planner"] == "gpt-6-luna"
+        and ledger["effort"] == "medium"
+        and ledger["unit_usd"] == Decimal("0.00000025")
+        and ledger["prices_usd_per_million"]
+        == {"input": Decimal("0.125"), "output": Decimal("0.5")},
+        "Native provider or prices differ",
+    )
+    scope = ledger["scope"]
+    require(
+        ledger["harness"] == "desktop/Tests/OrbitOpenAICheck/NativeTrial.swift"
+        and ledger["adapter"] == "desktop/Tests/InteractionSupport/FixtureChannel.swift"
+        and scope["target"] == "native:org.orbit.fixture"
+        and scope["mode"] == "background"
+        and scope["source"] == "application"
+        and scope["transport"] == "private stdin/stdout"
+        and scope["input"] == "random synthetic search term"
+        and scope["approval"]
+        == "harness checks ordered model proposals against term, target and observation"
+        and scope["result_check"] == "field and result label match the term after the click"
+        and scope["system_accessibility"] is False
+        and scope["system_input"] is False
+        and scope["screenshots_transmitted"] == 0
+        and scope["verified_journal_pairs"] == 2
+        and scope["distinct_text_previews"] == 3
+        and scope["allowed_proposal_sources"] == ["model", "ordered_model"],
+        "Native scope differs",
+    )
+    require(
+        ledger["total_limit_usd"] == 1
+        and ledger["limits"]
+        == {
+            "session_units": 40_000,
+            "in_flight_reserve_units": 21_000,
+            "request_bytes": 16_384,
+            "input_overhead_tokens": 8192,
+            "output_tokens_per_call": 4096,
+            "max_steps": 6,
+            "max_tokens": 32_000,
+            "max_retries": 0,
+            "ttl_seconds": 120,
+        },
+        "Native limits differ",
+    )
+    total = prior
+    seen = set()
+    require(bool(ledger["runs"]), "Missing native runs")
+    for index, run in enumerate(ledger["runs"], 1):
+        require(run["id"] == index and run["telemetry_sha256"] not in seen, "Duplicate native run")
+        seen.add(run["telemetry_sha256"])
+        require(
+            total + ledger["limits"]["session_units"] * ledger["unit_usd"]
+            <= ledger["total_limit_usd"],
+            "Insufficient budget for native session",
+        )
+        total += check_native_run(run, ledger)
+    require(total == ledger["total_spent_or_reserved_usd"], "Native cumulative total differs")
+    return total
+
+
 if __name__ == "__main__":
     ledger = load("v0110-live.json")
     total = reconcile(ledger, load("v0110-recordings.json"))
@@ -187,6 +369,13 @@ if __name__ == "__main__":
         print(
             f"Run {run['id']} · {run['cases_passed']} cases passed · "
             f"{run['calls_recorded']} reported calls · US${run['spent_or_reserved_usd']:.9f}"
+        )
+    native = load("v0112-native.json")
+    total = reconcile_native(native, total)
+    for run in native["runs"]:
+        print(
+            f"Inactive AppKit fixture {run['id']} · private pipe · {run['approvals']} verified writes · "
+            f"{run['calls']} reported calls · US${run['estimated_usd']:.9f}"
         )
     print(f"Estimate including earlier trials and reservations US${total:.9f}")
     print(
