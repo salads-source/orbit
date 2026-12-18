@@ -5,6 +5,24 @@ import OrbitCore
 /// Local observations for the lifetime of a single dispatch. A different
 /// tree fingerprint invalidates an old plan but does not prove an effect.
 enum NativeEffect {
+    /// Re-read only. The first four checks cover normal control changes.
+    /// A linked output can arrive later when an app loads results.
+    struct Polling {
+        let delays: [Duration]
+        private let deadline: ContinuousClock.Instant
+
+        init(_ verb: Action.Verb, linked: Bool, start: ContinuousClock.Instant = .now) {
+            var waits = [85, 85, 85, 85]
+            if verb == .click && linked { waits += [150, 230, 350, 450] }
+            delays = waits.map { .milliseconds($0) }
+            // A single tree read can itself be slow. Do not begin another
+            // full traversal after this budget or outlive the RPC window.
+            deadline = start.advanced(by: .milliseconds(2250))
+        }
+
+        func canRead(at now: ContinuousClock.Instant = .now) -> Bool { now < deadline }
+    }
+
     struct Control {
         let element: Element
         var selected: Bool?
@@ -22,6 +40,7 @@ enum NativeEffect {
 
         func changed(to new: Self) -> Bool {
             guard !element.sensitive, !new.element.sensitive,
+                NativeEffect.sameIdentity(element, new.element),
                 element.role == new.element.role, element.role != kAXWindowRole,
                 element.role != kAXApplicationRole
             else { return false }
@@ -37,6 +56,29 @@ enum NativeEffect {
             }
             return false
         }
+
+        /// Only a unique accessibility identifier can connect two *handles*.
+        /// Anonymous outputs need the same live object, path and bounds.
+        func linkedChange(
+            to next: Self, source: Element, currentSource: Element, stillLinked: Bool,
+            sameAnonymousHandle: Bool = false
+        ) -> Bool {
+            guard stillLinked, source.id == currentSource.id, source.role == currentSource.role,
+                !source.sensitive, !currentSource.sensitive, source.id != element.id,
+                element.id == next.element.id,
+                element.id.hasPrefix("ax_")
+                    || (sameAnonymousHandle && element.id.hasPrefix("volatile_")
+                        && element.bounds == next.element.bounds),
+                element.bounds?.valid == true, next.element.bounds?.valid == true
+            else { return false }
+            return changed(to: next)
+        }
+    }
+
+    /// Direct witnesses already require the exact AX handle. A volatile
+    /// reference includes the label, which can change during the action.
+    private static func sameIdentity(_ old: Element, _ new: Element) -> Bool {
+        old.id == new.id || (old.id.hasPrefix("volatile_") && new.id.hasPrefix("volatile_"))
     }
 
     static func progressed(from before: Double, to after: Double, direction: String) -> Bool {
@@ -74,7 +116,8 @@ enum NativeEffect {
     }
 
     static func landed(_ old: Element, at new: Element, destination: String?) -> Bool {
-        guard let destination, old.role == new.role, !old.sensitive, !new.sensitive,
+        guard let destination, sameIdentity(old, new), old.role == new.role,
+            !old.sensitive, !new.sensitive,
             let before = old.bounds?.cg, let after = new.bounds?.cg
         else { return false }
         let values = destination.split(separator: ",", omittingEmptySubsequences: false)
@@ -92,12 +135,14 @@ enum NativeEffect {
 struct NativeWitness {
     private let handle: AXUIElement
     private let baseline: NativeEffect.Control
-    private let related: Bool
+    private let source: (handle: AXUIElement, element: Element)?
+    var linked: Bool { source != nil }
 
     private static func state(
         _ handle: AXUIElement, in tree: NativeTree, trackSelection: Bool = false
     ) -> NativeEffect.Control? {
-        guard let id = tree.handles.first(where: { CFEqual(handle, $0.value) })?.key,
+        var matches = tree.handles.lazy.filter { CFEqual(handle, $0.value) }.makeIterator()
+        guard let id = matches.next()?.key, matches.next() == nil,
             let item = tree.elements.first(where: { $0.id == id }), !item.sensitive,
             item.bounds?.valid == true, handle.pid == tree.process.processIdentifier,
             !handle.protected, !handle.bool("AXHidden")
@@ -128,12 +173,16 @@ struct NativeWitness {
             let primary = control ?? (action.action == .press ? tree.selected : nil),
             let first = state(primary, in: tree, trackSelection: action.action == .press)
         else { return [] }
-        var witnesses = [Self(handle: primary, baseline: first, related: false)]
-        if !explicitMasks && action.action != .drag {
-            for link in primary.descendants(kAXLinkedUIElementsAttribute, limit: 8)
+        var witnesses = [Self(handle: primary, baseline: first, source: nil)]
+        if !explicitMasks && !tree.clipped && action.action != .drag {
+            for link in primary.relatedControls(limit: 8)
             where !CFEqual(primary, link) {
-                if let current = state(link, in: tree) {
-                    witnesses.append(.init(handle: link, baseline: current, related: true))
+                if let current = state(link, in: tree),
+                    current.element.id.hasPrefix("ax_") || link.hasNoIdentifier,
+                    tree.matchesControl(current.element.id, control: link, requireEnabled: false)
+                {
+                    witnesses.append(
+                        .init(handle: link, baseline: current, source: (primary, first.element)))
                 }
             }
         }
@@ -141,7 +190,7 @@ struct NativeWitness {
     }
 
     func matchesPress(id: String, control: AXUIElement, in tree: NativeTree) -> Bool {
-        guard !related, baseline.element.id == id, CFEqual(control, handle),
+        guard !linked, baseline.element.id == id, CFEqual(control, handle),
             tree.matchesControl(id, control: handle),
             let current = Self.state(handle, in: tree), !handle.protected
         else { return false }
@@ -150,13 +199,29 @@ struct NativeWitness {
     }
 
     func verifies(_ action: Action, in tree: NativeTree) -> Bool {
+        if let source {
+            // Only credit a replacement output if the original sender still
+            // links to it in the pinned window. Never retarget the press.
+            let id = baseline.element.id
+            guard !tree.clipped, action.action != .drag,
+                let output = tree.handles[id], !CFEqual(output, source.handle),
+                CFEqual(handle, output)
+                    || !tree.handles.values.contains(where: { CFEqual(handle, $0) }),
+                let sender = tree.elements.first(where: { $0.id == source.element.id }),
+                tree.matchesControl(sender.id, control: source.handle, requireEnabled: false),
+                tree.matchesControl(id, control: output, requireEnabled: false),
+                let next = Self.state(output, in: tree)
+            else { return false }
+            let member = source.handle.relatedControls(limit: 8).contains { CFEqual($0, output) }
+            return baseline.linkedChange(
+                to: next, source: source.element, currentSource: sender, stillLinked: member,
+                sameAnonymousHandle: id.hasPrefix("volatile_") && CFEqual(handle, output)
+                    && output.hasNoIdentifier)
+        }
         guard let next = Self.state(handle, in: tree, trackSelection: action.action == .press)
         else { return false }
         if action.action == .drag {
-            return !related
-                && NativeEffect.landed(
-                    baseline.element, at: next.element,
-                    destination: action.value)
+            return NativeEffect.landed(baseline.element, at: next.element, destination: action.value)
         }
         return baseline.changed(to: next)
     }

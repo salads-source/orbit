@@ -164,6 +164,30 @@ public struct NativeTarget: Sendable {
     }
 }
 
+/// Some apps expose linked controls only through a whole-attribute read.
+/// Never accept a partial list or try another request after a messaging failure.
+enum NativeLinks {
+    static func read<Handle>(
+        limit: Int, slice: (Int) -> (AXError, [Handle]?),
+        count: () -> (AXError, Int), all: () -> (AXError, [Handle]?)
+    ) -> [Handle] {
+        guard (1...8).contains(limit) else { return [] }
+        let (status, items) = slice(limit + 1)
+        switch status {
+        case .success:
+            guard let items, items.count <= limit else { return [] }
+            return items
+        case .attributeUnsupported, .illegalArgument, .notImplemented:
+            let (countStatus, expected) = count()
+            guard countStatus == .success, (1...limit).contains(expected) else { return [] }
+            let (allStatus, values) = all()
+            guard allStatus == .success, let values, values.count == expected else { return [] }
+            return values
+        default: return []
+        }
+    }
+}
+
 extension AXUIElement {
     func attribute(_ key: String) -> CFTypeRef? {
         var value: CFTypeRef?
@@ -187,6 +211,43 @@ extension AXUIElement {
             let children = values as? [AXUIElement]
         else { return [] }
         return children
+    }
+
+    /// Duplicate stable IDs are demoted to volatile references in the tree.
+    /// They must never be mistaken for a truly anonymous output.
+    var hasNoIdentifier: Bool {
+        var value: CFTypeRef?
+        switch AXUIElementCopyAttributeValue(self, kAXIdentifierAttribute as CFString, &value) {
+        case .attributeUnsupported, .noValue: return true
+        case .success: return value as? String == ""
+        default: return false
+        }
+    }
+
+    func relatedControls(limit: Int) -> [AXUIElement] {
+        let key = kAXLinkedUIElementsAttribute as CFString
+        let links: [AXUIElement] = NativeLinks.read(
+            limit: limit,
+            slice: { size in
+                var values: CFArray?
+                let status = AXUIElementCopyAttributeValues(self, key, 0, size, &values)
+                return (status, values as? [AXUIElement])
+            },
+            count: {
+                var size = 0
+                let status = AXUIElementGetAttributeValueCount(self, key, &size)
+                return (status, size)
+            },
+            all: {
+                var values: CFTypeRef?
+                let status = AXUIElementCopyAttributeValue(self, key, &values)
+                return (status, values as? [AXUIElement])
+            })
+        var unique: [AXUIElement] = []
+        for link in links where !unique.contains(where: { CFEqual($0, link) }) {
+            unique.append(link)
+        }
+        return unique
     }
 
     var role: String { text(kAXRoleAttribute) }

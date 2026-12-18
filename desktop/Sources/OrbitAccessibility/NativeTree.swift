@@ -44,6 +44,16 @@ enum NativeIdentity {
     static func fingerprint<T: Encodable>(_ input: T) throws -> String {
         SHA256.hash(data: try Wire.encode(input)).map { String(format: "%02x", $0) }.joined()
     }
+
+    /// Local revision only. Missing and explicitly false states invalidate
+    /// each other, but neither is proof of a successful interaction.
+    static func controlState(enabled: Bool?, selected: Bool?, expanded: Bool?, focused: Bool)
+        -> String
+    {
+        [enabled, selected, expanded, focused].map { flag in
+            flag.map { $0 ? "1" : "0" } ?? "-"
+        }.joined()
+    }
 }
 
 struct NativeTree {
@@ -197,7 +207,10 @@ struct NativeTree {
                     bounds: Rect(visible), sensitive: sensitive))
             let focused = selected.map { CFEqual(item, $0) } ?? false
             extra.append(
-                "\(item.bool(kAXEnabledAttribute)):\(item.bool(kAXSelectedAttribute)):\(focused)")
+                NativeIdentity.controlState(
+                    enabled: item.attribute(kAXEnabledAttribute) as? Bool,
+                    selected: item.attribute(kAXSelectedAttribute) as? Bool,
+                    expanded: item.attribute(kAXExpandedAttribute) as? Bool, focused: focused))
         }
         guard window.frame == frame, try WindowMetadata.read(window) == metadata
         else { throw UserIssue("The window changed during observation. Check the target.") }

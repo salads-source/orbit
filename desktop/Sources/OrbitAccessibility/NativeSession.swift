@@ -21,6 +21,7 @@ public actor NativeSession {
     // write. Bind that observation to the edited field, even if other controls
     // have refreshed. Keep the handle and revision local to this actor.
     private var pendingEdit: (id: String, field: AXUIElement, revision: NativeEdit)?
+    private var pendingClick: (action: Action, witness: NativeWitness)?
 
     public init(
         _ target: NativeTarget, gate: NativeGate,
@@ -97,6 +98,12 @@ public actor NativeSession {
             }
             pendingEdit = nil
         }
+        if let click = pendingClick {
+            guard click.witness.verifies(click.action, in: tree) else {
+                throw UserIssue("The click response changed before verification. Check the app.")
+            }
+            pendingClick = nil
+        }
         try gate.check(epoch)
         imageDigest = image.map { SHA256.hash(data: Data($0.encoded.utf8)) }
         return RawView(
@@ -113,6 +120,7 @@ public actor NativeSession {
     ) async throws -> Receipt {
         let epoch = try gate.begin(action.action, nonce: approvalNonce)
         guard pendingEdit == nil else { throw UserIssue("The last edit still needs verification.") }
+        guard pendingClick == nil else { throw UserIssue("The last click still needs verification.") }
         guard expected == generation else { throw UserIssue("The native window changed.") }
         let tree = try read(epoch)
         if action.action == .openApplication {
@@ -398,10 +406,14 @@ public actor NativeSession {
     )
         async throws -> Receipt
     {
-        for _ in 0..<4 {
-            try await Task.sleep(for: .milliseconds(85))
+        let linked = witnesses.contains(where: \.linked)
+        let polling = NativeEffect.Polling(action.action, linked: linked)
+        for delay in polling.delays {
             try gate.check(epoch)
-            guard let fresh = try read(epoch), CFEqual(tree.window, fresh.window),
+            guard polling.canRead() else { break }
+            try await Task.sleep(for: delay)
+            try gate.check(epoch)
+            guard polling.canRead(), let fresh = try read(epoch), CFEqual(tree.window, fresh.window),
                 fresh.process.processIdentifier == tree.process.processIdentifier
             else { break }
             let verified: Bool
@@ -437,12 +449,30 @@ public actor NativeSession {
                 verified =
                     !CFEqual(old, next) && (try? PointInput.requireFocus(fresh)) != nil
                     && fresh.handles.values.contains(where: { CFEqual($0, next) })
-            case .click, .doubleClick, .drag, .press:
+            case .click:
+                // Do not let an unrelated change in the engine's next view
+                // stand in for a response that has already disappeared.
+                let match = witnesses.first(where: { $0.verifies(action, in: fresh) })
+                try gate.check(epoch)
+                if let match {
+                    pendingClick = (action, match)
+                    return Receipt(.verified, "The assigned window responded.")
+                }
+                verified = false
+            case .doubleClick, .drag, .press:
                 verified = witnesses.contains(where: { $0.verifies(action, in: fresh) })
             default: verified = false
             }
             try gate.check(epoch)
             if verified { return Receipt(.verified, "The assigned window responded.") }
+        }
+        try gate.check(epoch)
+        if action.action == .click {
+            return Receipt(
+                .inconclusive,
+                linked
+                    ? "The linked control did not confirm this click."
+                    : "No linked control could confirm this click.")
         }
         return Receipt(.inconclusive, "No change could be verified.")
     }

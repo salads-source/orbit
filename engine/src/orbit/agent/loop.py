@@ -82,6 +82,26 @@ def _record_local_completion(t: Task) -> None:
         t.stats["instruction_stops"] = t.stats.get("instruction_stops", 0) + 1
 
 
+def _native_click_issue(t: Task, receipt: Receipt, *, unchanged: bool) -> str | None:
+    """Explain an inconclusive click without exposing arbitrary native receipt text."""
+    if receipt.verified == "INCONCLUSIVE":
+        metric = "native_click_unconfirmed"
+        match receipt.detail:
+            case "No linked control could confirm this click.":
+                reason = "No linked control was available to check the click."
+            case "The linked control did not confirm this click.":
+                reason = "The linked control showed no response to the click."
+            case _:
+                reason = "The app did not confirm the click."
+    elif receipt.verified == "VERIFIED" and unchanged:
+        metric = "native_click_unchanged"
+        reason = "The app responded to the click, but the next view was unchanged."
+    else:
+        return None
+    t.stats[metric] = t.stats.get(metric, 0) + 1
+    return reason + " Check the app before starting another task."
+
+
 class Runner:
     def __init__(
         self,
@@ -1234,6 +1254,17 @@ class Runner:
             t.context.append(t.history[-1])
             if verdict != "VERIFIED":
                 t.uncertain = write
+                if (
+                    verdict == "INCONCLUSIVE"
+                    and a.action == "click"
+                    and t.spec.target.startswith("native:")
+                ):
+                    issue = _native_click_issue(
+                        t, result, unchanged=current.signature == post.signature
+                    )
+                    if issue:
+                        t.move(State.WAITING_FOR_USER, issue)
+                        return
                 if a.action == "scroll" and not t.spec.target.startswith("native:"):
                     t.move(
                         State.WAITING_FOR_USER,
