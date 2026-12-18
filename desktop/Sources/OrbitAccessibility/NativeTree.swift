@@ -55,6 +55,7 @@ struct NativeTree {
     let elements: [Element]
     let handles: [String: AXUIElement]
     let edits: [String: NativeEdit]
+    let documentScope: String
     let fingerprint: String
     let selected: AXUIElement?
     let clipped: Bool
@@ -73,7 +74,7 @@ struct NativeTree {
 
     static func read(
         process: NSRunningApplication, pinned: AXUIElement?, bundle: String, trackFocus: Bool,
-        launchWindow: WindowChoice? = nil
+        launchWindow: WindowChoice?, documentScope: String?, automatic: Bool
     ) throws
         -> NativeTree
     {
@@ -91,9 +92,11 @@ struct NativeTree {
         else {
             throw UserIssue("The assigned window is unavailable or a dialog needs your attention.")
         }
-        let title = window.text(kAXTitleAttribute)
-        let document = window.text(kAXDocumentAttribute)
-        let identifier = window.text(kAXIdentifierAttribute)
+        let metadata = try WindowMetadata.read(window)
+        let currentScope = try metadata.requireScope(documentScope, automatic: automatic)
+        let title = metadata.title
+        let document = metadata.document
+        let identifier = metadata.identifier
         if let launchWindow {
             guard CFEqual(window, launchWindow.window),
                 launchWindow.matchesLaunch(
@@ -196,17 +199,14 @@ struct NativeTree {
             extra.append(
                 "\(item.bool(kAXEnabledAttribute)):\(item.bool(kAXSelectedAttribute)):\(focused)")
         }
-        if launchWindow != nil {
-            guard window.text(kAXDocumentAttribute) == document,
-                window.text(kAXTitleAttribute) == title,
-                window.text(kAXIdentifierAttribute) == identifier
-            else { throw UserIssue("The document changed before the first observation.") }
-        }
+        guard window.frame == frame, try WindowMetadata.read(window) == metadata
+        else { throw UserIssue("The window changed during observation. Check the target.") }
         let digest = Digest(
             owner: pid, window: Rect(frame), title: title, elements: elements, extraState: extra)
         return .init(
             window: window, app: app, process: process, frame: frame, title: title,
             elements: elements, handles: handles, edits: edits,
-            fingerprint: try NativeIdentity.fingerprint(digest), selected: selected, clipped: clipped)
+            documentScope: currentScope, fingerprint: try NativeIdentity.fingerprint(digest),
+            selected: selected, clipped: clipped)
     }
 }

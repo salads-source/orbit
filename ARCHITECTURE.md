@@ -65,6 +65,14 @@ flowchart LR
 
 [Current tab resolution](extension/src/debugger/current.ts) returns a binding or a reason for stopping. The active tab is never consulted during an already bound action. A per-command selection UUID ties automatic resolution to one first read, including when the user was reviewing model access. The page script keeps local references and a bounded effect check. Browser adapters perform later read-only checks, verify the observed effect against a filtered frame and discard stale evidence on intervention or navigation.
 
+During Chrome approval, an observation can still be running when the user responds. [The browser adapter](engine/src/orbit/browser) waits briefly for that one reply, discards the stale view and checks the target again. An abandoned mutation or lost reply invalidates the assignment. This prevents a late read from colliding with the dispatch check or causing a second click.
+
+### Background Mac windows
+
+When an instruction names a running application, Automatic can resolve a single matching process without reading other apps’ controls. For an inactive app without a focused window, [window resolution](desktop/Sources/OrbitAccessibility/WindowResolution.swift) requires the same sole eligible window twice. A failure to query focus cannot authorise this fallback.
+
+[NativeSession](desktop/Sources/OrbitAccessibility/NativeSession.swift) checks the process, window handle and local document digest on subsequent reads. A change during traversal discards the observation. The [native tree](desktop/Sources/OrbitAccessibility/NativeTree.swift) distinguishes the field label from a local digest of its actual value. Dispatch requires fresh matching controls. Verified replacement requires a transition to the requested value and a second observation. A button press needs a change on the exact control or an explicitly linked visible control. A different tree hash alone supplies no such evidence. These Accessibility calls cannot exclude a simultaneous external edit.
+
 ### Cross-application work
 
 [OrderedCommand](desktop/Sources/OrbitCore/OrderedCommand.swift) parses two to eight explicit destinations, respecting quoted text. [TaskOutline](desktop/Sources/OrbitCore/TaskOutline.swift) checks an optional model proposal of one to six typed steps. The desktop can ask for a plan before resolving the front window. It filters the instruction and substitutes website aliases. Other sources are unavailable at this stage. A proposed website must resolve to an exact address from the request. An application must pass normal local resolution. The user reviews the proposal before execution.

@@ -79,8 +79,7 @@ enum NativeControlRules {
 }
 
 extension NativeTree {
-    private func matchesControl(_ id: String, control: AXUIElement, requireEnabled: Bool = true) -> Bool
-    {
+    func matchesControl(_ id: String, control: AXUIElement, requireEnabled: Bool = true) -> Bool {
         guard let current = handles[id], CFEqual(current, control),
             let row = elements.first(where: { $0.id == id }), current.role == row.role,
             !row.sensitive,

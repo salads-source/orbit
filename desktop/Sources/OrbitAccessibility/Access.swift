@@ -32,14 +32,14 @@ public struct WindowChoice: Identifiable, @unchecked Sendable {
     /// Called off the main actor. Store a digest of the identified window
     /// only. No descendants, pixels or control values are requested.
     func bound() throws -> Self {
-        func sample() -> String? {
-            Self.digest(
-                document: window.text(kAXDocumentAttribute), title: window.text(kAXTitleAttribute),
-                identifier: window.text(kAXIdentifierAttribute))
+        func sample() throws -> String? {
+            let value = try WindowMetadata.read(window)
+            return Self.digest(
+                document: value.document, title: value.title, identifier: value.identifier)
         }
         guard AXIsProcessTrusted(), window.pid == owner, window.role == kAXWindowRole,
             !window.bool(kAXMinimizedAttribute), !window.bool(kAXModalAttribute),
-            let digest = sample(), sample() == digest, window.pid == owner
+            let digest = try sample(), try sample() == digest, window.pid == owner
         else {
             throw UserIssue(
                 "I couldn’t confirm the same document. Check the target or choose a window from the target menu."

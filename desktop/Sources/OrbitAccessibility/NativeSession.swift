@@ -15,7 +15,8 @@ public actor NativeSession {
     private var generation = 0
     private var imageDigest: SHA256.Digest?
     private var absenceObserved = false
-    private var checkingLaunch = false
+    private var documentScope: String?
+    private var initialWindow: WindowChoice?
     // The engine obtains a separate observation before journalling a verified
     // write. Bind that observation to the edited field, even if other controls
     // have refreshed. Keep the handle and revision local to this actor.
@@ -30,8 +31,8 @@ public actor NativeSession {
         self.mark = mark
         window = target.window?.window
         pid = target.window?.owner
+        initialWindow = target.window?.boundToDocument == true ? target.window : nil
         absenceObserved = target.requireStopped
-        checkingLaunch = target.window?.boundToDocument == true
     }
 
     private var wireTarget: String { "native:" + target.bundle }
@@ -56,9 +57,10 @@ public actor NativeSession {
         }
         let tree = try NativeTree.read(
             process: process, pinned: window, bundle: target.bundle, trackFocus: gate.mode == .companion,
-            launchWindow: checkingLaunch ? target.window : nil)
+            launchWindow: documentScope == nil ? initialWindow : nil,
+            documentScope: documentScope, automatic: initialWindow != nil)
         try gate.check(epoch)
-        checkingLaunch = false
+        documentScope = tree.documentScope
         if window == nil { generation += 1 }
         window = tree.window
         pid = process.processIdentifier
@@ -228,6 +230,13 @@ public actor NativeSession {
             }
         case .click, .doubleClick:
             if action.action == .click, let control {
+                // Reading related controls can yield to the target app. It
+                // might now use the same button for a different operation.
+                guard action.target?.type == .element, let id = action.target?.id,
+                    let primary = witnesses.first, let fresh = try read(epoch),
+                    fresh.fingerprint == fingerprint,
+                    primary.matchesPress(id: id, control: control, in: fresh)
+                else { throw UserIssue("The control changed before the click. Check the target.") }
                 try control.perform(kAXPressAction, validate: validate)
             } else if let bounds {
                 try PointInput.click(
@@ -322,7 +331,7 @@ public actor NativeSession {
     /// newly active application to resolve a follow-up after a launch.
     package func launchedTarget() throws -> NativeTarget {
         let epoch = try gate.begin()
-        guard gate.mode == .background, target.requireStopped, let pid, let window,
+        guard gate.mode == .background, target.requireStopped, let pid, let window, let documentScope,
             try target.process()?.processIdentifier == pid
         else {
             throw UserIssue("The launched window is no longer available.")
@@ -330,6 +339,13 @@ public actor NativeSession {
         let choice = try WindowChoice(
             id: UUID(), title: "Opened window", owner: pid, window: window
         ).bound()
+        let metadata = try WindowMetadata.read(window)
+        _ = try metadata.requireScope(documentScope, automatic: true)
+        guard
+            choice.matchesLaunch(
+                owner: pid, document: metadata.document, title: metadata.title,
+                identifier: metadata.identifier)
+        else { throw UserIssue("The launched window changed during handoff.") }
         try gate.check(epoch)
         return NativeTarget(bundle: target.bundle, application: target.application, window: choice)
     }
@@ -344,13 +360,34 @@ public actor NativeSession {
         guard running.bundleIdentifier == target.bundle, !running.isTerminated else {
             return Receipt(.inconclusive, "The assigned app did not report a running instance.")
         }
-        absenceObserved = false
-        pid = running.processIdentifier
-        for _ in 0..<12 {
+        let owner = running.processIdentifier
+        let app = AXUIElementCreateApplication(owner)
+        AXUIElementSetMessagingTimeout(app, 0.35)
+        for _ in 0..<20 {
             try await Task.sleep(for: .milliseconds(130))
-            if (try? read(epoch)) != nil {
+            try gate.check(epoch)
+            guard AXIsProcessTrusted(), !running.isTerminated,
+                try target.process()?.processIdentifier == owner
+            else { throw UserIssue("The launched app or its access changed.") }
+            guard running.isFinishedLaunching else { continue }
+            var count: CFIndex = 0
+            let status = AXUIElementGetAttributeValueCount(
+                app, kAXWindowsAttribute as CFString, &count)
+            guard try WindowResolution.hasLaunchWindow(status, count: count) else { continue }
+            let selected = try await target.focusedWindow(
+                pid: owner, allowSingleInactive: gate.mode == .background)
+            try gate.check(epoch)
+            let bound = try selected.bound()
+            try gate.check(epoch)
+            initialWindow = bound
+            window = bound.window
+            pid = owner
+            generation += 1
+            absenceObserved = false
+            if try read(epoch) != nil {
                 return Receipt(.verified, "The assigned app opened a window.")
             }
+            break
         }
         return Receipt(.inconclusive, "No assigned window appeared.")
     }

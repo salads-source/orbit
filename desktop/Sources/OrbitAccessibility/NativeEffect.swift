@@ -12,6 +12,14 @@ enum NativeEffect {
         var enabled: Bool?
         var selection: CFRange?
 
+        /// A reusable handle does not identify the operation behind a button.
+        /// Require the reviewed role, bounds, label and state up to dispatch.
+        func matchesPress(_ current: Self, liveText: String) -> Bool {
+            !element.sensitive && element.bounds?.valid == true && element == current.element
+                && element.text == liveText && expanded == current.expanded
+                && selected == current.selected && enabled == current.enabled && enabled != false
+        }
+
         func changed(to new: Self) -> Bool {
             guard !element.sensitive, !new.element.sensitive,
                 element.role == new.element.role, element.role != kAXWindowRole,
@@ -130,6 +138,15 @@ struct NativeWitness {
             }
         }
         return witnesses
+    }
+
+    func matchesPress(id: String, control: AXUIElement, in tree: NativeTree) -> Bool {
+        guard !related, baseline.element.id == id, CFEqual(control, handle),
+            tree.matchesControl(id, control: handle),
+            let current = Self.state(handle, in: tree), !handle.protected
+        else { return false }
+        let text = handle.observedText(role: baseline.element.role, sensitive: false)
+        return baseline.matchesPress(current, liveText: text.content)
     }
 
     func verifies(_ action: Action, in tree: NativeTree) -> Bool {

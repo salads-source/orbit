@@ -14,6 +14,35 @@ final class NativeEffectTests: XCTestCase {
             sensitive: sensitive)
     }
 
+    func testReviewedPressCannotFollowAReusedButtonOrAChangedLabel() {
+        let save = item("action", text: "Save draft")
+        let before = NativeEffect.Control(element: save, enabled: true)
+        XCTAssertTrue(before.matchesPress(before, liveText: save.text))
+        XCTAssertFalse(before.matchesPress(before, liveText: "Send"))
+        for changed in [
+            item("action", text: "Send"), item("action", y: 10, text: save.text),
+            item("others", text: save.text), item("action", text: save.text, role: kAXRowRole),
+            item("action", text: save.text, sensitive: true),
+        ] {
+            XCTAssertFalse(
+                before.matchesPress(.init(element: changed, enabled: true), liveText: save.text))
+        }
+    }
+
+    func testReviewedPressRequiresTheSameEnabledAndSelectionState() {
+        let flag = item("flag", role: kAXCheckBoxRole)
+        let checked = NativeEffect.Control(element: flag, selected: true, enabled: true)
+        let disabled = NativeEffect.Control(element: flag, selected: true, enabled: false)
+        XCTAssertFalse(disabled.matchesPress(disabled, liveText: flag.text))
+        for changed: NativeEffect.Control in [
+            disabled, .init(element: flag, selected: true),
+            .init(element: flag, selected: false, enabled: true),
+            .init(element: flag, selected: true, expanded: true, enabled: true),
+        ] {
+            XCTAssertFalse(checked.matchesPress(changed, liveText: flag.text))
+        }
+    }
+
     func testTargetEffectsExcludeWindowTitleAndGeometry() {
         let before = NativeEffect.Control(element: item("button"))
         let after = NativeEffect.Control(element: item("button", y: 60))
