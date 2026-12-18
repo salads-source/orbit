@@ -195,7 +195,11 @@ async def test_capture_deadline_bounds_a_stalled_backend(
     task, canvas, planner = begin(pool)
     await sleeping(task)
     canvas.release.clear()
-    await asyncio.wait_for(until(task, State.PAUSED), 2)
+    # State changes inside the worker. Pool._done releases the slot on the
+    # next loop turn. Both must happen within the same deadline.
+    async with asyncio.timeout(2):
+        await until(task, State.PAUSED)
+        await pool.drain()
     assert canvas.samples == 3 and len(planner.requests) == 1
     assert not task.event_timer and not task.visual_wait and not pool.active
     assert not pool.runner.resources._readers[task.resource]
