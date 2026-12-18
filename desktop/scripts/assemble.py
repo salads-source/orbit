@@ -35,27 +35,36 @@ def sign(path: Path) -> None:
     run("/usr/bin/codesign", "--force", "--sign", "-", "--timestamp=none", path)
 
 
+def prepare_replacement(target: Path, pending: Path, identifier: str) -> None:
+    """Apply the same identity and quarantine checks to direct and staged builds."""
+    if target.is_symlink():
+        raise RuntimeError("Refusing to replace a linked bundle.")
+    if not target.exists():
+        return
+    if (target / "Contents").is_symlink() or (target / "Contents/Info.plist").is_symlink():
+        raise RuntimeError("Refusing to use linked bundle metadata.")
+    existing = plistlib.loads((target / "Contents/Info.plist").read_bytes())
+    if existing.get("CFBundleIdentifier") != identifier:
+        raise RuntimeError("Refusing to replace an unrelated app.")
+    for file in (target, *target.rglob("*")):
+        if file.is_symlink() or not (file.is_file() or file.is_dir()):
+            raise RuntimeError("Refusing to replace an unexpected filesystem object.")
+        replacement = pending / file.relative_to(target)
+        if replacement.exists():
+            preserve_quarantine(file, replacement)
+
+
 def install(signed: Path, identifier: str) -> None:
     if BUILD.is_symlink():
         raise RuntimeError("A linked build directory is not supported.")
     BUILD.mkdir(exist_ok=True)
     target = BUILD / signed.name
-    if target.is_symlink():
-        raise RuntimeError("Refusing to replace a linked bundle.")
     with tempfile.TemporaryDirectory(prefix="orbit-install-", dir=BUILD) as work:
         pending = Path(work) / signed.name
         backup = Path(work) / "previous"
         copy(signed, pending)
+        prepare_replacement(target, pending, identifier)
         if target.exists():
-            existing = plistlib.loads((target / "Contents/Info.plist").read_bytes())
-            if existing.get("CFBundleIdentifier") != identifier:
-                raise RuntimeError("Refusing to replace an unrelated app.")
-            for file in (target, *target.rglob("*")):
-                if file.is_symlink():
-                    raise RuntimeError("Refusing to replace an unexpected symbolic link.")
-                replacement = pending / file.relative_to(target)
-                if replacement.exists():
-                    preserve_quarantine(file, replacement)
             target.rename(backup)
         try:
             pending.rename(target)

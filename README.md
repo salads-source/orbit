@@ -156,6 +156,7 @@ Choose **Settings → Voice** for Apple Speech, optional [local Whisper](docs/WH
 | `make whisper` | Build the optional pinned local transcription helper, then rebuild the app to include it |
 | `make package` | Compile a release app with a bundled Python engine and local ad-hoc signature at `build/Orbit.app` |
 | `make stage-update` | Build, extract and check the app and fixture archives in `build/updates/<version>/`. Keep the installed apps and current assignments intact. |
+| `make apply-update` | After quitting both apps, install the locally staged version at the existing paths. Does not launch either app. |
 | `make test-package-apple` | Opt-in after `make archive`. Run the extracted app with the real on-device model against the intercepted site. |
 | `make test-package` | Check the relocated app, signatures, extension export, streamed summaries and approved background search in two Chrome windows against synthetic local Responses endpoints |
 | `make archive` | Build the release, extract and strictly verify `build/Orbit-macOS-arm64.zip` before and after the package tests, then write and verify its SHA-256 checksum |
@@ -187,6 +188,8 @@ Choose **Settings → Voice** for Apple Speech, optional [local Whisper](docs/WH
 | `make clean` | Remove the generated app and extension output and clean Swift build products |
 
 **While Orbit is open**, use `make stage-update` to check a new build without replacing either app. It leaves two ZIPs with SHA-256 checksums and runs the package checks using temporary copies. It keeps the existing installed archive. A repeat build can replace the checked pair for the same version. Keep unrelated files outside that version folder.
+
+**When ready to switch**, finish your tasks, quit Orbit and Orbit Fixture, run `make apply-update` and reopen `build/Orbit.app`. Use only archives you staged in a trusted checkout. The installer checks local integrity and bundle identities. The ad hoc signatures do not establish who published a download. See [updating both apps](docs/DESKTOP.md#installing-a-staged-update) for the command bar and the background check.
 
 Debug and release builds replace the same output. Quit Orbit before using `make build`, `make dev`, `make package` or `make archive`. The release uses the separate matching Playwright browser cache on this Mac. It contains no personal profile, API keys or speech model weights. Re-register the Chrome host after moving the app. This is a local ad-hoc build. Distribution to other Macs requires runtime and licence review, browser installation, Apple signing and notarisation. No signing account is needed to build locally.
 

@@ -16,6 +16,19 @@ The debug app expects this checkout and its virtual environment to stay in place
 
 To check an update while you work, run `make stage-update`. It writes verified ZIPs and checksums under `build/updates/<version>/` without replacing the installed applications. Keep using the installed copy until you are ready to switch. Extracting and opening another copy can make it harder to identify the right permission entry in System Settings. The standard integration suite builds the test fixture in a temporary directory, leaving your existing test window alone.
 
+### Installing a staged update
+
+Only use the pair staged locally in a checkout you trust. Finish your tasks and quit **Orbit** and **Orbit Fixture** with Command-Q. Closing Orbit ends tab assignments. Quitting the fixture clears its temporary fields. The installer refuses to start with either process running. It never quits or relaunches them for you.
+
+```sh
+make apply-update
+open build/Orbit.app --args --command
+```
+
+The installer checks the archive pair, version, build, app identities and signatures. It replaces both apps and the main release archive with its checksum under `build/`. It leaves your settings and Keychain alone. macOS may recheck access after an ad hoc build changes. For the [background test](#verification-and-troubleshooting), launch the fresh fixture with `open -g build/OrbitFixture.app`. Leave that window untouched.
+
+A failed installation check triggers rollback of the pair and archive. A crash or power failure can interrupt rollback. If `build/.applying-update` remains, stop before rebuilding. Keep that directory and check its `previous/` and `pending/` contents against the files under `build/` before recovering the matching set. Keep the apps closed throughout recovery.
+
 1. Leave **Mock · Offline** selected. Skip system permissions, credentials and Chrome if you just want to explore.
 2. Keep **Local-only models** on and images off.
 3. On the final onboarding page choose **Preview first step**. The dry run should propose typing into the synthetic search field.
