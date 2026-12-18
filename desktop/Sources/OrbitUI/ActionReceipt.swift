@@ -52,6 +52,24 @@ struct ActionReceipt: Encodable, Sendable {
 }
 
 extension Agent {
+    /// History can also contain workflow and sharing notices. Associate a
+    /// source with an event only when both bounded lists match in full.
+    var activityRows: [ActivityRow] {
+        let records = decisions ?? []
+        let aligned =
+            history.count == records.count
+            && zip(history, records).allSatisfy {
+                event, step in
+                let prefix = "\(step.verb.rawValue) · \(step.outcome.rawValue)"
+                return event == prefix || event.hasPrefix(prefix + " · ")
+            }
+        return history.enumerated().map { index, event in
+            ActivityRow(
+                id: index, event: event,
+                source: aligned ? records[index].proposedBy : nil)
+        }
+    }
+
     var inspectorProvider: String {
         if directScroll != nil || isLocalExcerpt { return "Local command" }
         if livePreview == true { return "Local preview" }
@@ -59,4 +77,10 @@ extension Agent {
         let name = ProviderKind(rawValue: provider)?.title ?? "Unknown provider"
         return "Configured · \(name)"
     }
+}
+
+struct ActivityRow: Identifiable {
+    let id: Int
+    let event: String
+    let source: DecisionSource?
 }

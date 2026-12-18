@@ -313,8 +313,17 @@ public struct CommandBar: View {
                         ScrollView {
                             VStack(alignment: .leading, spacing: 8) {
                                 Text(task.goal).fontWeight(.medium)
-                                ForEach(Array(task.history.enumerated()), id: \.offset) { item in
-                                    Text(item.element).font(.callout)
+                                ForEach(task.activityRows) { row in
+                                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                        Text(row.event).font(.callout)
+                                        if let source = row.source {
+                                            Spacer(minLength: 0)
+                                            Text(source.title).font(.caption).foregroundStyle(.secondary)
+                                                .multilineTextAlignment(.trailing)
+                                                .fixedSize(horizontal: true, vertical: false)
+                                        }
+                                    }
+                                    .accessibilityElement(children: .combine)
                                 }
                                 Text(task.summary).textSelection(.enabled)
                             }.frame(maxWidth: .infinity, alignment: .leading)

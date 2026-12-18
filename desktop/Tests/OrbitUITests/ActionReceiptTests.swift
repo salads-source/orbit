@@ -5,7 +5,9 @@ import XCTest
 @testable import OrbitUI
 
 @MainActor final class ActionReceiptTests: XCTestCase {
-    private func task(_ sources: [String], provider: String = "openai") throws -> Agent {
+    private func task(
+        _ sources: [String], provider: String = "openai", history: [String] = ["hidden-activity"]
+    ) throws -> Agent {
         let steps = sources.enumerated().map { index, source in
             [
                 "verb": "press", "proposed_by": source, "reviewed": index == 0,
@@ -16,10 +18,31 @@ import XCTest
             "id": "hidden-id", "goal": "private-goal", "target": "hidden-site",
             "state": "COMPLETED", "mode": "autonomous", "provider": provider,
             "summary": "hidden-field-value", "created_at": 1, "updated_at": 2, "priority": 5,
-            "history": ["hidden-activity"], "metrics": ["llm_calls": 17, "hidden-counter": 9],
+            "history": history, "metrics": ["llm_calls": 17, "hidden-counter": 9],
             "preview": ["title": "hidden-image"], "decisions": steps,
         ]
         return try Wire.decode(Agent.self, JSONSerialization.data(withJSONObject: sample))
+    }
+
+    func testInlineDecisionsRequireExactVerbAndOutcomeAlignment() throws {
+        let history = ["press · VERIFIED · Details", "press · INCONCLUSIVE"]
+        let sample = try task(["ordered_model", "command"], history: history)
+        XCTAssertEqual(sample.activityRows.map(\.source), [.orderedModel, .command])
+        XCTAssertEqual(sample.activityRows.map(\.event), history)
+        for older in [
+            ["press · VERIFIED"],
+            ["click · VERIFIED", history[1]],
+            [history[0], "press · VERIFIED"],
+            ["press · VERIFIED extra", history[1]],
+            [history[0], "Workflow changed", history[1]],
+        ] {
+            let row = try task(["model", "mock"], history: older)
+            XCTAssertTrue(row.activityRows.allSatisfy { $0.source == nil })
+            XCTAssertEqual(row.activityRows.map(\.event), older)
+        }
+        var previous = sample
+        previous.decisions = nil
+        XCTAssertTrue(previous.activityRows.allSatisfy { $0.source == nil })
     }
 
     func testControllerCountsComeFromActionsNotProviderOrUsage() throws {

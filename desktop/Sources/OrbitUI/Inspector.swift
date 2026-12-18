@@ -207,8 +207,8 @@ private struct Activity: View {
             }
             if !task.history.isEmpty {
                 Caption("Action history")
-                ForEach(Array(task.history.enumerated()), id: \.offset) { _, event in
-                    ActionLabel(event: event)
+                ForEach(task.activityRows) { row in
+                    ActionLabel(event: row.event, source: row.source)
                 }
             }
             if task.mode == .dryRun {
@@ -221,6 +221,7 @@ private struct Activity: View {
 
 struct ActionLabel: View {
     let event: String
+    var source: DecisionSource?
     private static let names = [
         "click": "Clicked the control", "double_click": "Double-clicked the control",
         "type": "Entered text", "press": "Pressed a key", "scroll": "Scrolled",
@@ -247,7 +248,12 @@ struct ActionLabel: View {
                 .foregroundStyle(verified ? Ink.accent : .orange)
                 .accessibilityLabel(verified ? "Verified" : "Needs attention")
             VStack(alignment: .leading, spacing: 3) {
-                Text(title(parts)).fontWeight(.medium)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(title(parts)).fontWeight(.medium)
+                    if let source {
+                        Text(source.title).font(.caption).foregroundStyle(.secondary)
+                    }
+                }.accessibilityElement(children: .combine)
                 if verified && parts.count > 2 {
                     Text(parts.dropFirst(2).joined(separator: " · "))
                         .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
