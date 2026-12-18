@@ -7,13 +7,29 @@
 | Check | Result | Measurement boundary |
 | --- | --- | --- |
 | Resolve running fixture by name | 1 pass in 0.007 s | XCTest matched both names against a running process. No window access or launch. |
-| AppKit controls | 3 passes in 0.71 s | Private test pipe, approved fixture inputs, mock planner, both modes and stale approval. |
+| AppKit controls | 3 passes in 0.71 s with a prebuilt fixture and 1.89 s including a temporary build | Private test pipe, approved fixture inputs, mock planner, both modes and stale approval. |
 | Public name discovery | 4 passes in 1.36 s | Live public name lookup, no model calls. |
 | Destination review | 45 passes in 1.620 s | Swift routing, Live handoff and simulated final transcripts. No real audio. |
-| Public Arrow Hero practice | 9 verified directions in a 17.630 s test | Simulated transcript, public name lookup, isolated browser, local visual tracking and return to listening. Zero model calls. |
+| Public Arrow Hero practice | 9 verified directions in 17.630 s and 9 in a separate 18.261 s check | Simulated transcript, public name lookup, isolated browser, local visual tracking and return to listening. Zero model calls. |
 | Idle window | 120.249 s | Real timeout with two in-process AppKit windows. No extra observation or input during the wait. A late turn was rejected. |
 
 The user’s Mango search was manual. The failed Orbit command selected Terminal. Neither the manual result nor these timing checks establish that a live model drove a separate Mac app through Accessibility. The [Mac walkthrough](docs/DESKTOP.md#verification-and-troubleshooting) describes the required evidence.
+
+### Local timing samples for 0.1.11
+
+Run `make benchmark` on the same arm64 Mac with macOS 26.6.2, Python 3.12.14 and Playwright 1.66.0. The [raw samples](benchmarks/results/v0111-macos-arm64.json) include separate cleanup durations. The [benchmark](benchmarks/run.py) used a local mock planner and isolated browser contexts. All 19 individual searches verified their own result with zero model calls.
+
+| Work measured | Samples | Median | Range |
+| --- | ---: | ---: | ---: |
+| One isolated search | 7 | 480.763 ms | 476.095–484.630 ms |
+| Three concurrent searches, whole batch | 4 | 747.616 ms | 742.611–753.745 ms |
+| Semantic privacy filter | 50 | 4.344 ms | 4.274–5.999 ms |
+| Semantic and image privacy filter | 10 | 41.069 ms | 40.856–42.301 ms |
+| Clean document | 11 | 7.854 ms | 7.780–8.357 ms |
+| Document with a split private term | 11 | 35.383 ms | 35.026–35.705 ms |
+| In-process stop of three waiting tasks | 5 | 0.049 ms | 0.048–0.060 ms |
+
+The stop timer starts at service dispatch and ends once the runtime blocks new work and records all three cancellations. Keyboard handling, IPC and browser cleanup fall outside that interval.
 
 ## Orbit 0.1.10 · Decision sources and desktop sessions
 
