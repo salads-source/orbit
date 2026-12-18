@@ -30,6 +30,10 @@ struct NativeEdit: Equatable {
     func verifies(_ text: String, after: Self?) -> Bool {
         canReplace(with: text) && after?.digest == SHA256.hash(data: Data(text.utf8))
     }
+
+    func stillMatches(snapshot: Self?, live: Self?) -> Bool {
+        snapshot == self && live == self
+    }
 }
 
 /// Native AX selection operates on a row or cell itself. It does not take
@@ -75,35 +79,36 @@ enum NativeControlRules {
 }
 
 extension NativeTree {
-    private func matchesControl(_ id: String, control: AXUIElement) -> Bool {
+    private func matchesControl(_ id: String, control: AXUIElement, requireEnabled: Bool = true) -> Bool
+    {
         guard let current = handles[id], CFEqual(current, control),
             let row = elements.first(where: { $0.id == id }), current.role == row.role,
             !row.sensitive,
             let owner = current.element(kAXWindowAttribute), CFEqual(owner, window),
             current.pid == process.processIdentifier, !current.protected, !current.bool("AXHidden"),
-            current.attribute(kAXEnabledAttribute) as? Bool != false,
+            !requireEnabled || current.attribute(kAXEnabledAttribute) as? Bool != false,
             let bounds = current.frame, bounds.intersects(frame),
             bounds.intersection(frame).offsetBy(dx: -frame.minX, dy: -frame.minY) == row.bounds?.cg
         else { return false }
         return true
     }
 
-    func matchesEdit(id: String, control: AXUIElement, text: String) -> Bool {
-        guard let before = edits[id], before.canReplace(with: text),
-            matchesControl(id, control: control),
+    func matchesEdit(id: String, control: AXUIElement, revision: NativeEdit, writing: Bool) -> Bool {
+        guard matchesControl(id, control: control, requireEnabled: writing),
             let field = elements.first(where: { $0.id == id })
         else { return false }
         let current = control.observedText(role: field.role, sensitive: control.protected)
-        return current.content == field.text && current.edit == before
+        return current.content == field.text
+            && revision.stillMatches(snapshot: edits[id], live: current.edit)
     }
 
     func matchesSelection(_ action: Action, control: AXUIElement) -> Bool {
         guard action.target?.type == .element, let id = action.target?.id,
             NativeControlRules.matchesSelection(
                 id: id, value: action.value, elements: elements, viewport: frame.size, clipped: clipped),
-            matchesControl(id, control: control)
+            matchesControl(id, control: control), !control.protected
         else { return false }
-        return control.observedText(role: control.role, sensitive: control.protected).content
+        return control.observedText(role: control.role, sensitive: false).content
             == action.value
     }
 }

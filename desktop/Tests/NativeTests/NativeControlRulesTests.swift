@@ -50,6 +50,19 @@ final class NativeControlRulesTests: XCTestCase {
         XCTAssertFalse(first.canReplace(with: String(repeating: "y", count: 16385)))
     }
 
+    func testManualChangeDuringOrAfterFieldTraversalInvalidatesTheReceipt() throws {
+        let original = try XCTUnwrap(field("original"))
+        let applied = try XCTUnwrap(field("requested"))
+        let newer = try XCTUnwrap(field("typed by someone else"))
+        XCTAssertTrue(original.verifies("requested", after: applied))
+        XCTAssertTrue(applied.stillMatches(snapshot: applied, live: applied))
+        XCTAssertFalse(applied.stillMatches(snapshot: applied, live: newer))
+        XCTAssertFalse(applied.stillMatches(snapshot: newer, live: applied))
+        XCTAssertFalse(applied.stillMatches(snapshot: newer, live: newer))
+        XCTAssertFalse(applied.stillMatches(snapshot: nil, live: applied))
+        XCTAssertFalse(applied.stillMatches(snapshot: applied, live: nil))
+    }
+
     private func matches(_ value: String?, _ rows: [Element], clipped: Bool = false) -> Bool {
         NativeControlRules.matchesSelection(
             id: "chosen", value: value, elements: rows,

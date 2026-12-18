@@ -16,6 +16,10 @@ public actor NativeSession {
     private var imageDigest: SHA256.Digest?
     private var absenceObserved = false
     private var checkingLaunch = false
+    // The engine obtains a separate observation before journalling a verified
+    // write. Bind that observation to the edited field, even if other controls
+    // have refreshed. Keep the handle and revision local to this actor.
+    private var pendingEdit: (id: String, field: AXUIElement, revision: NativeEdit)?
 
     public init(
         _ target: NativeTarget, gate: NativeGate,
@@ -82,6 +86,15 @@ public actor NativeSession {
         } else {
             image = nil
         }
+        if let edit = pendingEdit {
+            guard
+                tree.matchesEdit(
+                    id: edit.id, control: edit.field, revision: edit.revision, writing: false)
+            else {
+                throw UserIssue("The field changed before Orbit could confirm the edit. Check the app.")
+            }
+            pendingEdit = nil
+        }
         try gate.check(epoch)
         imageDigest = image.map { SHA256.hash(data: Data($0.encoded.utf8)) }
         return RawView(
@@ -97,6 +110,7 @@ public actor NativeSession {
         explicitMasks: Bool
     ) async throws -> Receipt {
         let epoch = try gate.begin(action.action, nonce: approvalNonce)
+        guard pendingEdit == nil else { throw UserIssue("The last edit still needs verification.") }
         guard expected == generation else { throw UserIssue("The native window changed.") }
         let tree = try read(epoch)
         if action.action == .openApplication {
@@ -193,7 +207,9 @@ public actor NativeSession {
             try control.set(kAXValueAttribute, text as CFString) {
                 // Asking if a control is settable yields to the other app.
                 // Reject an intervening edit before sending the AX write.
-                guard tree.matchesEdit(id: id, control: control, text: text) else {
+                guard let fresh = try read(epoch), fresh.fingerprint == fingerprint,
+                    fresh.matchesEdit(id: id, control: control, revision: before, writing: true)
+                else {
                     throw UserIssue("The text field changed before the edit. Check the target.")
                 }
                 try validate()
@@ -358,7 +374,12 @@ public actor NativeSession {
                     let text = action.value, let before = tree.edits[id],
                     let field = fresh.handles[id], CFEqual(field, control)
                 else { return Receipt(.inconclusive, "The edited field changed.") }
-                verified = before.verifies(text, after: fresh.edits[id])
+                guard let after = fresh.edits[id], before.verifies(text, after: after) else { continue }
+                guard fresh.matchesEdit(id: id, control: field, revision: after, writing: false) else {
+                    return Receipt(.inconclusive, "The text changed during verification.")
+                }
+                pendingEdit = (id, field, after)
+                verified = true
             case .select:
                 guard let control, fresh.matchesSelection(action, control: control) else {
                     return Receipt(.inconclusive, "The requested row or cell changed.")
