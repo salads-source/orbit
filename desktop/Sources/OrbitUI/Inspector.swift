@@ -153,7 +153,24 @@ private struct Activity: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let receipt = ActionReceipt(task) {
-                DisclosureGroup(isExpanded: $showingSources) {
+                HStack(alignment: .top, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Who chose each action?").fontWeight(.medium)
+                        Text(receipt.summary)
+                            .font(.callout).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
+                            .setupControl("inspector.breakdown", studio: studio)
+                    }
+                    Button(showingSources ? "Hide steps" : "Show steps") {
+                        showingSources.toggle()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .accessibilityLabel(showingSources ? "Hide action sources" : "Show action sources")
+                    .setupControl("inspector.sources", studio: studio)
+                }
+                if showingSources {
                     VStack(alignment: .leading, spacing: 9) {
                         Text(
                             "Up to 40 checked actions, including earlier instructions in this workspace. Review records a separate approval."
@@ -186,18 +203,6 @@ private struct Activity: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .font(.callout).padding(.vertical, 6)
-                } label: {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Who chose each action?")
-                            .setupControl("inspector.sources", studio: studio)
-                        Text(receipt.summary)
-                            .font(.callout).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
-                            .setupControl("inspector.breakdown", studio: studio)
-                    }
-                    .contentShape(Rectangle())
-                    .onTapGesture { showingSources.toggle() }
                 }
             } else if !task.history.isEmpty {
                 Text("This history doesn’t record who chose each action.")

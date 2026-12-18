@@ -46,6 +46,18 @@ import OrbitUI
         guard root.convert(root.bounds, to: nil).contains(point) else {
             throw UserIssue("Setup control is clipped (\(identifier)).")
         }
+        // The test process may be inactive. A real NSButton at this exact
+        // position can consume a first mouse event merely to activate its
+        // window. Use the button's own action without changing keyboard focus.
+        if let parent = root.superview,
+            let button = root.hitTest(parent.convert(point, from: nil)) as? NSButton
+        {
+            guard button.window === window, button.isEnabled, !button.isHiddenOrHasHiddenAncestor,
+                button.visibleRect.contains(button.convert(point, from: nil))
+            else { throw UserIssue("The measured test button is unavailable (\(identifier)).") }
+            button.performClick(nil)
+            return
+        }
         func event(_ type: NSEvent.EventType) throws -> NSEvent {
             guard
                 let mouse = NSEvent.mouseEvent(

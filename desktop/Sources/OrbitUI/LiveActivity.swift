@@ -80,7 +80,7 @@ struct LiveActivityButton: View {
                 Image(systemName: "clock.arrow.circlepath")
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.borderless)
         .help("Live activity and planner use")
         .accessibilityLabel("Live activity")
         .accessibilityValue("\(studio.live.activity.count) results")

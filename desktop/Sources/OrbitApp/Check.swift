@@ -71,11 +71,7 @@ import SwiftUI
             try await studio.checkLiveReceipts(in: temporary)
             try await settle()
             try await inspectLiveActivity("live-activity", in: output)
-            try press("live.end", in: windows.command)
-            try await settle()
-            guard !studio.liveActive, studio.mode == .dryRun else {
-                throw UserIssue("Ending Live failed to restore Dry run.")
-            }
+            try await checkEndLive()
             studio.preferences.appearance = .dark
             try await settle()
             try press("live.offer", in: windows.command)
@@ -90,11 +86,7 @@ import SwiftUI
             try await studio.checkLiveReceipts(in: temporary)
             try await settle()
             try await inspectLiveActivity("live-activity-dark", in: output)
-            try press("live.end", in: windows.command)
-            try await settle()
-            guard !studio.liveActive, studio.mode == .dryRun, studio.snapshot.tasks.isEmpty else {
-                throw UserIssue("Ending Live failed to restore the initial mode.")
-            }
+            try await checkEndLive()
             studio.preferences.liveStartup = nil
             try await render(windows.command, "automatic-dark", output)
             studio.draft = "Hey, can you open chess.com and play a game?"
@@ -407,6 +399,22 @@ import SwiftUI
         window.contentView?.displayIfNeeded()
     }
 
+    private func checkEndLive() async throws {
+        // Closing the activity popover and dispatching the matched event
+        // pair can span more than one display update. Never press twice.
+        try press("live.end", in: windows.command)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while studio.liveActive && .now < deadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        guard !studio.liveActive else { throw UserIssue("End Live did not stop the session.") }
+        guard studio.mode == .dryRun else { throw UserIssue("Live did not restore Dry run.") }
+        guard studio.snapshot.tasks.isEmpty else {
+            throw UserIssue("The local file checks unexpectedly created an agent.")
+        }
+        try await settle()
+    }
+
     private func settle() async throws {
         try await Task.sleep(for: .milliseconds(250))
     }
@@ -538,15 +546,25 @@ import SwiftUI
     }
 
     private func inspectLiveActivity(_ name: String, in output: URL) async throws {
-        let previous = Set((windows.command.childWindows ?? []).map(ObjectIdentifier.init))
-        try press("live.activity", in: windows.command)
-        try await settle()
-        let shown = (windows.command.childWindows ?? []).filter {
-            $0.isVisible && !previous.contains(ObjectIdentifier($0))
+        // AppKit can retain the closed popover window for reuse. Count
+        // visible transitions only, and never submit the button twice.
+        let previous = Set(
+            (windows.command.childWindows ?? []).filter(\.isVisible).map(ObjectIdentifier.init))
+        func presented() -> [NSWindow] {
+            (windows.command.childWindows ?? []).filter {
+                $0.isVisible && !previous.contains(ObjectIdentifier($0))
+            }
         }
+        try press("live.activity", in: windows.command)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while presented().isEmpty && .now < deadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        try await settle()
+        let shown = presented()
         guard shown.count == 1, let panel = shown.first, studio.liveActive,
             panel.frame.width <= 420, panel.frame.height < 500
-        else { throw UserIssue("Live activity did not present a single, bounded popover.") }
+        else { throw UserIssue("Expected one bounded activity panel in \(name), found \(shown.count).") }
         let count = name.hasSuffix("empty") ? 0 : 3
         if count == 0 {
             guard panel.frame.height < 250 else { throw UserIssue("Unexpected empty panel size.") }
@@ -555,6 +573,10 @@ import SwiftUI
         }
         try await render(panel, name, output)
         try press("live.activity.done", in: panel)
+        let closing = ContinuousClock.now.advanced(by: .seconds(3))
+        while panel.isVisible && .now < closing {
+            try await Task.sleep(for: .milliseconds(25))
+        }
         try await settle()
         guard !panel.isVisible, studio.liveActive, !studio.microphoneActive else {
             throw UserIssue("Closing Activity did not return to the original Live session.")
@@ -578,12 +600,19 @@ import SwiftUI
         try await settle()
         try checkVisibleRows(["inspector.breakdown"], in: windows.workspace)
         try press("inspector.sources", in: windows.workspace)
-        try await settle()
+        let rows = decisions.indices.map { "inspector.\(source.rawValue).\($0)" }
+        // Do not change appearance halfway through a disclosure animation.
+        // Wait for measured rows in this task instead of a fixed render delay.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while .now < deadline {
+            if (try? checkVisibleRows(rows, in: windows.workspace)) != nil { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        try checkVisibleRows(rows, in: windows.workspace)
         for theme in [Preferences.Appearance.light, .dark] {
             studio.preferences.appearance = theme
             try await render(windows.workspace, "\(name)-\(theme.rawValue.lowercased())", output)
-            try checkVisibleRows(
-                decisions.indices.map { "inspector.\(source.rawValue).\($0)" }, in: windows.workspace)
+            try checkVisibleRows(rows, in: windows.workspace)
         }
         try press("inspector.sources", in: windows.workspace)
         try await settle()
@@ -592,10 +621,13 @@ import SwiftUI
     private func checkVisibleRows(_ rows: [String], in window: NSWindow) throws {
         var bottom = CGFloat.zero
         for name in rows {
-            guard let box = studio.setupBounds[name], box.minY >= bottom,
+            guard let box = studio.setupBounds[name] else {
+                throw UserIssue("The activity row was not presented (\(name)).")
+            }
+            guard box.minY >= bottom,
                 box.height >= 20, box.width >= 260, box.minX >= 0,
                 box.maxX <= window.frame.width, box.maxY <= window.frame.height
-            else { throw UserIssue("Activity row missing, overlapping or clipped (\(name)).") }
+            else { throw UserIssue("Activity row overlapping or clipped (\(name), \(box)).") }
             bottom = box.maxY
         }
     }
