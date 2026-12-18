@@ -182,12 +182,22 @@ public actor NativeSession {
             _ = tree.process.activate(options: [])
             try tree.window.perform(kAXRaiseAction, validate: validate)
         case .type:
-            guard let control, let text = action.value, text.utf8.count <= 16384,
-                [kAXTextFieldRole, kAXTextAreaRole].contains(control.role), !control.protected
+            guard let control, let text = action.value, let id = action.target?.id,
+                let before = tree.edits[id], before.complete, !control.protected
             else {
-                throw UserIssue("Choose an editable, unprotected text field.")
+                throw UserIssue("Choose an unprotected text field whose entire value can be checked.")
             }
-            try control.set(kAXValueAttribute, text as CFString, validate: validate)
+            guard before.canReplace(with: text) else {
+                throw UserIssue("No edit made. Check the existing value and the requested text.")
+            }
+            try control.set(kAXValueAttribute, text as CFString) {
+                // Asking if a control is settable yields to the other app.
+                // Reject an intervening edit before sending the AX write.
+                guard tree.matchesEdit(id: id, control: control, text: text) else {
+                    throw UserIssue("The text field changed before the edit. Check the target.")
+                }
+                try validate()
+            }
         case .select:
             guard let control, tree.matchesSelection(action, control: control) else {
                 throw UserIssue("Choose one visible row or cell with the exact requested text.")
@@ -345,9 +355,10 @@ public actor NativeSession {
             switch action.action {
             case .type:
                 guard let control, !control.protected, let id = action.target?.id,
+                    let text = action.value, let before = tree.edits[id],
                     let field = fresh.handles[id], CFEqual(field, control)
                 else { return Receipt(.inconclusive, "The edited field changed.") }
-                verified = field.text(kAXValueAttribute) == action.value
+                verified = before.verifies(text, after: fresh.edits[id])
             case .select:
                 guard let control, fresh.matchesSelection(action, control: control) else {
                     return Receipt(.inconclusive, "The requested row or cell changed.")

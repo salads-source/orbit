@@ -277,8 +277,15 @@ struct ReviewBody: View {
                 }
                 Text(studio.targetName(task.target, task: task))
                     .font(.callout).foregroundStyle(.secondary)
+                if proposed.verb == .type, task.target.hasPrefix("native:") {
+                    Label(
+                        "Replaces all text in this field. Orbit can’t undo this edit.",
+                        systemImage: "pencil"
+                    )
+                    .font(.callout).fixedSize(horizontal: false, vertical: true)
+                }
                 ScrollView {
-                    Text(proposed.description).textSelection(.enabled)
+                    Text(verbatim: proposed.description).textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }.frame(minHeight: 45, maxHeight: 110)

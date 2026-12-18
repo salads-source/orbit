@@ -42,6 +42,8 @@ When an inactive named app has no focused window, Orbit accepts one stable, non-
 
 ## Action gate
 
+Native text input replaces the whole field. A field must supply an unprotected string value in the reviewed window. Orbit rejects a replacement if it already matches or the old value was truncated in the native observation. The window fingerprint distinguishes an empty field from one that contains its own label. Just before input, Orbit checks the control, owner, position and original value again. Verification requires a transition to the requested value on the same control. The check and write are separate macOS calls. Another process can still race them.
+
 For direct native clicks and text entry, Orbit can reject an input before review when a named control is visible in the filtered Accessibility tree. It compares the proposed action with the current step, including an explicit value where available. Conflicting targets and duplicate matches stop the proposal. This check cannot choose an alternative or grant access. It does not resolve every phrase, visual target or indirect reference. A step to reveal a control that is not yet visible may still be proposed for approval.
 
 The completion check runs separately. A changed control establishes that an input had an effect, but the wrong control cannot satisfy a recognised request that names a different one. Each verified step uses the filtered view immediately preceding that action. A missing or ambiguous label can leave the task unconfirmed even if an app visually changed.

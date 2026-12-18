@@ -7,6 +7,49 @@ import XCTest
 final class NativeControlRulesTests: XCTestCase {
     private let visible = Rect(x: 2, y: 10, width: 72, height: 18)
 
+    private func field(
+        _ value: String?, _ role: String = "AXTextField", sensitive: Bool = false,
+        clipped: Bool = false
+    ) -> NativeEdit? {
+        NativeEdit(role: role, sensitive: sensitive, value: value, clipped: clipped)
+    }
+
+    func testEditRequiresTheRequestedChangeToTheExistingValue() throws {
+        for role in ["AXTextField", "AXTextArea"] {
+            let before = try XCTUnwrap(field("", role))
+            // Both of these states can be presented to a planner as “Search”.
+            let after = try XCTUnwrap(field("Search", role))
+            XCTAssertNotEqual(before.revision, after.revision)
+            XCTAssertTrue(before.canReplace(with: "Search"))
+            XCTAssertTrue(before.verifies("Search", after: after))
+            XCTAssertFalse(after.canReplace(with: "Search"))
+            XCTAssertFalse(after.verifies("Search", after: after))
+            XCTAssertFalse(before.verifies("Search", after: nil))
+            XCTAssertFalse(before.verifies("Search", after: field("Searches", role)))
+            XCTAssertFalse(before.verifies("Search", after: field("search", role)))
+            XCTAssertFalse(before.verifies("Search", after: field("Search", role, sensitive: true)))
+        }
+    }
+
+    func testEditRequiresAReadableUnclippedOriginal() throws {
+        XCTAssertNil(field(nil))
+        XCTAssertNil(field("value", sensitive: true))
+        XCTAssertNil(field("value", "AXButton"))
+        XCTAssertNil(field(String(repeating: "x", count: 16385)))
+        let prior = try XCTUnwrap(field("sample", clipped: true))
+        XCTAssertFalse(prior.canReplace(with: "another"))
+        XCTAssertFalse(prior.verifies("another", after: field("another")))
+        let full = String(repeating: "x", count: NativeEdit.valueLimit)
+        let first = try XCTUnwrap(field(full))
+        let longer = try XCTUnwrap(field(full + "y"))
+        XCTAssertTrue(first.canReplace(with: "shorter"))
+        XCTAssertFalse(longer.canReplace(with: "shorter"))
+        XCTAssertNotEqual(first.revision, longer.revision)
+        XCTAssertTrue(first.verifies(full + "y", after: longer))
+        XCTAssertFalse(first.verifies(full + "z", after: longer))
+        XCTAssertFalse(first.canReplace(with: String(repeating: "y", count: 16385)))
+    }
+
     private func matches(_ value: String?, _ rows: [Element], clipped: Bool = false) -> Bool {
         NativeControlRules.matchesSelection(
             id: "chosen", value: value, elements: rows,

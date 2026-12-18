@@ -1,6 +1,36 @@
 import ApplicationServices
+import CryptoKit
 import Foundation
 import OrbitCore
+
+/// Local evidence for replacing the entire value of a single AX text control.
+/// Only the combined window fingerprint crosses IPC. Never retain a second
+/// copy of the field text or use its label as a substitute for an AX value.
+struct NativeEdit: Equatable {
+    static let valueLimit = 1200
+    private let digest: SHA256.Digest
+    let complete: Bool
+
+    init?(role: String, sensitive: Bool, value: String?, clipped: Bool) {
+        guard !sensitive, [kAXTextFieldRole, kAXTextAreaRole].contains(role),
+            let value, value.utf8.count <= 16384
+        else { return nil }
+        digest = SHA256.hash(data: Data(value.utf8))
+        complete = !clipped && value.dropFirst(Self.valueLimit).isEmpty
+    }
+
+    var revision: String {
+        Data(digest).base64EncodedString() + (complete ? "+" : "-")
+    }
+
+    func canReplace(with text: String) -> Bool {
+        complete && text.utf8.count <= 16384 && digest != SHA256.hash(data: Data(text.utf8))
+    }
+
+    func verifies(_ text: String, after: Self?) -> Bool {
+        canReplace(with: text) && after?.digest == SHA256.hash(data: Data(text.utf8))
+    }
+}
 
 /// Native AX selection operates on a row or cell itself. It does not take
 /// a second option name like a browser select element.
@@ -45,19 +75,35 @@ enum NativeControlRules {
 }
 
 extension NativeTree {
-    func matchesSelection(_ action: Action, control: AXUIElement) -> Bool {
-        guard action.target?.type == .element, let id = action.target?.id,
-            NativeControlRules.matchesSelection(
-                id: id, value: action.value, elements: elements, viewport: frame.size, clipped: clipped),
-            let current = handles[id], CFEqual(current, control),
+    private func matchesControl(_ id: String, control: AXUIElement) -> Bool {
+        guard let current = handles[id], CFEqual(current, control),
             let row = elements.first(where: { $0.id == id }), current.role == row.role,
+            !row.sensitive,
             let owner = current.element(kAXWindowAttribute), CFEqual(owner, window),
             current.pid == process.processIdentifier, !current.protected, !current.bool("AXHidden"),
             current.attribute(kAXEnabledAttribute) as? Bool != false,
             let bounds = current.frame, bounds.intersects(frame),
-            bounds.intersection(frame).offsetBy(dx: -frame.minX, dy: -frame.minY) == row.bounds?.cg,
-            current.observedText(role: row.role, sensitive: false).content == action.value
+            bounds.intersection(frame).offsetBy(dx: -frame.minX, dy: -frame.minY) == row.bounds?.cg
         else { return false }
         return true
+    }
+
+    func matchesEdit(id: String, control: AXUIElement, text: String) -> Bool {
+        guard let before = edits[id], before.canReplace(with: text),
+            matchesControl(id, control: control),
+            let field = elements.first(where: { $0.id == id })
+        else { return false }
+        let current = control.observedText(role: field.role, sensitive: control.protected)
+        return current.content == field.text && current.edit == before
+    }
+
+    func matchesSelection(_ action: Action, control: AXUIElement) -> Bool {
+        guard action.target?.type == .element, let id = action.target?.id,
+            NativeControlRules.matchesSelection(
+                id: id, value: action.value, elements: elements, viewport: frame.size, clipped: clipped),
+            matchesControl(id, control: control)
+        else { return false }
+        return control.observedText(role: control.role, sensitive: control.protected).content
+            == action.value
     }
 }

@@ -14,12 +14,17 @@ import XCTest
         var review: [String: Any] = [
             "verb": verb, "nonce": nonce, "expires_at": 4_000_000_000,
             "description":
-                "Click → web · https://fixture.test · button “Next page” (e_0123456789abcdef0123456789abcdef)",
+                verb == "type"
+                ? "Type “Orchid” → native:example.editor · AXTextField “Search: Old query” (ax_abcdefghijklmnop)"
+                : "Click → web · https://fixture.test · button “Next page” (e_0123456789abcdef0123456789abcdef)"
+                ,
         ]
         review["routine_navigation"] = repeats
         let now = Date().timeIntervalSince1970
         let values: [String: Any] = [
-            "id": id, "target": target, "mode": mode, "goal": "Find the last entry in the atlas",
+            "id": id, "target": target, "mode": mode,
+            "goal": verb == "type"
+                ? "Replace the search text with Orchid" : "Find the last entry in the atlas",
             "provider": "mock", "state": "WAITING_FOR_USER", "summary": "Review this exact action.",
             "created_at": now - 10, "updated_at": now, "priority": 5, "history": [], "metrics": [:],
             "confirmation": review,
@@ -77,10 +82,20 @@ import XCTest
 
     #if ORBIT_VENDOR_UI_TEST
         func testNativeReviewLayout() async throws {
+            try await checkLayout(proposal(), file: "navigation")
+        }
+
+        func testNativeReviewLayoutForATextReplacement() async throws {
+            try await checkLayout(
+                proposal(
+                    target: "native:example.editor", mode: "background", verb: "type", repeats: nil),
+                file: "field-replacement")
+        }
+
+        private func checkLayout(_ task: Agent, file: String) async throws {
             _ = NSApplication.shared
             let studio = Studio(testDirectory: URL(fileURLWithPath: "/tmp"))
             studio.connection = .online
-            let task = try proposal()
             studio.apply(Snapshot(tasks: [task]))
             studio.reviewId = task.id
             studio.selected = task.id
@@ -110,7 +125,7 @@ import XCTest
                     if ProcessInfo.processInfo.environment["ORBIT_NAVIGATION_RENDERS"] == "1" {
                         let output = URL(filePath: #filePath).deletingLastPathComponent()
                             .deletingLastPathComponent().deletingLastPathComponent()
-                            .appending(path: ".build/navigation-\(dark)-\(floating).png")
+                            .appending(path: ".build/\(file)-\(dark)-\(floating).png")
                         try bitmap.representation(using: .png, properties: [:])?.write(
                             to: output, options: .atomic)
                     }

@@ -8,25 +8,26 @@ import OrbitCore
 extension AXUIElement {
     /// Use the same representation during observation and immediately before
     /// selecting a row. A placeholder does not identify a selectable item.
-    func observedText(role: String, sensitive: Bool) -> (label: String, content: String) {
+    func observedText(role: String, sensitive: Bool) -> (
+        label: String, content: String, edit: NativeEdit?
+    ) {
         var label = text(kAXTitleAttribute)
         if label.isEmpty { label = text(kAXDescriptionAttribute) }
         if label.isEmpty && role != kAXRowRole && role != kAXCellRole {
             label = text(kAXPlaceholderValueAttribute)
         }
-        var value = ""
-        if !sensitive {
-            let raw = attribute(kAXValueAttribute)
-            if let string = raw as? String {
-                value = String(string.prefix(1200))
-            } else if let number = raw as? NSNumber {
-                value = String(number.doubleValue)
-            }
-        }
+        let raw = sensitive ? nil : attribute(kAXValueAttribute)
+        let string = raw as? String
+        let value =
+            string.map { String($0.prefix(NativeEdit.valueLimit)) }
+            ?? (raw as? NSNumber).map { String($0.doubleValue) } ?? ""
         let content =
             value.isEmpty || value == label
             ? label : (label.isEmpty ? value : label + ": " + value)
-        return (label, String(content.prefix(1400)))
+        let edit = NativeEdit(
+            role: role, sensitive: sensitive, value: string,
+            clipped: !content.dropFirst(1400).isEmpty)
+        return (label, String(content.prefix(1400)), edit)
     }
 }
 
@@ -53,6 +54,7 @@ struct NativeTree {
     let title: String
     let elements: [Element]
     let handles: [String: AXUIElement]
+    let edits: [String: NativeEdit]
     let fingerprint: String
     let selected: AXUIElement?
     let clipped: Bool
@@ -99,6 +101,7 @@ struct NativeTree {
             else { throw UserIssue("That window changed. Name the app and try again.") }
         }
         var handles: [String: AXUIElement] = [:]
+        var edits: [String: NativeEdit] = [:]
         var elements: [Element] = []
         // Companion actions are sensitive to foreground focus. Background AX grants
         // remain associated with the pinned window when the user changes applications.
@@ -150,7 +153,7 @@ struct NativeTree {
             }
             let visible = geometry.intersection(frame).offsetBy(dx: -frame.minX, dy: -frame.minY)
             let identifier = String(item.text(kAXIdentifierAttribute).prefix(256))
-            let (label, content) = item.observedText(role: role, sensitive: sensitive)
+            let (label, content, edit) = item.observedText(role: role, sensitive: sensitive)
             let controls: Set<String> = [
                 kAXButtonRole, kAXCheckBoxRole, kAXRadioButtonRole, kAXTextFieldRole,
                 kAXTextAreaRole, kAXScrollBarRole, kAXSliderRole, kAXMenuItemRole, kAXRowRole,
@@ -168,6 +171,7 @@ struct NativeTree {
                     let prior = elements[first]
                     let moved = NativeIdentity.identifier(seed + ".first", stable: false)
                     handles[moved] = handles.removeValue(forKey: key)
+                    edits[moved] = edits.removeValue(forKey: key)
                     elements[first] = Element(
                         id: moved, role: prior.role, text: prior.text,
                         bounds: prior.bounds, sensitive: prior.sensitive)
@@ -176,6 +180,12 @@ struct NativeTree {
             }
             guard handles[key] == nil else { throw UserIssue("Ambiguous accessibility reference.") }
             handles[key] = item
+            if let edit {
+                edits[key] = edit
+                // An empty field and a field containing its own label can
+                // look identical in the text exposed to the planner.
+                extra.append(edit.revision)
+            }
             bytes += content.utf8.count
             guard bytes < 130_000 else { throw UserIssue("This window contains too much text.") }
             elements.append(
@@ -196,7 +206,7 @@ struct NativeTree {
             owner: pid, window: Rect(frame), title: title, elements: elements, extraState: extra)
         return .init(
             window: window, app: app, process: process, frame: frame, title: title,
-            elements: elements, handles: handles,
+            elements: elements, handles: handles, edits: edits,
             fingerprint: try NativeIdentity.fingerprint(digest), selected: selected, clipped: clipped)
     }
 }
