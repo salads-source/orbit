@@ -48,6 +48,7 @@ struct ResolvedCommand: Equatable, Sendable {
     var launchIfNeeded = false
     var alreadyRunning: CommandApp?
     var openApp: RunningAppChoice?
+    var inferredAppBoundary = false
     var remainingBudget: SequenceBudget?
 
     /// Only a Live instruction in a single, text-only background window can
@@ -129,6 +130,68 @@ extension Studio {
             automaticTasks[task.id] == ContinuationAuthority(CommandScope(self))
         else { return false }
         return true
+    }
+
+    /// For the original, single-destination request only. Resolve all literal
+    /// candidates before touching a window. A failed or ambiguous boundary
+    /// never becomes a foreground command, website lookup or inferred launch.
+    func prepareNamedGoal(
+        _ parts: [CommandIntent.AppGoal.Part],
+        send: @escaping @MainActor (ResolvedCommand?) -> Void
+    ) {
+        guard target == "automatic", mode == .background, orderedRun == nil, followup == nil,
+            canDispatch, !emergency
+        else { return }
+        let original = CommandScope(self)
+        launching = true
+        run { [self] in
+            var result: ResolvedCommand?
+            defer {
+                launching = false
+                if let result, original == CommandScope(self), canDispatch { send(result) }
+            }
+            do {
+                var match: (CommandApp, String, RunningAppChoice?)?
+                let unclear = UserIssue(
+                    "Use “In App Name, …” with the full name and a comma to identify one app.")
+                for part in parts {
+                    try Task.checkCancellation()
+                    guard original == CommandScope(self), !emergency else { return }
+                    let app: CommandApp
+                    var choice: RunningAppChoice?
+                    do {
+                        app = try await environment.named(part.name)
+                        // A local alias is not evidence of a literal boundary.
+                        guard app.name.caseInsensitiveCompare(part.name) == .orderedSame else {
+                            continue
+                        }
+                    } catch is CommandEnvironment.MissingApplication {
+                        guard !CommandIntent.isMailAlias(part.name),
+                            let running = try environment.runningMatch(part.name)
+                        else { continue }
+                        app = running
+                        choice = RunningAppChoice(requested: part.name, app: app)
+                    }
+                    guard match == nil, CommandIntent.AppGoal.usable(part.goal) else { throw unclear }
+                    match = (app, part.goal, choice)
+                }
+                guard let (app, goal, choice) = match else { throw unclear }
+                try Task.checkCancellation()
+                guard original == CommandScope(self), !emergency else { return }
+                guard
+                    var route = try await applicationRoute(
+                        app, named: true, goal: goal, mode: .background, preview: false)
+                else { throw unclear }
+                route.inferredAppBoundary = true
+                route.openApp = choice
+                try validateOpenApp(route)
+                _ = try scope(route.target, route: route)
+                result = route
+            } catch {
+                guard original == CommandScope(self), !emergency else { return }
+                throw error
+            }
+        }
     }
 
     /// Delay only the selection work. The normal submit path still owns

@@ -1,10 +1,22 @@
 import ApplicationServices
 import Foundation
+import OrbitAudio
 import OrbitCore
 import XCTest
 
 @testable import OrbitAccessibility
 @testable import OrbitUI
+
+@MainActor private final class NamedAppSpeech: SpeechRecognizer {
+    typealias Receiver = @MainActor @Sendable (VoiceEvent) -> Void
+    var receiver: Receiver?
+    func start(_ mode: VoiceMode, configuration: VoiceConfiguration, receive: @escaping Receiver) {
+        XCTAssertEqual(mode, .continuous)
+        receiver = receive
+    }
+    func finish() { XCTFail("No partial speech should be submitted.") }
+    func cancel() { receiver = nil }
+}
 
 /// Synthetic routing stops at destination review. The optional running-app
 /// check only resolves our own fixture's identity. Neither path reads windows.
@@ -227,6 +239,133 @@ import XCTest
         XCTAssertNil(app.pendingRemote)
         XCTAssertFalse(app.launching)
         XCTAssertNil(app.activeCommand)
+    }
+
+    func testOpenEndedNamedGoalsUseTheContinuousFinalAndPreserveValues() async throws {
+        for (sentence, goal) in [
+            ("Orbit, in Paper Studio, rotate the page", "rotate the page"),
+            ("Hey Orbit, in Paper Studio redistribute the rows", "redistribute the rows"),
+            (
+                "Orbit in Paper Studio align “NORTH  East” then mirror it",
+                "align “NORTH  East” then mirror it"
+            ),
+            (
+                "Orbit, could you in Paper Studio arrange layers then click Fit",
+                "arrange layers then click Fit"
+            ),
+        ] {
+            let app = studio([makeApp()])
+            app.preferences.planOpenRequests = true
+            let speech = NamedAppSpeech()
+            app.live.start(app, listen: true, window: false, lookup: false, using: speech)
+            defer { app.live.stop(app) }
+            let receive = try XCTUnwrap(speech.receiver)
+            receive(.partial(sentence))
+            XCTAssertNil(app.pendingRemote)
+            XCTAssertTrue(app.snapshot.tasks.isEmpty && app.draft.isEmpty)
+            receive(.final(sentence, confident: true, latencyMs: 4))
+            try await settle(app)
+            let route = try XCTUnwrap(app.pendingRemote?.route, app.problem ?? sentence)
+            XCTAssertEqual(route.goal, goal)
+            XCTAssertEqual(route.target, "native:example.studio")
+            XCTAssertEqual(route.openApp?.app, makeApp())
+            XCTAssertTrue(app.snapshot.tasks.isEmpty)
+            XCTAssertFalse(app.listening.capturing)
+        }
+    }
+
+    func testNamedGoalDoesNotUpgradeAmbientOrApprovalSpeech() async throws {
+        for sentence in [
+            "In Paper Studio, rotate the page", "In Paper Studio rotate then click Next",
+            "We told Orbit in Paper Studio to rotate the page", "Orbit, in Paper Studio approve",
+            "Orbit, in Paper Studio, please confirm that", "Orbit, in Paper Studio go ahead",
+            "Orbit, in Paper Studio allow once", "Orbit, in Paper Studio resume",
+            "Orbit, in Missing Studio rearrange the colors",
+        ] {
+            let app = studio([makeApp()])
+            app.environment.focusedWindow = { _, _ in
+                XCTFail("An invalid utterance reached window lookup."); throw CancellationError()
+            }
+            let speech = NamedAppSpeech()
+            app.live.start(app, listen: true, window: false, lookup: false, using: speech)
+            defer { app.live.stop(app) }
+            let receive = try XCTUnwrap(speech.receiver)
+            receive(.final(sentence, confident: true, latencyMs: 4))
+            try await settle(app)
+            XCTAssertNil(app.pendingRemote, sentence)
+            XCTAssertNil(app.inquiry)
+            XCTAssertTrue(app.live.choices.isEmpty && app.snapshot.tasks.isEmpty)
+        }
+    }
+
+    func testTypedAppBoundaryNeedsAnExactUniquePermittedName() async throws {
+        let editor = makeApp("Slate Board")
+        let other = makeApp("Slate", bundle: "example.short")
+        for (apps, sentence, allowed) in [
+            ([editor], "In Slate Board regroup columns by Team", true),
+            ([editor, other], "In Slate Board regroup columns by Team", false),
+            ([other], "In Slate Board, regroup columns by Team", false),
+            ([editor], "In Slat regroup columns by Team", false),
+            ([editor, other], "In Slate Board", false),
+            (
+                [makeApp("Slate Board", bundle: "com.apple.Terminal")], "In Slate Board regroup columns",
+                false
+            ),
+        ] {
+            let app = studio([])
+            app.live.start(app, listen: false, window: false, lookup: false, shareText: true)
+            defer { app.live.stop(app) }
+            XCTAssertFalse(app.live.sharing.isEmpty)
+            app.environment.installed = { name in
+                guard let match = apps.first(where: { $0.name == name }) else {
+                    throw CommandEnvironment.MissingApplication()
+                }
+                return match
+            }
+            if !allowed {
+                app.environment.focusedWindow = { _, _ in
+                    XCTFail("An ambiguous or restricted target was read."); throw CancellationError()
+                }
+            }
+            app.draft = sentence
+            app.submit()
+            try await settle(app)
+            XCTAssertEqual(app.pendingRemote != nil, allowed, sentence)
+            if allowed {
+                XCTAssertEqual(app.pendingRemote?.route?.goal, "regroup columns by Team")
+                XCTAssertNil(app.pendingRemote?.route?.openApp)
+                XCTAssertTrue(app.pendingRemote?.route?.inferredAppBoundary == true)
+            } else {
+                XCTAssertNotNil(app.problem)
+            }
+            XCTAssertTrue(app.snapshot.tasks.isEmpty)
+        }
+    }
+
+    func testEditedNamedGoalOrUncertainVoiceStopsBeforeWindowLookup() async throws {
+        for confident in [true, false] {
+            let app = studio([])
+            let speech = NamedAppSpeech()
+            let candidate = makeApp("Canvas")
+            var lookups = 0
+            app.environment.installed = { [weak app] _ in
+                lookups += 1
+                app?.draft = "New request"
+                return candidate
+            }
+            app.environment.focusedWindow = { _, _ in
+                XCTFail("The original command is no longer valid."); throw CancellationError()
+            }
+            app.live.start(app, listen: true, window: false, lookup: false, using: speech)
+            defer { app.live.stop(app) }
+            let receive = try XCTUnwrap(speech.receiver)
+            let sentence = "Orbit, in Canvas straighten the horizon"
+            receive(.final(sentence, confident: confident, latencyMs: 4))
+            try await settle(app)
+            XCTAssertEqual(lookups, confident ? 1 : 0)
+            XCTAssertNil(app.pendingRemote)
+            XCTAssertTrue(app.snapshot.tasks.isEmpty)
+        }
     }
 
     func testSingleWindowFallbackOnlyForExplicitBackgroundApp() async throws {

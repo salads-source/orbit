@@ -112,6 +112,14 @@ extension Studio {
         ].contains(words.joined(separator: " "))
     }
 
+    private func addressedRequest(_ text: String) -> String? {
+        let name = NSRegularExpression.escapedPattern(for: Brand.name)
+        let introduction = #"^(?:(?:hey|hi|hello)[!,.\s]+)?"# + name + #"[!,.:?\s]+"#
+        guard let prefix = text.range(of: introduction, options: [.regularExpression, .caseInsensitive])
+        else { return nil }
+        return String(text[prefix.upperBound...])
+    }
+
     /// Do not broaden ambient command detection for the foreground desktop.
     /// A question without a screen reference needs both the spoken name and
     /// a live, specific recipient already shown in the command bar.
@@ -128,12 +136,8 @@ extension Studio {
                 initial.followup != nil || task.awaitingInstruction == true
             else { return false }
         }
-        let name = NSRegularExpression.escapedPattern(for: Brand.name)
-        let introduction = #"^(?:(?:hey|hi|hello)[!,.\s]+)?"# + name + #"[!,.:?\s]+"#
-        guard let prefix = text.range(of: introduction, options: [.regularExpression, .caseInsensitive])
-        else { return false }
         let question = CommandIntent.followupBody(text)
-        return question == text[prefix.upperBound...]
+        return question == addressedRequest(text)
             && question.range(
                 of: #"^(?:who|which|what|when|where|why|how)\b"#,
                 options: [.regularExpression, .caseInsensitive]) != nil
@@ -278,8 +282,24 @@ extension Studio {
             if mode == .continuous {
                 if live.active && review { return }
                 let liveSite = live.active ? try? LiveRequest.site(text) : nil
+                // Preserve the normal imperative gate for side conversations.
+                // Only a direct address may introduce an unfamiliar verb.
+                var namedGoal = false
+                if live.active, target == "automatic", followup == nil,
+                    let app = CommandIntent.appGoal(text)
+                {
+                    let addressed =
+                        addressedRequest(spoken.trimmingCharacters(in: .whitespacesAndNewlines)) != nil
+                    switch app {
+                    case .explicit(let goal):
+                        guard CommandIntent.AppGoal.usable(goal) else { return }
+                    case .prefixes:
+                        guard addressed else { return }
+                    }
+                    namedGoal = addressed
+                }
                 let direct =
-                    CommandIntent.isVoiceCommand(text)
+                    namedGoal || CommandIntent.isVoiceCommand(text)
                     || (live.active
                         && ((DirectArrow.recognizes(text) && readyWorkspace != nil)
                             || text.range(

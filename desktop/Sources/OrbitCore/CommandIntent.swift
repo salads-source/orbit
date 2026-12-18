@@ -207,6 +207,64 @@ public enum CommandIntent: Equatable, Sendable {
                 request)
     }
 
+    /// A complete app name can delimit a goal even when dictation omitted
+    /// punctuation. These are only candidate boundaries in the user's input.
+    /// They carry no authority to open, read or operate on an application.
+    package enum AppGoal {
+        case explicit(String)
+        case prefixes([Part])
+
+        package struct Part {
+            package let name: String
+            package let goal: String
+        }
+
+        package static func usable(_ goal: String) -> Bool {
+            let body = requestBody(goal)
+            guard body.contains(where: \.isLetter), control(body) == nil else { return false }
+            return !matches(
+                #"^(?:yes|yeah|yep|no|nope|ok(?:ay)?|sure|(?:always )?allow|(?:i )?(?:approve|confirm|agree|accept|consent|authori[sz]e|permit|grant)|deny|decline|proceed|go ahead|do it|do that|send it|run it)\b"#,
+                body)
+        }
+    }
+
+    package static func appGoal(_ final: String) -> AppGoal? {
+        guard final.unicodeScalars.count <= 4096,
+            !final.unicodeScalars.contains(where: {
+                CharacterSet.controlCharacters.contains($0) || $0.properties.isBidiControl
+            })
+        else { return nil }
+        let text = requestBody(final.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard let intro = text.range(of: #"^in\s+"#, options: [.regularExpression, .caseInsensitive])
+        else { return nil }
+        let body = text[intro.upperBound...]
+        guard
+            !matches(
+                #"^(?:this|that|the|a|an|my|your|our|current|any|another|every|each|all)\b"#,
+                String(body))
+        else { return nil }
+        // Existing destinations and clearly delimited actions stay on the
+        // regular route. Never reinterpret a missing "Name Pro," as "Name".
+        if body.contains(",") || body.contains(";") || unpunctuatedAppAction(text) != nil {
+            guard case .application(_, let goal?) = try? parse(text) else { return nil }
+            return .explicit(goal)
+        }
+        guard !looksLikeSite(canonicalDots(text)), !containsFileReference(text) else { return nil }
+        var candidates: [AppGoal.Part] = []
+        var index = body.startIndex
+        // The existing 80-character literal-name limit bounds the number of
+        // possible splits. Include a whole-name match as an ambiguity guard.
+        while index < body.endIndex {
+            let end = body[index...].firstIndex(where: \.isWhitespace) ?? body.endIndex
+            let name = String(body[..<end])
+            guard (try? applicationName(name)) == name else { break }
+            index = body[end...].firstIndex(where: { !$0.isWhitespace }) ?? body.endIndex
+            candidates.append(.init(name: name, goal: String(body[index...])))
+        }
+        guard candidates.first?.goal.isEmpty == false else { return nil }
+        return .prefixes(candidates)
+    }
+
     private static func matches(_ pattern: String, _ text: String) -> Bool {
         text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
     }

@@ -3,6 +3,26 @@ import OrbitCore
 import XCTest
 
 final class CommandIntentTests: XCTestCase {
+    func testAppBoundaryCandidatesStayLiteralAndLocal() {
+        guard case .prefixes(let parts) = CommandIntent.appGoal("In Vela Desk harmonize A  and B")
+        else { return XCTFail("Missing literal boundaries") }
+        XCTAssertEqual(parts.prefix(2).map(\.name), ["Vela", "Vela Desk"])
+        XCTAssertEqual(parts[1].goal, "harmonize A  and B")
+        guard case .explicit(let task) = CommandIntent.appGoal("In Vela Desk, harmonize A  and B")
+        else { return XCTFail("An explicit name should not be shortened.") }
+        XCTAssertEqual(task, "harmonize A  and B")
+        for text in [
+            "In this window reorder the list", "In another app grade this",
+            "In ../Scene reorder the list", "In studio.invalid adjust the rating",
+            "In Studio open my notes dot pdf", "In Studio \u{202e}undo", "Open a game",
+        ] {
+            XCTAssertNil(CommandIntent.appGoal(text), text)
+        }
+        for approval in ["do it", "please accept", "I approve.", "always allow", "OK", "resume"] {
+            XCTAssertFalse(CommandIntent.AppGoal.usable(approval), approval)
+        }
+    }
+
     func testNamedImperativeWithoutSpeechPunctuation() throws {
         for (prefix, name, goal) in [
             ("In ", "Vector Studio", "type Kiwi into Search then click Find"),

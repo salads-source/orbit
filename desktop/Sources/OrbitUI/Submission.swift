@@ -494,6 +494,18 @@ extension Studio {
             let proceed: @MainActor () -> Void = { [self] in
                 if consultTools(request, preview: local) { return }
                 if beginDestinations(request, preview: local) { return }
+                if !local, mode == .background, let app = CommandIntent.appGoal(request) {
+                    switch app {
+                    case .explicit(let instruction):
+                        guard CommandIntent.AppGoal.usable(instruction) else {
+                            problem = "Give the app a task. Approvals belong in the review panel."
+                            return
+                        }
+                    case .prefixes(let parts):
+                        prepareNamedGoal(parts, send: send)
+                        return
+                    }
+                }
                 prepareAutomatic(
                     goal: goal, localPreview: localPreview, livePreview: livePreview,
                     spokenFocus: spokenFocus, send: send)
@@ -602,7 +614,10 @@ extension Studio {
         } else if !local && !offlineDemo && !excerptOnly && directScroll == nil
             && !localLaunch
             && (route?.openApp != nil
-                || (!context.endpoints.isEmpty && !live.allows(self, scope: context)))
+                // Dictation may have omitted the boundary of a longer name.
+                // Check the chosen recipient before sharing any window data.
+                || (!context.endpoints.isEmpty
+                    && (route?.inferredAppBoundary == true || !live.allows(self, scope: context))))
         {
             guard context.endpoints.isEmpty || !preferences.localOnly else {
                 problem = "Local-only mode is on. Choose a local provider in Models."
