@@ -3,6 +3,7 @@
 import hashlib
 import json
 import unittest
+from copy import deepcopy
 from decimal import Decimal
 
 from scripts.check_trial_usage import (
@@ -12,7 +13,105 @@ from scripts.check_trial_usage import (
     price,
     reconcile,
     reconcile_native,
+    reconcile_workflows,
 )
+
+
+class WorkflowUsageTests(unittest.TestCase):
+    def setUp(self):
+        old = reconcile(load("v0110-live.json"), load("v0110-recordings.json"))
+        self.prior = reconcile_native(load("v0112-native.json"), old)
+        self.ledger = load("v0112-workflows.json")
+
+    def test_same_dollar_two_workflows_and_no_second_inventory_charge(self):
+        self.assertEqual(self.prior, Decimal("0.936185375"))
+        self.assertEqual(reconcile_workflows(self.ledger, self.prior), Decimal("0.938539375"))
+        self.assertEqual(self.ledger["estimated_usd"], Decimal("0.002354"))
+        self.assertEqual(self.ledger["total_calls"], 10)
+        self.assertEqual(
+            self.ledger["telemetry_sha256"],
+            "ce46680821889adbb91340b5f970059a2740c3d49f23c64b389a1f0b78f5c843",
+        )
+        self.assertEqual(
+            self.ledger["render_sha256"],
+            "4bb2a1dfc9636ee72eab259304cfb6e57e07b13b7c642fae9878032a6d5ffd93",
+        )
+
+    def test_caps_balances_and_scope_cannot_change(self):
+        for key, changes in [
+            (None, {"prior_ledger": "v0110-live.json"}),
+            (None, {"prior_spent_or_reserved_usd": Decimal("0.935771375")}),
+            (None, {"shared_limit_usd": Decimal("0.03")}),
+            (None, {"total_limit_usd": 2}),
+            (None, {"total_calls": 8}),
+            (None, {"estimated_usd": Decimal("0.00222825")}),
+            (None, {"total_spent_or_reserved_usd": self.prior}),
+            ("scope", {"system_accessibility": True}),
+            ("inventory", {"reserve_units": 0}),
+            ("inventory", {"limit_usd": Decimal("0.019")}),
+            ("inventory", {"first_save_correct": False}),
+            ("paper", {"decision": "model"}),
+            ("paper", {"calls": 13}),
+            ("paper", {"limit_usd": Decimal("0.011")}),
+        ]:
+            with self.subTest(key=key, changes=changes), self.assertRaises(ValueError):
+                ledger = deepcopy(self.ledger)
+                (ledger if key is None else ledger[key]).update(changes)
+                reconcile_workflows(ledger, self.prior)
+
+    def test_unchanged_final_cost_cannot_hide_incorrect_increments(self):
+        for section, key, n in [
+            ("inventory", "units_delta", 1),
+            ("inventory", "input", 2),
+            ("paper", "tokens", 3),
+            ("paper", "estimated_usd", Decimal("0.000000375")),
+        ]:
+            with self.subTest(section=section, key=key), self.assertRaises(ValueError):
+                ledger = deepcopy(self.ledger)
+                rows = ledger[section]["call_deltas"]
+                rows[0][key] -= n
+                rows[1][key] += n
+                reconcile_workflows(ledger, self.prior)
+
+    def test_reordered_stage_or_changed_evidence_fails_even_with_new_digest(self):
+        for old, new in [
+            ("proposal=2", "proposal=1"),
+            ("units=979/979", "units=980/980"),
+            ("retries=0", "retries=1"),
+            ("screenshots_transmitted=0", "screenshots_transmitted=1"),
+            ("current=true", "current=false"),
+            ("approval=1 operation=answer", "approval=1 operation=passage"),
+            ("known_calls=1", "known_calls=2"),
+            ("screenshots=0", "screenshots=1"),
+            ("verified=11", "verified=12"),
+            ("unresolved=false", "unresolved=true"),
+        ]:
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                ledger = deepcopy(self.ledger)
+                report = "\n".join(ledger["telemetry"]) + "\n"
+                self.assertIn(old, report)
+                altered = report.replace(old, new, 1)
+                ledger["telemetry"] = altered.splitlines()
+                ledger["telemetry_sha256"] = hashlib.sha256(altered.encode()).hexdigest()
+                reconcile_workflows(ledger, self.prior)
+
+    def test_reject_truncated_reports_and_wrong_media(self):
+        for key in ("telemetry", "render", "recordings"):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                ledger = deepcopy(self.ledger)
+                ledger[key].pop()
+                reconcile_workflows(ledger, self.prior)
+        for field in ("sha256", "path", "frames"):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                ledger = deepcopy(self.ledger)
+                first, second = ledger["recordings"]
+                first[field] = second[field]
+                reconcile_workflows(ledger, self.prior)
+
+    def test_inventory_data_is_limited_to_control_and_length(self):
+        self.ledger["inventory"]["call_deltas"][1]["value"] = "synthetic"
+        with self.assertRaises(ValueError):
+            reconcile_workflows(self.ledger, self.prior)
 
 
 class NativeTrialUsageTests(unittest.TestCase):

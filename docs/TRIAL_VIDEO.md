@@ -1,5 +1,14 @@
 # Orbit trial recordings
 
+**Two new native checks** are in a separate offline collection. Run `open recordings/native-0.1.12/index.html` on the development Mac. Select any step to seek to the recorded frame. The original 30 videos and their reviewed timestamps remain in the main index. Run `make verify-recordings` to check both collections.
+
+| Recording | Who chose the actions | What the test establishes |
+| --- | --- | --- |
+| `native-inventory.mp4` | All seven inputs carry the engine’s model source. The harness allowed incorrect choices. | A real OpenAI planner worked on randomized data in an in-process AppKit window. A separate check graded the saved draft. |
+| `native-session.mp4` | The harness provided the commands and approved the steps. Luna chose an answer and a passage. | Orbit used local PDF, audio and file tools across 13 verified events. This measures a mixed session. |
+
+Both clips use isolated synthetic windows. They contain no desktop capture, private account data, external app control or microphone recording. See the [new evidence](../benchmarks/results/v0112-workflows.json) and [media hashes](../benchmarks/results/v0112-recordings.json).
+
 On the development Mac, run `open recordings/index.html` from the repository. The offline index provides filters, playback speed and a timeline. Select **Mac** for the native trials. Each clip identifies who supplied the actions, what the harness controlled and what the grader checked. Choose an input or a checkpoint to jump to its frame. The recordings live outside Git and outside Orbit.app. A clean clone contains the tools only.
 
 Without a bookmark, the gallery opens the latest numbered native trial graded by outcome, including failures. Choose a step to pause on its frame. You can bookmark that address in your browser and return directly to it. For example, add `#27-native-inventory/4` to the index address for Luna's catalogue entry or `#28-native-session/4` for the PDF highlight. The number after the slash starts at one. The address contains neither the goal nor any field value.

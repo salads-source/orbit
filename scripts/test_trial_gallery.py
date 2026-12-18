@@ -7,10 +7,24 @@ from pathlib import Path
 from unittest.mock import patch
 
 from scripts import trial_gallery as gallery
-from scripts.check_gallery import fingerprint, verify_recordings
+from scripts.check_gallery import collection_folder, fingerprint, verify_recordings
 
 
 class TrialEvidence(unittest.TestCase):
+    def test_gallery_uses_only_a_direct_unlinked_collection(self):
+        with patch("scripts.check_gallery.ROOT", self.root):
+            self.assertEqual(collection_folder(None), self.root)
+            folder = self.root / "native-0.1.12"
+            folder.mkdir()
+            self.assertEqual(collection_folder(folder.name), folder)
+            (self.root / "other").symlink_to(folder, target_is_directory=True)
+            for name in ["", ".", "..", "/other", "../other", "other", "a/b", ".hidden"]:
+                with self.subTest(name=name), self.assertRaises(ValueError):
+                    collection_folder(name)
+            (folder / "index.html").symlink_to(self.root / "index.html")
+            with self.assertRaises(ValueError):
+                collection_folder(folder.name)
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)

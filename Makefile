@@ -186,6 +186,7 @@ verify-trials:
 # Optional. The reviewed gallery lives on the test Mac, outside Git and the app.
 verify-recordings: verify-trials
 	$(PY) -I -B scripts/check_gallery.py --manifest benchmarks/results/v0110-recordings.json
+	$(PY) -I -B scripts/check_gallery.py --collection native-0.1.12 --manifest benchmarks/results/v0112-recordings.json
 
 .PHONY: prune-test-builds
 # Run when tests have stopped. Does not remove the app or the main Swift build.

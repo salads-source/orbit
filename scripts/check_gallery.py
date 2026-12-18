@@ -50,8 +50,17 @@ def verify_recordings(root: Path, catalogue: dict, manifest: dict) -> None:
             raise ValueError(f"Video or timeline changed for {name}")
 
 
-def check(page: Page, manifest: dict | None = None) -> None:
-    assert not ROOT.is_symlink() and not (ROOT / "index.html").is_symlink()
+def collection_folder(name: str | None) -> Path:
+    if ROOT.is_symlink() or (name is not None and not re.fullmatch(r"[a-zA-Z0-9_-][\w.-]*", name)):
+        raise ValueError("Expected a collection in the local recordings directory")
+    root = ROOT / name if name else ROOT
+    if root.is_symlink() or (root / "index.html").is_symlink():
+        raise ValueError("A linked recording collection is not supported")
+    return root
+
+
+def check(page: Page, manifest: dict | None = None, *, collection: str | None = None) -> None:
+    root = collection_folder(collection)
     page.set_default_timeout(7000)
     errors: list[str] = []
     page.on("pageerror", lambda _: errors.append("gallery script error"))
@@ -61,15 +70,15 @@ def check(page: Page, manifest: dict | None = None) -> None:
             errors.append("external request") if urlsplit(request.url).scheme != "file" else None
         ),
     )
-    page.goto((ROOT / "index.html").as_uri())
+    page.goto((root / "index.html").as_uri())
     catalogue = json.loads(page.locator("#trials").text_content() or "{}")
     if manifest is not None:
-        verify_recordings(ROOT, catalogue, manifest)
+        verify_recordings(root, catalogue, manifest)
         print(f"{len(manifest)} videos and timelines match the reviewed set.")
     assert catalogue and all(
         re.fullmatch(r"[\w-]+\.mp4", name)
-        and (ROOT / name).is_file()
-        and not (ROOT / name).is_symlink()
+        and (root / name).is_file()
+        and not (root / name).is_symlink()
         for name in catalogue
     )
     assert page.locator("#list button").count() == len(catalogue)
@@ -152,7 +161,7 @@ def check(page: Page, manifest: dict | None = None) -> None:
         name, number, timestamp = bookmark
         # A local link should survive a fresh visit, including an initial metadata wait.
         page.goto("about:blank")
-        page.goto((ROOT / "index.html").as_uri() + f"#{name[:-4]}/{number}")
+        page.goto((root / "index.html").as_uri() + f"#{name[:-4]}/{number}")
         page.wait_for_function(
             """([name, t]) => {
               const v = document.getElementById('clip')
@@ -162,7 +171,7 @@ def check(page: Page, manifest: dict | None = None) -> None:
             arg=[name, timestamp],
         )
         assert page.locator("#steps button[aria-current=step]").count() == 1
-        page.goto((ROOT / "index.html").as_uri() + f"#{name[:-4]}/999999")
+        page.goto((root / "index.html").as_uri() + f"#{name[:-4]}/999999")
         page.wait_for_function("name => location.hash === '#' + name", arg=name[:-4])
     for width, height in [(1180, 780), (838, 980), (390, 844), (320, 620)]:
         page.set_viewport_size(dict(width=width, height=height))
@@ -210,12 +219,13 @@ def check(page: Page, manifest: dict | None = None) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", type=Path, help="Reviewed media and timeline hashes")
+    parser.add_argument("--collection", help="One folder directly under recordings")
     args = parser.parse_args()
     manifest = json.loads(args.manifest.read_text(encoding="utf-8")) if args.manifest else None
     with sync_playwright() as automation:
         browser = automation.chromium.launch(headless=True, channel="chrome")
         try:
             context = browser.new_context(offline=True, service_workers="block")
-            check(context.new_page(), manifest)
+            check(context.new_page(), manifest, collection=args.collection)
         finally:
             browser.close()

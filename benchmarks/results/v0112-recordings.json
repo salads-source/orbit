@@ -1,0 +1,19 @@
+{
+  "native-inventory.mp4": {
+    "media_sha256": "e2d0262d3f4387e58859f053296f43c5e450fd74afbe2233fa13f26bee4a297b",
+    "timeline_sha256": "0b85832503d6c087ef2923c179adcd60dd6f439e8fc248b9c4c96283aff817e6",
+    "decision": "model",
+    "passed": true,
+    "events": 7,
+    "tagged_events": 7,
+    "sources_sha256": "6c5b5ad86a3e8aa5a4298b43f972a40a6f3868eb37b062a0e7d4c1f4ecdc3f51"
+  },
+  "native-session.mp4": {
+    "media_sha256": "75df9bdce0cadb4cbdd9c6cbe876fccadea73e3f1d0869288c93c54e28711b40",
+    "timeline_sha256": "9b94a6f7cdb475d7b7fc8599b2dff7c69a77d2acddc2e523782add3fed926eb6",
+    "decision": "mixed",
+    "passed": true,
+    "events": 13,
+    "tagged_events": 0
+  }
+}

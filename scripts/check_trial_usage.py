@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
+from collections import deque
 from decimal import ROUND_CEILING, Decimal
 from itertools import combinations
 from pathlib import Path
@@ -209,6 +211,31 @@ def check_report(line: str, prefix: str, **expected: object) -> None:
     )
 
 
+def check_snapshot(
+    line: str, tag: str, n: int, review: bool, inputs: int, outputs: int, units: int
+) -> None:
+    check_report(
+        line,
+        tag,
+        stage="snapshot",
+        state="WAITING_FOR_USER" if review else "COMPLETED",
+        outcome="review" if review else "done",
+        history=n - 1,
+        preview="true",
+        units=f"{units}/{units}",
+        llm_calls=n,
+        combined_model_calls=n,
+        steps_used=n,
+        input_tokens=inputs,
+        output_tokens=outputs,
+        combined_tokens=inputs + outputs,
+        missing_usage=0,
+        incomplete_usage=0,
+        retries=0,
+        screenshots_transmitted=0,
+    )
+
+
 def check_native_run(run: dict, ledger: dict) -> Decimal:
     """Check a successful NativeTrial. Its last model turn has no dispatched input."""
     require(
@@ -252,26 +279,7 @@ def check_native_run(run: dict, ledger: dict) -> Decimal:
             and (not review or units < limits["session_units"] - limits["in_flight_reserve_units"]),
             "Native budget exceeded",
         )
-        check_report(
-            lines[n - 1],
-            "ORBIT_NATIVE",
-            stage="snapshot",
-            state="WAITING_FOR_USER" if review else "COMPLETED",
-            outcome="review" if review else "done",
-            history=n - 1,
-            preview="true",
-            units=f"{units}/{units}",
-            llm_calls=n,
-            combined_model_calls=n,
-            steps_used=n,
-            input_tokens=inputs,
-            output_tokens=outputs,
-            combined_tokens=inputs + outputs,
-            missing_usage=0,
-            incomplete_usage=0,
-            retries=0,
-            screenshots_transmitted=0,
-        )
+        check_snapshot(lines[n - 1], "ORBIT_NATIVE", n, review, inputs, outputs, units)
     require(run["units"] == units and run["estimated_usd"] == amount, "Native totals differ")
     check_report(
         lines[-2],
@@ -294,6 +302,17 @@ def check_native_run(run: dict, ledger: dict) -> Decimal:
     return amount
 
 
+def check_luna_prices(ledger: dict) -> None:
+    require(
+        ledger["provider"] == "OpenAI"
+        and ledger["planner"] == "gpt-6-luna"
+        and ledger["unit_usd"] == Decimal("0.00000025")
+        and ledger["prices_usd_per_million"]
+        == {"input": Decimal("0.125"), "output": Decimal("0.5")},
+        "Native provider or prices differ",
+    )
+
+
 def reconcile_native(ledger: dict, prior: Decimal) -> Decimal:
     """Carry prior spending and reservations forward without counting them twice."""
     require(
@@ -301,15 +320,8 @@ def reconcile_native(ledger: dict, prior: Decimal) -> Decimal:
         and ledger["prior_spent_or_reserved_usd"] == prior,
         "Native carry-forward differs",
     )
-    require(
-        ledger["provider"] == "OpenAI"
-        and ledger["planner"] == "gpt-6-luna"
-        and ledger["effort"] == "medium"
-        and ledger["unit_usd"] == Decimal("0.00000025")
-        and ledger["prices_usd_per_million"]
-        == {"input": Decimal("0.125"), "output": Decimal("0.5")},
-        "Native provider or prices differ",
-    )
+    check_luna_prices(ledger)
+    require(ledger["effort"] == "medium", "Native effort differs")
     scope = ledger["scope"]
     require(
         ledger["harness"] == "desktop/Tests/OrbitOpenAICheck/NativeTrial.swift"
@@ -362,6 +374,265 @@ def reconcile_native(ledger: dict, prior: Decimal) -> Decimal:
     return total
 
 
+def workflow_lines(ledger: dict, key: str, count: int) -> deque[str]:
+    lines = ledger[key]
+    require(
+        len(lines) == count
+        and hashlib.sha256(("\n".join(lines) + "\n").encode()).hexdigest()
+        == ledger[key + "_sha256"],
+        f"Workflow {key} report differs",
+    )
+    return deque(lines)
+
+
+def check_inventory(ledger: dict, lines: deque[str]) -> Decimal:
+    run = ledger["inventory"]
+    require(
+        run["surface"] == "in-process AppKit controls"
+        and run["decision"] == "model"
+        and run["passed"] is run["first_save_correct"] is run["final_save_correct"] is True
+        and run["calls"] == 8
+        and run["approvals"] == 7
+        and run["saves"] == 1
+        and run["presses"] == 4
+        and run["entries"] == 3
+        and 0 < run["elapsed_ms"] <= 120_000
+        and run["reserve_units"] == 21_000,
+        "Inventory evidence differs",
+    )
+    amount = price(run, ledger)
+    inputs = outputs = units = 0
+    tag = "ORBIT_APPKIT_FREE"
+    remaining = {
+        "click": {"branch", "priority", "transport", "save"},
+        "type": {"quantity", "code", "destination"},
+    }
+    for n, row in enumerate(run["call_deltas"], 1):
+        review = n <= run["approvals"]
+        keys = {"input", "output", "units_delta", "verb"}
+        if review:
+            keys.update(("control", "value_length"))
+        require(
+            set(row) == keys
+            and all(type(row[k]) is int and row[k] > 0 for k in ("input", "output", "units_delta"))
+            and row["input"] <= 16384 + 8192
+            and row["output"] <= 4096
+            and (units + run["reserve_units"]) * ledger["unit_usd"] < run["limit_usd"],
+            "Inventory request limits exceeded",
+        )
+        inputs += row["input"]
+        outputs += row["output"]
+        units += row["units_delta"]
+        require(
+            inputs + outputs <= 48_000 and units == (inputs + 1) // 2 + 2 * outputs,
+            "Inventory cumulative units differ",
+        )
+        # The diagnostic string uses Swift's nearest rounding on a Double.
+        # Keep that conversion out of the integer spending guard above.
+        displayed = int(((inputs / 2 + 2 * outputs) / 4_000_000) * 4_000_000 + 0.5)
+        check_snapshot(lines.popleft(), tag, n, review, inputs, outputs, displayed)
+        if not review:
+            require(row["verb"] is None, "Unexpected final write")
+            continue
+        verb, control, length = row["verb"], row["control"], row["value_length"]
+        require(
+            control in remaining.get(verb, set())
+            and (control == "save") == (n == run["approvals"])
+            and type(length) is int
+            and (length == 0 if verb == "click" else 0 < length <= 32),
+            "Inventory proposal differs",
+        )
+        remaining[verb].remove(control)
+        check_report(
+            lines.popleft(), tag, proposal=n, verb=verb, control=control, value_length=length
+        )
+    require(
+        units == run["units"] and amount == run["estimated_usd"] <= run["limit_usd"],
+        "Inventory cost differs",
+    )
+    require(lines.popleft() == "ORBIT_APPKIT_FREE_TAKE native-inventory", "Missing inventory take")
+    check_report(
+        lines.popleft(),
+        tag,
+        passed="true",
+        live="true",
+        stage="grade",
+        saved="true",
+        current="true",
+        item="true",
+        amount="true",
+        delivery="true",
+        saves=run["saves"],
+        first_save_correct="true",
+        final_save_correct="true",
+        approvals=run["approvals"],
+        presses=run["presses"],
+        entries=run["entries"],
+        correct="true",
+        known_calls=run["calls"],
+        known_input=inputs,
+        known_output=outputs,
+        known_quarter_micro_usd=units,
+        estimated_usd=amount,
+        elapsed_ms=run["elapsed_ms"],
+    )
+    return amount
+
+
+def check_paper(ledger: dict, lines: deque[str]) -> Decimal:
+    """Only the two text operations have provider usage. Other stages are local."""
+    run = ledger["paper"]
+    stages = (
+        "open scroll answer passage copy close audio pause resume silence move undo stop".split()
+    )
+    events = "open scroll read highlight export close play pause resume stop move undo stop".split()
+    require(
+        run["surface"] == "Orbit PDF reader, muted playback and temporary files"
+        and run["decision"] == "mixed"
+        and run["passed"] is True
+        and run["seconds_with_holds"] > 0
+        and run["calls"] == len(run["call_deltas"]) == 2
+        and run["checkpoints"]
+        == [dict(stage=s, event=e) for s, e in zip(stages, events, strict=True)],
+        "Paper evidence differs",
+    )
+    amount = Decimal(0)
+    calls = tokens = 0
+    for n, point in enumerate(run["checkpoints"], 1):
+        if point["stage"] in ("answer", "passage"):
+            row = run["call_deltas"][calls]
+            calls += 1
+            require(
+                set(row) == {"tokens", "estimated_usd", "operation"}
+                and type(row["tokens"]) is int
+                and row["operation"] == point["stage"]
+                and price(row | {"calls": 1}, ledger) <= run["limit_usd"] / run["calls"],
+                "Paper call differs",
+            )
+            tokens += row["tokens"]
+            amount += row["estimated_usd"]
+            check_report(
+                lines.popleft(),
+                "ORBIT_PAPER",
+                approval=calls,
+                operation=point["stage"],
+                text_only="true",
+            )
+            # Match Swift's Double display only. All billing uses Decimal.
+            cost = str(float(amount))
+            check_report(
+                lines.popleft(),
+                "ORBIT_PAPER",
+                known_calls=calls,
+                tokens=tokens,
+                cost=cost,
+                screenshots=0,
+            )
+        check_report(lines.popleft(), "ORBIT_PAPER", verified=n, **point)
+    require(
+        tokens == run["tokens"] and amount == run["estimated_usd"] == price(run, ledger),
+        "Paper totals differ",
+    )
+    check_report(
+        lines.popleft(),
+        "ORBIT_DAY",
+        native_session="true",
+        calls=calls,
+        tokens=tokens,
+        cost=amount.normalize(),
+        events=len(stages),
+        seconds_with_holds=run["seconds_with_holds"],
+    )
+    return amount
+
+
+def check_workflow_recordings(ledger: dict) -> None:
+    """Match the render log and hash manifest. No media files are needed for this audit."""
+    lines = workflow_lines(ledger, "render", 4)
+    clips = ledger["recordings"]
+    require(len(clips) == 2, "Missing workflow recordings")
+    counts = [
+        f"{ledger['inventory']['approvals']} dispatches",
+        f"{len(ledger['paper']['checkpoints'])} checkpoints",
+    ]
+    for clip, name, count in zip(clips, ("inventory", "session"), counts, strict=True):
+        require(
+            clip["path"] == f"recordings/native-0.1.12/native-{name}.mp4"
+            and re.fullmatch("[0-9a-f]{64}", clip["sha256"]) is not None
+            and type(clip["frames"]) is int
+            and clip["frames"] > 0
+            and clip["fps"] == 12
+            and lines.popleft() == f"Rendered {clip['frames']} frames at 12 fps. {count}.",
+            "Workflow recording metadata differs",
+        )
+    for clip in clips:
+        require(
+            lines.popleft() == f"{clip['sha256']}  {clip['path']}",
+            "Workflow recording hash differs",
+        )
+
+
+def reconcile_workflows(ledger: dict, prior: Decimal) -> Decimal:
+    """One capped invocation, with separate AppKit and document usage accounting."""
+    check_luna_prices(ledger)
+    inventory, paper = ledger["inventory"], ledger["paper"]
+    cap = ledger["shared_limit_usd"]
+    require(
+        ledger["prior_ledger"] == "v0112-native.json"
+        and ledger["prior_spent_or_reserved_usd"] == prior
+        and cap == Decimal("0.029")
+        and prior + cap <= ledger["total_limit_usd"] == 1
+        and inventory["limit_usd"] == Decimal("0.018")
+        and paper["limit_usd"] == Decimal("0.01024")
+        and inventory["limit_usd"] + paper["limit_usd"] <= cap,
+        "Workflow carry-forward or limits differ",
+    )
+    require(
+        ledger["date_local"] == "2026-12-18"
+        and ledger["harness"] == "desktop/Tests/OrbitOpenAICheck/EverydayCheck.swift"
+        and ledger["scope"]
+        == dict(
+            input="synthetic text",
+            approvals="test harness",
+            system_accessibility=False,
+            system_input=False,
+            screenshots_transmitted=0,
+            media="rendered from local fixture captures",
+        ),
+        "Workflow scope differs",
+    )
+    lines = workflow_lines(ledger, "telemetry", 40)
+    require(
+        lines.popleft() == f"Prior estimate incl reservations {prior} cap {cap}",
+        "Workflow opening balance differs",
+    )
+    check_report(
+        lines.popleft(), "ORBIT_DAY", stage="credential", native_only="true", before_requests="true"
+    )
+    check_report(lines.popleft(), "ORBIT_DAY", stage="inventory", cap_milli_usd=18)
+    amount = check_inventory(ledger, lines)
+    check_report(lines.popleft(), "ORBIT_DAY", stage="reader", cap_milli_usd="10.24")
+    amount += check_paper(ledger, lines)
+    # The trailing Luna counter covers only inventory. Paper has its own meter.
+    check_report(
+        lines.popleft(),
+        "ORBIT_LUNA",
+        known_quarter_micro_usd=inventory["units"],
+        known_calls=inventory["calls"],
+        observed_calls=inventory["calls"],
+        unresolved="false",
+    )
+    require(
+        not lines
+        and ledger["total_calls"] == inventory["calls"] + paper["calls"]
+        and amount == ledger["estimated_usd"] <= cap
+        and prior + amount == ledger["total_spent_or_reserved_usd"],
+        "Workflow cumulative totals differ",
+    )
+    check_workflow_recordings(ledger)
+    return prior + amount
+
+
 if __name__ == "__main__":
     ledger = load("v0110-live.json")
     total = reconcile(ledger, load("v0110-recordings.json"))
@@ -377,6 +648,14 @@ if __name__ == "__main__":
             f"Inactive AppKit fixture {run['id']} · private pipe · {run['approvals']} verified writes · "
             f"{run['calls']} reported calls · US${run['estimated_usd']:.9f}"
         )
+    workflows = load("v0112-workflows.json")
+    total = reconcile_workflows(workflows, total)
+    print(
+        f"AppKit inventory · {workflows['inventory']['calls']} calls · US${workflows['inventory']['estimated_usd']:.9f} + "
+        f"reader session · {workflows['paper']['calls']} calls across {len(workflows['paper']['checkpoints'])} checkpoints · "
+        f"US${workflows['paper']['estimated_usd']:.9f} = US${workflows['estimated_usd']:.9f} "
+        f"of US${workflows['shared_limit_usd']} shared cap across {workflows['total_calls']} calls"
+    )
     print(f"Estimate including earlier trials and reservations US${total:.9f}")
     print(
         "Checked local records only. Provider invoices and model decisions require separate evidence."

@@ -1,0 +1,250 @@
+{
+  "date_local": "2026-12-18",
+  "prior_ledger": "v0112-native.json",
+  "prior_spent_or_reserved_usd": 0.936185375,
+  "total_limit_usd": 1,
+  "shared_limit_usd": 0.029,
+  "provider": "OpenAI",
+  "planner": "gpt-6-luna",
+  "prices_usd_per_million": {
+    "input": 0.125,
+    "output": 0.5
+  },
+  "unit_usd": 2.5e-7,
+  "harness": "desktop/Tests/OrbitOpenAICheck/EverydayCheck.swift",
+  "scope": {
+    "input": "synthetic text",
+    "approvals": "test harness",
+    "system_accessibility": false,
+    "system_input": false,
+    "screenshots_transmitted": 0,
+    "media": "rendered from local fixture captures"
+  },
+  "inventory": {
+    "surface": "in-process AppKit controls",
+    "decision": "model",
+    "passed": true,
+    "limit_usd": 0.018,
+    "reserve_units": 21000,
+    "approvals": 7,
+    "presses": 4,
+    "entries": 3,
+    "saves": 1,
+    "first_save_correct": true,
+    "final_save_correct": true,
+    "calls": 8,
+    "input": 13766,
+    "output": 1015,
+    "units": 8913,
+    "units_basis": "Cumulative ceiling from token counts. The first diagnostic displays 979 for 979.5 units, while the spending guard reserves 980.",
+    "estimated_usd": 0.00222825,
+    "elapsed_ms": 14798,
+    "call_deltas": [
+      {
+        "input": 1619,
+        "output": 85,
+        "units_delta": 980,
+        "verb": "click",
+        "control": "branch",
+        "value_length": 0
+      },
+      {
+        "input": 1713,
+        "output": 132,
+        "units_delta": 1120,
+        "verb": "type",
+        "control": "quantity",
+        "value_length": 1
+      },
+      {
+        "input": 1714,
+        "output": 132,
+        "units_delta": 1121,
+        "verb": "type",
+        "control": "code",
+        "value_length": 8
+      },
+      {
+        "input": 1714,
+        "output": 135,
+        "units_delta": 1127,
+        "verb": "type",
+        "control": "destination",
+        "value_length": 6
+      },
+      {
+        "input": 1726,
+        "output": 123,
+        "units_delta": 1109,
+        "verb": "click",
+        "control": "priority",
+        "value_length": 0
+      },
+      {
+        "input": 1745,
+        "output": 123,
+        "units_delta": 1119,
+        "verb": "click",
+        "control": "transport",
+        "value_length": 0
+      },
+      {
+        "input": 1756,
+        "output": 148,
+        "units_delta": 1174,
+        "verb": "click",
+        "control": "save",
+        "value_length": 0
+      },
+      {
+        "input": 1779,
+        "output": 137,
+        "units_delta": 1163,
+        "verb": null
+      }
+    ]
+  },
+  "paper": {
+    "surface": "Orbit PDF reader, muted playback and temporary files",
+    "decision": "mixed",
+    "passed": true,
+    "limit_usd": 0.01024,
+    "calls": 2,
+    "tokens": 739,
+    "estimated_usd": 0.00012575,
+    "seconds_with_holds": 42.788854375,
+    "call_deltas": [
+      {
+        "operation": "answer",
+        "tokens": 344,
+        "estimated_usd": 0.000047875
+      },
+      {
+        "operation": "passage",
+        "tokens": 395,
+        "estimated_usd": 0.000077875
+      }
+    ],
+    "checkpoints": [
+      {
+        "stage": "open",
+        "event": "open"
+      },
+      {
+        "stage": "scroll",
+        "event": "scroll"
+      },
+      {
+        "stage": "answer",
+        "event": "read"
+      },
+      {
+        "stage": "passage",
+        "event": "highlight"
+      },
+      {
+        "stage": "copy",
+        "event": "export"
+      },
+      {
+        "stage": "close",
+        "event": "close"
+      },
+      {
+        "stage": "audio",
+        "event": "play"
+      },
+      {
+        "stage": "pause",
+        "event": "pause"
+      },
+      {
+        "stage": "resume",
+        "event": "resume"
+      },
+      {
+        "stage": "silence",
+        "event": "stop"
+      },
+      {
+        "stage": "move",
+        "event": "move"
+      },
+      {
+        "stage": "undo",
+        "event": "undo"
+      },
+      {
+        "stage": "stop",
+        "event": "stop"
+      }
+    ]
+  },
+  "recordings": [
+    {
+      "path": "recordings/native-0.1.12/native-inventory.mp4",
+      "sha256": "e2d0262d3f4387e58859f053296f43c5e450fd74afbe2233fa13f26bee4a297b",
+      "frames": 197,
+      "fps": 12
+    },
+    {
+      "path": "recordings/native-0.1.12/native-session.mp4",
+      "sha256": "75df9bdce0cadb4cbdd9c6cbe876fccadea73e3f1d0869288c93c54e28711b40",
+      "frames": 530,
+      "fps": 12
+    }
+  ],
+  "total_calls": 10,
+  "estimated_usd": 0.002354,
+  "total_spent_or_reserved_usd": 0.938539375,
+  "telemetry_sha256": "ce46680821889adbb91340b5f970059a2740c3d49f23c64b389a1f0b78f5c843",
+  "telemetry": [
+    "Prior estimate incl reservations 0.936185375 cap 0.029",
+    "ORBIT_DAY stage=credential native_only=true before_requests=true",
+    "ORBIT_DAY stage=inventory cap_milli_usd=18",
+    "ORBIT_APPKIT_FREE stage=snapshot state=WAITING_FOR_USER outcome=review history=0 preview=true units=979/979 llm_calls=1 combined_model_calls=1 input_tokens=1619 output_tokens=85 combined_tokens=1704 missing_usage=0 incomplete_usage=0 retries=0 screenshots_transmitted=0 steps_used=1 conflicts=0 privacy_redactions=0 unverified_completions=na clarifications=na negative_feedback=na extra_writes_blocked=na",
+    "ORBIT_APPKIT_FREE proposal=1 verb=click control=branch value_length=0",
+    "ORBIT_APPKIT_FREE stage=snapshot state=WAITING_FOR_USER outcome=review history=1 preview=true units=2100/2100 llm_calls=2 combined_model_calls=2 input_tokens=3332 output_tokens=217 combined_tokens=3549 missing_usage=0 incomplete_usage=0 retries=0 screenshots_transmitted=0 steps_used=2 conflicts=0 privacy_redactions=0 unverified_completions=na clarifications=na negative_feedback=na extra_writes_blocked=na",
+    "ORBIT_APPKIT_FREE proposal=2 verb=type control=quantity value_length=1",
+    "ORBIT_APPKIT_FREE stage=snapshot state=WAITING_FOR_USER outcome=review history=2 preview=true units=3221/3221 llm_calls=3 combined_model_calls=3 input_tokens=5046 output_tokens=349 combined_tokens=5395 missing_usage=0 incomplete_usage=0 retries=0 screenshots_transmitted=0 steps_used=3 conflicts=0 privacy_redactions=0 unverified_completions=na clarifications=na negative_feedback=na extra_writes_blocked=na",
+    "ORBIT_APPKIT_FREE proposal=3 verb=type control=code value_length=8",
+    "ORBIT_APPKIT_FREE stage=snapshot state=WAITING_FOR_USER outcome=review history=3 preview=true units=4348/4348 llm_calls=4 combined_model_calls=4 input_tokens=6760 output_tokens=484 combined_tokens=7244 missing_usage=0 incomplete_usage=0 retries=0 screenshots_transmitted=0 steps_used=4 conflicts=0 privacy_redactions=0 unverified_completions=na clarifications=na negative_feedback=na extra_writes_blocked=na",
+    "ORBIT_APPKIT_FREE proposal=4 verb=type control=destination value_length=6",
+    "ORBIT_APPKIT_FREE stage=snapshot state=WAITING_FOR_USER outcome=review history=4 preview=true units=5457/5457 llm_calls=5 combined_model_calls=5 input_tokens=8486 output_tokens=607 combined_tokens=9093 missing_usage=0 incomplete_usage=0 retries=0 screenshots_transmitted=0 steps_used=5 conflicts=0 privacy_redactions=0 unverified_completions=na clarifications=na negative_feedback=na extra_writes_blocked=na",
+    "ORBIT_APPKIT_FREE proposal=5 verb=click control=priority value_length=0",
+    "ORBIT_APPKIT_FREE stage=snapshot state=WAITING_FOR_USER outcome=review history=5 preview=true units=6576/6576 llm_calls=6 combined_model_calls=6 input_tokens=10231 output_tokens=730 combined_tokens=10961 missing_usage=0 incomplete_usage=0 retries=0 screenshots_transmitted=0 steps_used=6 conflicts=0 privacy_redactions=0 unverified_completions=na clarifications=na negative_feedback=na extra_writes_blocked=na",
+    "ORBIT_APPKIT_FREE proposal=6 verb=click control=transport value_length=0",
+    "ORBIT_APPKIT_FREE stage=snapshot state=WAITING_FOR_USER outcome=review history=6 preview=true units=7750/7750 llm_calls=7 combined_model_calls=7 input_tokens=11987 output_tokens=878 combined_tokens=12865 missing_usage=0 incomplete_usage=0 retries=0 screenshots_transmitted=0 steps_used=7 conflicts=0 privacy_redactions=0 unverified_completions=na clarifications=na negative_feedback=na extra_writes_blocked=na",
+    "ORBIT_APPKIT_FREE proposal=7 verb=click control=save value_length=0",
+    "ORBIT_APPKIT_FREE stage=snapshot state=COMPLETED outcome=done history=7 preview=true units=8913/8913 llm_calls=8 combined_model_calls=8 input_tokens=13766 output_tokens=1015 combined_tokens=14781 missing_usage=0 incomplete_usage=0 retries=0 screenshots_transmitted=0 steps_used=8 conflicts=0 privacy_redactions=0 unverified_completions=na clarifications=na negative_feedback=na extra_writes_blocked=na",
+    "ORBIT_APPKIT_FREE_TAKE native-inventory",
+    "ORBIT_APPKIT_FREE passed=true live=true stage=grade saved=true current=true item=true amount=true delivery=true saves=1 first_save_correct=true final_save_correct=true approvals=7 presses=4 entries=3 correct=true known_calls=8 known_input=13766 known_output=1015 known_quarter_micro_usd=8913 estimated_usd=0.00222825 elapsed_ms=14798",
+    "ORBIT_DAY stage=reader cap_milli_usd=10.24",
+    "ORBIT_PAPER verified=1 stage=open event=open",
+    "ORBIT_PAPER verified=2 stage=scroll event=scroll",
+    "ORBIT_PAPER approval=1 operation=answer text_only=true",
+    "ORBIT_PAPER known_calls=1 tokens=344 cost=4.7875e-05 screenshots=0",
+    "ORBIT_PAPER verified=3 stage=answer event=read",
+    "ORBIT_PAPER approval=2 operation=passage text_only=true",
+    "ORBIT_PAPER known_calls=2 tokens=739 cost=0.00012575 screenshots=0",
+    "ORBIT_PAPER verified=4 stage=passage event=highlight",
+    "ORBIT_PAPER verified=5 stage=copy event=export",
+    "ORBIT_PAPER verified=6 stage=close event=close",
+    "ORBIT_PAPER verified=7 stage=audio event=play",
+    "ORBIT_PAPER verified=8 stage=pause event=pause",
+    "ORBIT_PAPER verified=9 stage=resume event=resume",
+    "ORBIT_PAPER verified=10 stage=silence event=stop",
+    "ORBIT_PAPER verified=11 stage=move event=move",
+    "ORBIT_PAPER verified=12 stage=undo event=undo",
+    "ORBIT_PAPER verified=13 stage=stop event=stop",
+    "ORBIT_DAY native_session=true calls=2 tokens=739 cost=0.00012575 events=13 seconds_with_holds=42.788854375",
+    "ORBIT_LUNA known_quarter_micro_usd=8913 known_calls=8 observed_calls=8 unresolved=false"
+  ],
+  "render_sha256": "4bb2a1dfc9636ee72eab259304cfb6e57e07b13b7c642fae9878032a6d5ffd93",
+  "render": [
+    "Rendered 197 frames at 12 fps. 7 dispatches.",
+    "Rendered 530 frames at 12 fps. 13 checkpoints.",
+    "e2d0262d3f4387e58859f053296f43c5e450fd74afbe2233fa13f26bee4a297b  recordings/native-0.1.12/native-inventory.mp4",
+    "75df9bdce0cadb4cbdd9c6cbe876fccadea73e3f1d0869288c93c54e28711b40  recordings/native-0.1.12/native-session.mp4"
+  ]
+}
