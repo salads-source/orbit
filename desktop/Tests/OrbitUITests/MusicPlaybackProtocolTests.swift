@@ -70,6 +70,36 @@ final class MusicPlaybackProtocolTests: XCTestCase {
         try XCTUnwrap(SpotifySurface(searches: [song.query], rows: rows).matches(song))
     }
 
+    func testOnlyTransientAXFailureCanRereadBeforePlayback() throws {
+        let scan = SpotifySurface(searches: [song.query], rows: [collaboration]).scan(song)
+        let track = try song.exact(results([collaboration]))
+        XCTAssertEqual(try scan.review(song, approved: track, attempt: 0), .validated)
+        for index in 0..<2 {
+            XCTAssertEqual(
+                try SpotifyScan.transitioning.review(song, approved: track, attempt: index),
+                .readAgain)
+        }
+        XCTAssertThrowsError(try SpotifyScan.transitioning.review(song, approved: track, attempt: 2))
+        let failures: [SpotifyScan] = [
+            .windowUnavailable, .missingSearch, .changedQuery, .noRows, .noLinks, .results([]),
+        ]
+        for failure in failures {
+            XCTAssertThrowsError(try failure.review(song, approved: track, attempt: 0))
+        }
+    }
+
+    func testScanDiagnosesMissingEvidenceWithoutEchoingTheActualQuery() throws {
+        var surface = SpotifySurface()
+        XCTAssertEqual(surface.scan(song), .missingSearch)
+        surface.searches = ["OTHER-PRIVATE-SEARCH"]
+        XCTAssertEqual(surface.scan(song), .changedQuery)
+        XCTAssertFalse(surface.scan(song).issue.localizedDescription.contains("OTHER-PRIVATE"))
+        surface.searches = [song.query]
+        XCTAssertEqual(surface.scan(song), .noRows)
+        surface.rows = [[artistLink("Someone", "b")]]
+        XCTAssertEqual(surface.scan(song), .noLinks)
+    }
+
     func testLinkedCollaboratorHasOrderedCreditsAndOriginalSearch() throws {
         let surface = SpotifySurface(searches: [song.query], rows: [collaboration])
         let track = try song.exact(XCTUnwrap(surface.matches(song)))

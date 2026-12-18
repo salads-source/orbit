@@ -110,6 +110,73 @@ private actor TestPlayer: MusicPlayer {
         music.confirmOutput(review.id, in: studio)
     }
 
+    func testReturningToFindSongAfterAnAppSwitchKeepsOnlyTheNamedSearch() async throws {
+        let studio = studio()
+        defer { studio.live.stop(studio) }
+        let player = TestPlayer()
+        let music = playback(with: player)
+        _ = try await music.handle(example, studio: studio)
+        let review = try XCTUnwrap(music.searchReviewID)
+        studio.foregroundChanged()
+        studio.foregroundChanged()
+        music.approveSearch(review, in: studio)
+        music.approveSearch(review, in: studio)
+        try await settle { music.outputReview != nil || !music.busy }
+        let searches = await player.searches
+        let plays = await player.plays
+        XCTAssertEqual(searches, 1)
+        XCTAssertNotNil(music.outputReview)
+        XCTAssertTrue(plays.isEmpty)
+        music.cancel()
+    }
+
+    func testOldFindButtonCannotApproveALaterIdenticalRequest() async throws {
+        let studio = studio()
+        defer { studio.live.stop(studio) }
+        let music = MusicPlayback(connect: { _, _, _ in
+            XCTFail("A stale search review reached a player")
+            throw CancellationError()
+        })
+        _ = try await music.handle(example, studio: studio)
+        let old = try XCTUnwrap(music.searchReviewID)
+        music.cancel()
+        _ = try await music.handle(example, studio: studio)
+        let current = try XCTUnwrap(music.searchReviewID)
+        XCTAssertNotEqual(current, old)
+        studio.foregroundChanged()
+        music.approveSearch(old, in: studio)
+        XCTAssertEqual(music.searchReviewID, current)
+        XCTAssertFalse(music.busy)
+        music.cancel()
+    }
+
+    func testSwitchingAppsNeverOverridesAnEditOrRevocationBeforeSearch() async throws {
+        for variant in 0..<6 {
+            let studio = studio()
+            defer { studio.live.stop(studio) }
+            let music = MusicPlayback(connect: { _, _, _ in
+                XCTFail("Changed authority reached player")
+                throw CancellationError()
+            })
+            _ = try await music.handle(example, studio: studio)
+            let id = try XCTUnwrap(music.searchReviewID)
+            studio.foregroundChanged()
+            switch variant {
+            case 0: studio.draft = "Another song"
+            case 1: studio.preferences.readOnly = true
+            case 2: studio.preferences.excludedApps = [MusicService.spotify.bundle]
+            case 3: studio.connection = .offline
+            case 4: studio.live.stop(studio)
+            default: studio.commandSession = UUID()
+            }
+            music.approveSearch(id, in: studio)
+            XCTAssertFalse(music.needsReview)
+            XCTAssertFalse(music.busy)
+            XCTAssertFalse(music.verified)
+            XCTAssertFalse(music.message.isEmpty)
+        }
+    }
+
     func testOneRequestWaitsForTheCheckedOutputAndPlaysOnce() async throws {
         let studio = studio()
         defer { studio.live.stop(studio) }

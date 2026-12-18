@@ -49,6 +49,7 @@ protocol MusicPlayer: Actor {
     @ObservationIgnored private var answer: CheckedContinuation<Bool, Never>?
 
     private var pending: Pending?
+    var searchReviewID: UUID? { !busy && request != nil ? pending?.id : nil }
     private var permission: Permit?
     private(set) var request: MusicRequest?
     private(set) var busy = false
@@ -199,15 +200,31 @@ protocol MusicPlayer: Actor {
 
     private func check(_ next: Pending, studio: Studio) throws {
         let current = CommandScope(studio)
-        let sameScope =
-            next.scope == current
-            || (next.prompt.service == .spotify && busy && next.scope.matchesPlayerReview(current))
-        guard pending?.id == next.id, next.until > .now, sameScope,
-            studio.live.id == next.session, permission?.covers(next) != false
-        else {
-            throw UserIssue("The command or permission changed. Check the player before trying again.")
+        guard pending?.id == next.id, studio.live.id == next.session else {
+            throw UserIssue("The Live session or request changed. Start a new request.")
+        }
+        guard next.until > .now, permission?.covers(next) != false else {
+            throw UserIssue("The review or permission expired. Start a new request.")
         }
         try authorize(next.prompt, in: studio)
+        // Returning to the review panel itself can change frontmost app.
+        // A complete request fixes the player, its installation and the
+        // query before either review. Never relax an unfinished prompt.
+        if next.scope == current { return }
+        if next.prompt.service == .spotify, let request, request.service == .spotify,
+            next.scope.matchesPlayerReview(current)
+        {
+            return
+        }
+        if next.scope.draft != current.draft || next.scope.check != current.check {
+            throw UserIssue("The command was edited. Review the new text before trying again.")
+        }
+        if next.scope.settings != current.settings || next.scope.revision != current.revision
+            || next.scope.patterns != current.patterns
+        {
+            throw UserIssue("Settings or privacy rules changed. Start a new request.")
+        }
+        throw UserIssue("The active task or command context changed. Start a new request.")
     }
 
     /// Check the exact fields and wire query. A protected value can straddle
@@ -229,10 +246,16 @@ protocol MusicPlayer: Actor {
         }
     }
 
+    func approveSearch(_ id: UUID, in studio: Studio) {
+        guard searchReviewID == id else { return }
+        approve(in: studio)
+    }
+
     func approve(in studio: Studio) {
         guard !busy, let next = pending, let choice = request else { return }
         do { try check(next, studio: studio) } catch {
-            finish("The command or permission changed. Request the song again."); return
+            finish((error as? UserIssue)?.errorDescription ?? "The review ended before search.")
+            return
         }
         let reviewOutput = choice.service == .spotify && permission?.covers(next) != true
         if remember {

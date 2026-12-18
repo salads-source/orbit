@@ -25,12 +25,15 @@ final class MusicEvents {
     }
 
     func authorize() throws {
-        guard let address = target.aeDesc,
-            AEDeterminePermissionToAutomateTarget(address, typeWildCard, typeWildCard, true) == noErr
-        else {
+        guard let address = target.aeDesc else { throw failure }
+        let status = AEDeterminePermissionToAutomateTarget(address, typeWildCard, typeWildCard, true)
+        if status == errAEEventNotPermitted || status == errAEEventWouldRequireUserConsent {
             throw UserIssue(
                 "Allow Orbit to control \(identity.service.rawValue) in Privacy & Security → Automation."
             )
+        }
+        guard status == noErr else {
+            throw UserIssue("The player didn’t respond to the Automation check. No search was sent.")
         }
     }
 

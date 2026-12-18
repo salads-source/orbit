@@ -63,6 +63,9 @@ struct MusicIdentity: Sendable {
         else { throw Self.unavailable }
         try validate()
         try check()
+        guard AXIsProcessTrusted() else {
+            throw UserIssue("Accessibility access ended. No search was sent.")
+        }
         let opened = try await NSWorkspace.shared.open(
             [destination], withApplicationAt: url, configuration: Self.configuration())
         guard opened.processIdentifier == pid, opened.bundleIdentifier == service.bundle else {
@@ -143,13 +146,24 @@ actor MusicPlaybackNative: MusicPlayer {
         if identity.service == .spotify {
             // The spoken artist may be a secondary credit. Preserve the
             // actual search and compare the full ordered proof after review.
-            let results = try SpotifySurface.read(proposal.request, pid: identity.pid)
-            try proposal.request.revalidateSpotify(track, in: results)
+            var attempt = 0
+            while true {
+                try await check()
+                try identity.validate()
+                let scan = try SpotifySurface.read(proposal.request, pid: identity.pid)
+                let review = try scan.review(proposal.request, approved: track, attempt: attempt)
+                if review == .validated { break }
+                attempt += 1
+                try await Task.sleep(for: .milliseconds(170))
+            }
         } else {
             try events.verifyLibraryReference(track)
         }
         try await check()
         try identity.validate()
+        guard identity.service != .spotify || AXIsProcessTrusted() else {
+            throw UserIssue("Accessibility access ended. No playback request was sent.")
+        }
         try events.play(track)
     }
 
@@ -162,11 +176,13 @@ actor MusicPlaybackNative: MusicPlayer {
     {
         let deadline = ContinuousClock.now.advanced(by: .seconds(10))
         var previous: MusicTrack?
+        var last = SpotifyScan.windowUnavailable
         while ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(220))
             try await check()
             try identity.validate()
-            guard let results = try SpotifySurface.read(request, pid: identity.pid),
+            last = try SpotifySurface.read(request, pid: identity.pid)
+            guard case .results(let results) = last,
                 results.contains(where: request.matches)
             else {
                 previous = nil
@@ -176,8 +192,6 @@ actor MusicPlaybackNative: MusicPlayer {
             if match == previous { return results }
             previous = match
         }
-        throw UserIssue(
-            "Spotify didn’t expose one matching song and artist. Check its search results and sign-in status."
-        )
+        throw last.issue
     }
 }

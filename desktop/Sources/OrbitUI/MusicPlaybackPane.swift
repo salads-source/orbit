@@ -79,7 +79,7 @@ struct MusicPlaybackPane: View {
                         .buttonStyle(.borderedProminent).tint(Ink.accent)
                         .accessibilityHint("Confirm this song and the device you checked in Spotify.")
                     }.controlSize(.small)
-                } else if music.needsReview && !music.busy {
+                } else if let reviewID = music.searchReviewID {
                     Text(
                         choice.service == .spotify
                             ? "Open Spotify in the background and search for this song and artist using your signed-in account. Check the device before playback."
@@ -98,7 +98,7 @@ struct MusicPlaybackPane: View {
                         Spacer()
                         Button("Cancel") { music.cancel() }
                         Button(choice.service == .spotify ? "Find song" : "Find & play") {
-                            music.approve(in: studio)
+                            music.approveSearch(reviewID, in: studio)
                         }
                         .buttonStyle(.borderedProminent).tint(Ink.accent)
                     }.controlSize(.small)
