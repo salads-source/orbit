@@ -12,6 +12,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     lazy var shortcuts = Shortcuts(studio: studio)
     private(set) var statusItem: NSStatusItem?
     private var quitting = false
+    private var voiceCheck: VoiceCheck?
 
     override init() {
         let testing =
@@ -44,6 +45,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self else { return }
             if case .shortcutsChanged = presentation {
                 self.shortcuts.update()
+            } else if case .command = presentation, self.voiceCheck?.active == true {
+                // The dedicated, private review hosts the actual approval controls.
+                return
             } else {
                 self.windows.show(presentation)
             }
@@ -60,6 +64,17 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         monitorSession()
         shortcuts.start()
+        let args = CommandLine.arguments
+        if let i = args.firstIndex(of: "--review-generated"), i + 2 == args.count,
+            studio.preferences.onboarded, let review = VoiceCheck(studio: studio, id: args[i + 1])
+        {
+            voiceCheck = review
+            Task {
+                await studio.connect()
+                review.show()
+            }
+            return
+        }
         if !studio.preferences.onboarded {
             windows.show(.onboarding)
         } else {
@@ -78,6 +93,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationDidHide(_ notification: Notification) {
+        if voiceCheck?.active == true { voiceCheck?.stop() }
         if studio.liveActive { studio.toggleLive() }
         studio.cancelVoice()
     }
@@ -101,7 +117,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             object: nil, suspensionBehavior: .deliverImmediately)
     }
 
-    @objc private func lockCredentials(_ notification: Notification) { studio.lockCredentials() }
+    @objc private func lockCredentials(_ notification: Notification) {
+        if voiceCheck?.active == true { voiceCheck?.stop() }
+        studio.lockCredentials()
+    }
     @objc private func frontChanged(_ notification: Notification) { studio.foregroundChanged() }
 
     func applicationDidBecomeActive(_ notification: Notification) {

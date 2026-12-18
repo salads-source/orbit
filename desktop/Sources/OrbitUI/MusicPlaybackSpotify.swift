@@ -101,6 +101,14 @@ extension MusicTrack {
 /// Only combine links in the same accessible result row. Neither a web page's
 /// title nor Spotify's now-playing strip is evidence for a search result.
 struct SpotifySurface {
+    private enum Loading: Error { case changed }
+
+    /// Never trust half of a view while a player is rebuilding a list. The
+    /// search observer can wait for fresh results. Final revalidation cannot.
+    static func transient(_ error: AXError) -> Bool {
+        error == .invalidUIElement || error == .cannotComplete
+    }
+
     var searches: [String] = []
     var rows: [[SpotifyLink]] = []
 
@@ -168,13 +176,16 @@ struct SpotifySurface {
         func visit(_ element: AXUIElement, depth: Int, row: Int?) throws {
             try Task.checkCancellation()
             var owner: pid_t = 0
-            guard depth < 36, budget > 0, ContinuousClock.now < deadline,
-                AXUIElementGetPid(element, &owner) == .success, owner == pid
-            else { throw changed }
+            guard depth < 36, budget > 0, ContinuousClock.now < deadline else { throw changed }
+            let ownerResult = AXUIElementGetPid(element, &owner)
+            if transient(ownerResult) { throw Loading.changed }
+            guard ownerResult == .success, owner == pid else { throw changed }
             budget -= 1
             let keys = [kAXRoleAttribute, kAXSubroleAttribute, kAXModalAttribute, "AXHidden"]
             var raw: CFArray?
-            guard AXUIElementCopyMultipleAttributeValues(element, keys as CFArray, [], &raw) == .success,
+            let keyResult = AXUIElementCopyMultipleAttributeValues(element, keys as CFArray, [], &raw)
+            if transient(keyResult) { throw Loading.changed }
+            guard keyResult == .success,
                 let values = raw as? [Any], values.count == keys.count, let role = values[0] as? String
             else { throw changed }
             if (values[3] as? Bool) == true { return }
@@ -224,18 +235,25 @@ struct SpotifySurface {
             let key = kAXChildrenAttribute as CFString
             var count = 0
             let countRead = AXUIElementGetAttributeValueCount(element, key, &count)
+            if transient(countRead) { throw Loading.changed }
             if countRead == .attributeUnsupported || countRead == .noValue { return }
             guard countRead == .success, count <= budget else { throw changed }
             guard count > 0 else { return }
             var children: CFArray?
             let result = AXUIElementCopyAttributeValues(element, key, 0, count, &children)
-            guard result == .success, let nodes = children as? [AXUIElement], nodes.count == count
+            if transient(result) { throw Loading.changed }
+            guard result == .success, let nodes = children as? [AXUIElement]
             else {
                 throw changed
             }
+            guard nodes.count == count else { throw Loading.changed }
             for child in nodes { try visit(child, depth: depth + 1, row: current) }
         }
-        try visit(root, depth: 0, row: nil)
+        do {
+            try visit(root, depth: 0, row: nil)
+        } catch Loading.changed {
+            return nil
+        }
         return surface.matches(request)
     }
 }

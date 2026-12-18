@@ -3,6 +3,7 @@ import SwiftUI
 struct MusicPlaybackPane: View {
     @Environment(Studio.self) private var studio
     @State private var artistIssue: String?
+    var singleUse = false
 
     private func resolveArtist() {
         let music = studio.music
@@ -86,11 +87,13 @@ struct MusicPlaybackPane: View {
                     )
                     .font(.caption).foregroundStyle(.secondary).fixedSize(
                         horizontal: false, vertical: true)
-                    Toggle(
-                        "Allow named songs in this app for this Live session (up to \(max(1, min(10, studio.preferences.ttlMinutes))) min)",
-                        isOn: $music.remember
-                    )
-                    .toggleStyle(.checkbox).font(.caption)
+                    if !singleUse {
+                        Toggle(
+                            "Allow named songs in this app for this Live session (up to \(max(1, min(10, studio.preferences.ttlMinutes))) min)",
+                            isOn: $music.remember
+                        )
+                        .toggleStyle(.checkbox).font(.caption)
+                    }
                     HStack {
                         Spacer()
                         Button("Cancel") { music.cancel() }

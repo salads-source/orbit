@@ -42,6 +42,15 @@ public enum Whisper {
         return try await recognize(samples: samples, model: selected, files: .local, executable: helper)
     }
 
+    /// The developer check keeps its signed-off temporary weights separate
+    /// from installed models. Use the bundled helper and the same SHA checks.
+    package static func transcribeSample(_ samples: [Int16], in directory: URL) async throws -> String {
+        guard let helper else { throw WhisperError.missingRuntime }
+        return try await recognize(
+            samples: samples, model: SpeechModel.lookup("base.en"),
+            files: ModelFiles(directory: directory), executable: helper)
+    }
+
     static func recognize(
         samples: [Int16], model: SpeechModel, files: ModelFiles, executable: URL
     ) async throws -> String {
