@@ -44,8 +44,6 @@ final class OrbitFixture: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
     button.action = #selector(run(_:))
     button.setAccessibilityIdentifier("fixture-submit")
     result.setAccessibilityIdentifier("fixture-result")
-    button.setAccessibilityLinkedUIElements([result])
-    search.setAccessibilityLinkedUIElements([result])
     result.isSelectable = true
     receipt.setAccessibilityIdentifier("fixture-search-focus")
     receipt.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
@@ -75,6 +73,16 @@ final class OrbitFixture: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
       secret.widthAnchor.constraint(equalTo: column.widthAnchor),
     ])
     window.minSize = NSSize(width: 390, height: 340)
+    // AppKit exposes the cells in this view hierarchy. Setting the links on
+    // their enclosing views alone leaves the accessible button unconnected.
+    guard let controls = searchControls else { exit(11) }
+    for view: NSControl in [search, button, result, receipt, toggle, secret] {
+      let cell = NSAccessibility.unignoredDescendant(of: view) as? NSCell
+      cell?.setAccessibilityIdentifier(view.accessibilityIdentifier())
+    }
+    controls.field.setAccessibilityLabel("Search")
+    controls.field.setAccessibilityLinkedUIElements([controls.output])
+    controls.submit.setAccessibilityLinkedUIElements([controls.output])
     if CommandLine.arguments.contains("--fixture-api") {
       window.orderFront(nil)
       startFixtureAPI()
@@ -82,14 +90,28 @@ final class OrbitFixture: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
     }
     if CommandLine.arguments.contains("--self-test") {
       window.orderFront(nil)
-      guard search.accessibilityLabel() == "Search",
-        button.accessibilityIdentifier() == "fixture-submit",
+      guard let accessible = linkedSearchControls,
+        accessible.field.accessibilityLabel() == "Search",
+        accessible.output.accessibilityValue() as? String == "Ready",
+        accessible.submit.accessibilityTitle() == "Run search",
         result.stringValue == "Ready", receipt.stringValue.isEmpty,
         search.isEditable, button.isEnabled
       else { exit(3) }
+      accessible.submit.setAccessibilityLinkedUIElements([accessible.field])
+      guard linkedSearchControls == nil else { exit(13) }
+      accessible.submit.setAccessibilityLinkedUIElements([accessible.output])
+      guard linkedSearchControls != nil else { exit(14) }
       search.stringValue = "Nebula"
-      button.performClick(nil)
-      guard result.stringValue == "Results for Nebula",
+      guard accessible.field.accessibilityValue() as? String == "Nebula",
+        accessible.output.accessibilityValue() as? String == "Ready"
+      else { exit(12) }
+      // Never repeat a press based on the method's Boolean return value.
+      // Observe the output reached through the actual control's link.
+      _ = accessible.submit.accessibilityPerformPress()
+      guard let updated = linkedSearchControls, updated.output === accessible.output,
+        updated.output.accessibilityValue() as? String == "Results for Nebula",
+        updated.submit.accessibilityTitle() == "Run search",
+        result.stringValue == "Results for Nebula",
         receipt.stringValue == "Button · In background · No prior focus",
         !becameActive, !becameKey
       else { exit(4) }
@@ -102,7 +124,7 @@ final class OrbitFixture: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
       else { exit(9) }
       toggle.performClick(nil)
       guard toggle.state == .on else { exit(5) }
-      print("AppKit fixture passed in-process control, focus and accessibility metadata checks.")
+      print("AppKit fixture passed in-process control, focus and accessible result link checks.")
       exit(0)
     }
     // Respect a background launch. A key-window request would contaminate
@@ -113,6 +135,36 @@ final class OrbitFixture: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
       window.orderFront(nil)
     }
     window.makeFirstResponder(search)
+  }
+
+  struct SearchControls {
+    let field: NSCell
+    let submit: NSCell
+    let output: NSCell
+  }
+
+  private var searchControls: SearchControls? {
+    guard let field = NSAccessibility.unignoredDescendant(of: search) as? NSCell,
+      let submit = NSAccessibility.unignoredDescendant(of: button) as? NSCell,
+      let output = NSAccessibility.unignoredDescendant(of: result) as? NSCell,
+      field.accessibilityRole() == .textField, submit.accessibilityRole() == .button,
+      output.accessibilityRole() == .staticText
+    else { return nil }
+    return SearchControls(field: field, submit: submit, output: output)
+  }
+
+  var linkedSearchControls: SearchControls? {
+    guard let controls = searchControls,
+      controls.field.accessibilityIdentifier() == "fixture-search",
+      controls.submit.accessibilityIdentifier() == "fixture-submit",
+      controls.output.accessibilityIdentifier() == "fixture-result"
+    else { return nil }
+    for sender in [controls.field, controls.submit] {
+      guard let links = sender.accessibilityLinkedUIElements(), links.count == 1,
+        (links.first as? NSCell) === controls.output
+      else { return nil }
+    }
+    return controls
   }
 
   // Freeze this process's own activation and key-window history at dispatch.

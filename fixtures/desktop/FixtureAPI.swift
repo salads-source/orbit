@@ -21,19 +21,25 @@ private struct ViewState: Encodable {
   @MainActor init(_ app: OrbitFixture) throws {
     // Check only the fixture's own activation history. A test must also fail
     // if it briefly took focus and gave it back between commands.
-    guard !app.becameActive, !app.becameKey, !NSApp.isActive, !app.window.isKeyWindow else {
+    guard !app.becameActive, !app.becameKey, !NSApp.isActive, !app.window.isKeyWindow,
+      let controls = app.linkedSearchControls,
+      let output = controls.output.accessibilityValue() as? String,
+      output == app.result.stringValue,
+      let title = controls.submit.accessibilityTitle(), title == app.button.title,
+      controls.field.accessibilityValue() as? String == app.search.stringValue
+    else {
       throw CocoaError(.userCancelled)
     }
     width = Int(app.window.frame.width)
     height = Int(app.window.frame.height)
     elements = [
       Control(
-        id: app.search.accessibilityIdentifier(), role: "textbox",
+        id: controls.field.accessibilityIdentifier(), role: "textbox",
         text: app.search.stringValue.isEmpty
           ? app.search.accessibilityLabel() ?? "Search" : app.search.stringValue),
-      Control(id: app.button.accessibilityIdentifier(), role: "button", text: app.button.title),
+      Control(id: controls.submit.accessibilityIdentifier(), role: "button", text: title),
       Control(
-        id: app.result.accessibilityIdentifier(), role: "text", text: app.result.stringValue),
+        id: controls.output.accessibilityIdentifier(), role: "text", text: output),
     ]
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
